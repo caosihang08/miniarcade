@@ -5,8 +5,10 @@ import {
   getSessionToken, sessionCookie, clearCookie,
   getCurrentUser, createSession, cleanExpiredSessions,
   allocateUid, canChangeName,
-  isLoginBlocked, recordLoginFail, clearLoginFails, clientIp
+  isLoginBlocked, recordLoginFail, clearLoginFails,
+  isRegisterBlocked, recordRegister, clientIp, passwordIssue
 } from "./auth.js";
+import { readJsonLimited } from "./security.js";
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
@@ -67,8 +69,9 @@ export async function handleAuth(pathname, request, env) {
   if (pathname === "/api/profile" && request.method === "POST") {
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
-    let body;
-    try { body = await request.json(); } catch (e) { return json({ error: "请求格式错误" }, 400); }
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, 400);
+    const body = parsed.data;
 
     const wantsName = body.displayName !== undefined;
     const wantsMotto = body.motto !== undefined;
@@ -134,8 +137,9 @@ export async function handleAuth(pathname, request, env) {
 
   // 注册
   if (pathname === "/api/register" && request.method === "POST") {
-    let body;
-    try { body = await request.json(); } catch (e) { return json({ error: "请求格式错误" }, 400); }
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, 400);
+    const body = parsed.data;
 
     const username = String(body.username || "").trim().toLowerCase();
     const password = String(body.password || "");
@@ -144,6 +148,18 @@ export async function handleAuth(pathname, request, env) {
     if (!validateUsername(username)) return json({ error: "账号需 3-20 位字母、数字或下划线" }, 400);
     if (!validatePassword(password)) return json({ error: "密码需 8-64 位" }, 400);
     if (!validateDisplayName(displayName)) return json({ error: "昵称需 1-12 个字符" }, 400);
+
+    // 弱密码拦截
+    const pwIssue = passwordIssue(password);
+    if (pwIssue) return json({ error: pwIssue }, 400);
+
+    // 注册频率限制：同一 IP 每小时最多 5 个账号
+    const regIp = clientIp(request);
+    const regBlocked = await isRegisterBlocked(env, regIp);
+    if (regBlocked) {
+      const remainMin = Math.ceil((regBlocked.until - Date.now()) / 60000);
+      return json({ error: `注册过于频繁，请 ${remainMin} 分钟后再试` }, 429);
+    }
 
     const exists = await env.DB.prepare("SELECT user_id FROM users WHERE username = ?").bind(username).first();
     if (exists) return json({ error: "该账号已被注册" }, 409);
@@ -161,6 +177,8 @@ export async function handleAuth(pathname, request, env) {
 
     // 注册时立即分配终身不变的 UID
     const uid = await allocateUid(env, userId);
+    // 计数（只有真正创建成功才计入配额）
+    await recordRegister(env, regIp);
 
     await cleanExpiredSessions(env);
     const session = await createSession(env, userId);
@@ -175,8 +193,9 @@ export async function handleAuth(pathname, request, env) {
 
   // 登录
   if (pathname === "/api/login" && request.method === "POST") {
-    let body;
-    try { body = await request.json(); } catch (e) { return json({ error: "请求格式错误" }, 400); }
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, 400);
+    const body = parsed.data;
     const username = String(body.username || "").trim().toLowerCase();
     const password = String(body.password || "");
 
@@ -226,8 +245,9 @@ export async function handleAuth(pathname, request, env) {
 
   // 凭恢复码重置密码（同时作废旧恢复码，发放新的）
   if (pathname === "/api/recover" && request.method === "POST") {
-    let body;
-    try { body = await request.json(); } catch (e) { return json({ error: "请求格式错误" }, 400); }
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, 400);
+    const body = parsed.data;
     const username = String(body.username || "").trim().toLowerCase();
     const code = normalizeCode(body.recoveryCode);
     const newPassword = String(body.newPassword || "");

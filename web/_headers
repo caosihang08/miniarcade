@@ -1,0 +1,16 @@
+# Cloudflare 静态资源响应头
+# 静态文件由边缘直接返回时也会带上这些头，不消耗 Worker 请求配额
+# 注意：不要加 upgrade-insecure-requests，否则本地 http 开发会被强制升级成 https
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), camera=(), microphone=(), payment=()
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+# HTML 不缓存，避免用户看到旧版本
+/*.html
+  Cache-Control: no-cache

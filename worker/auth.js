@@ -67,44 +67,74 @@ function validateMotto(m) {
 // 昵称修改冷却：30 分钟
 const NAME_COOLDOWN_MS = 30 * 60 * 1000;
 
-// ===== 登录限流：同一 IP 15 分钟内最多失败 10 次 =====
+// ===== 登录/注册限流 =====
+// 复用 login_fails 表，用 key 前缀区分作用域（login: / register:）
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILS = 10;
+const REGISTER_WINDOW_MS = 60 * 60 * 1000;
+const REGISTER_MAX = 5; // 同一 IP 每小时最多注册 5 个账号
 
-async function isLoginBlocked(env, ip) {
-  if (!ip) return null;
+async function isRateLimited(env, ip, scope, max, windowMs) {
+  if (!ip) return null; // 拿不到客户端 IP 时不做限流，避免所有人共用同一个桶
+  const key = scope + ":" + ip;
   const row = await env.DB.prepare(
     "SELECT count, window_start FROM login_fails WHERE ip = ?"
-  ).bind(ip).first();
+  ).bind(key).first();
   if (!row) return null;
-  if (Date.now() - row.window_start > LOGIN_WINDOW_MS) return null; // 窗口已过
-  if (row.count < LOGIN_MAX_FAILS) return null;
-  return { until: row.window_start + LOGIN_WINDOW_MS };
+  if (Date.now() - row.window_start > windowMs) return null;
+  if (row.count < max) return null;
+  return { until: row.window_start + windowMs };
 }
 
-async function recordLoginFail(env, ip) {
-  if (!ip) return;
+async function bumpRate(env, ip, scope, windowMs) {
+  if (!ip) return; // 无 IP 不计数
+  const key = scope + ":" + ip;
   const now = Date.now();
   const row = await env.DB.prepare(
     "SELECT count, window_start FROM login_fails WHERE ip = ?"
-  ).bind(ip).first();
-  if (!row || now - row.window_start > LOGIN_WINDOW_MS) {
+  ).bind(key).first();
+  if (!row || now - row.window_start > windowMs) {
     await env.DB.prepare(
       `INSERT INTO login_fails (ip, count, window_start) VALUES (?, 1, ?)
        ON CONFLICT(ip) DO UPDATE SET count = 1, window_start = excluded.window_start`
-    ).bind(ip, now).run();
+    ).bind(key, now).run();
   } else {
-    await env.DB.prepare("UPDATE login_fails SET count = count + 1 WHERE ip = ?").bind(ip).run();
+    await env.DB.prepare("UPDATE login_fails SET count = count + 1 WHERE ip = ?").bind(key).run();
   }
 }
 
-async function clearLoginFails(env, ip) {
+async function clearRate(env, ip, scope) {
   if (!ip) return;
-  await env.DB.prepare("DELETE FROM login_fails WHERE ip = ?").bind(ip).run();
+  await env.DB.prepare("DELETE FROM login_fails WHERE ip = ?").bind(scope + ":" + ip).run();
 }
+
+// 登录失败计数
+const isLoginBlocked = (env, ip) => isRateLimited(env, ip, "login", LOGIN_MAX_FAILS, LOGIN_WINDOW_MS);
+const recordLoginFail = (env, ip) => bumpRate(env, ip, "login", LOGIN_WINDOW_MS);
+const clearLoginFails = (env, ip) => clearRate(env, ip, "login");
+
+// 注册频率限制
+const isRegisterBlocked = (env, ip) => isRateLimited(env, ip, "reg", REGISTER_MAX, REGISTER_WINDOW_MS);
+const recordRegister = (env, ip) => bumpRate(env, ip, "reg", REGISTER_WINDOW_MS);
 
 function clientIp(request) {
   return request.headers.get("CF-Connecting-IP") || "";
+}
+
+// 常见弱密码（小写比较）
+const WEAK_PASSWORDS = new Set([
+  "12345678", "123456789", "1234567890", "password", "password1", "passw0rd",
+  "qwertyui", "qwerty123", "abc12345", "abcd1234", "11111111", "00000000",
+  "88888888", "66666666", "a1234567", "admin123", "iloveyou", "woaini1314"
+]);
+
+// 密码强度：长度 + 不是纯重复/纯数字/常见弱密码
+function passwordIssue(p) {
+  if (typeof p !== "string" || p.length < 8 || p.length > 64) return "密码需 8-64 位";
+  if (WEAK_PASSWORDS.has(p.toLowerCase())) return "这个密码太常见了，换一个";
+  if (/^(.)\1+$/.test(p)) return "密码不能是同一个字符重复";
+  if (/^\d+$/.test(p)) return "密码不能全是数字";
+  return null;
 }
 
 // 原子分配终身不变的 8 位数字 UID
@@ -193,5 +223,6 @@ export {
   getSessionToken, sessionCookie, clearCookie,
   getCurrentUser, createSession, cleanExpiredSessions,
   allocateUid, canChangeName, NAME_COOLDOWN_MS,
-  isLoginBlocked, recordLoginFail, clearLoginFails, clientIp
+  isLoginBlocked, recordLoginFail, clearLoginFails,
+  isRegisterBlocked, recordRegister, clientIp, passwordIssue
 };

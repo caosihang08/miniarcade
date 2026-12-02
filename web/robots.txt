@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+
+# 不希望被搜索引擎索引游戏页面
+Disallow: /multiplayer
+Disallow: /profile
+Disallow: /auth
