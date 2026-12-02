@@ -46,6 +46,12 @@
       <!-- 独立提示条：报错/系统消息，不覆盖状态栏 -->
       <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
 
+      <!-- 观战条：第三人进房时显示，出现空位可自己入座 -->
+      <div id="spectatorBar" class="spectator-bar hidden">
+        <span id="spectatorText">你正在观战（座位已满）</span>
+        <button id="takeSeatBtn" class="btn btn-small">入座</button>
+      </div>
+
       <div class="players-bar" id="playersBar"></div>
 
       <div class="game-area">
@@ -58,7 +64,14 @@
           </div>
         </aside>
 
-        <div id="board" class="board"></div>
+        <div class="board-wrap">
+          <div id="board" class="board"></div>
+          <!-- 胜负遮罩：只在终局出现，不挡点击 -->
+          <div id="resultBanner" class="result-banner hidden" aria-live="polite">
+            <div class="result-title" id="resultTitle">黑棋获胜</div>
+            <div class="result-sub" id="resultSub"></div>
+          </div>
+        </div>
 
         <aside class="player-panel white-panel" id="panelWhite">
           <div class="player-badge white-badge">白</div>
@@ -70,15 +83,17 @@
         </aside>
       </div>
 
-      <!-- 重开请求条：仅在对方发起请求时显示 -->
-      <div id="restartBar" class="restart-bar hidden">
-        <span id="restartText">对方请求再来一局</span>
-        <button id="acceptRestartBtn" class="btn btn-small">同意</button>
-        <button id="declineRestartBtn" class="btn btn-small btn-ghost">拒绝</button>
+      <!-- 请求条：重开 / 悔棋共用，仅在对方发起时显示 -->
+      <div id="requestBar" class="request-bar hidden">
+        <span id="requestText">对方请求再来一局</span>
+        <button id="acceptRequestBtn" class="btn btn-small">同意</button>
+        <button id="declineRequestBtn" class="btn btn-small btn-ghost">拒绝</button>
       </div>
 
       <div class="controls">
-        <button id="restart" class="btn">请求再来一局</button>
+        <button id="undoBtn" class="btn btn-ghost hidden">悔棋</button>
+        <button id="resignBtn" class="btn btn-ghost btn-danger hidden">认输</button>
+        <button id="restart" class="btn hidden">请求再来一局</button>
         <button id="soundToggle" class="btn btn-ghost">音效：开</button>
         <button id="leaveBtn" class="btn btn-ghost">离开房间</button>
       </div>

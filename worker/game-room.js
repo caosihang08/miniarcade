@@ -83,7 +83,10 @@ export class GameRoom extends DurableObject {
       currentPlayer: state.currentPlayer,
       winner: state.winner,
       winLine: state.winLine,
+      lastMove: state.lastMove || null,
       restartRequestedBy: state.restartRequestedBy,
+      undoRequestedBy: state.undoRequestedBy || null,
+      resultReason: state.resultReason || "",
       players: this.getPlayerList(state)
     }));
 
@@ -116,6 +119,21 @@ export class GameRoom extends DurableObject {
     switch (data.type) {
       case "move":
         await this.handleMove(ws, data, a, state);
+        break;
+      case "resign":
+        await this.handleResign(ws, a, state);
+        break;
+      case "undoRequest":
+        await this.handleUndoRequest(ws, a, state);
+        break;
+      case "undoAccept":
+        await this.handleUndoAccept(ws, a, state);
+        break;
+      case "undoDecline":
+        await this.handleUndoDecline(ws, a, state);
+        break;
+      case "takeSeat":
+        await this.handleTakeSeat(ws, a, state);
         break;
       case "restartRequest":
         await this.handleRestartRequest(ws, a, state);
@@ -158,11 +176,16 @@ export class GameRoom extends DurableObject {
 
     state.board[row][col] = player;
     state.moveCount = (state.moveCount || 0) + 1;
+    state.history = state.history || [];
+    state.history.push({ row, col, player });
+    state.lastMove = { row, col };
+    state.undoRequestedBy = null; // 有人落子，之前的悔棋请求作废
     const line = checkWinner(state.board, row, col, player);
 
     if (line) {
       state.winner = player;
       state.winLine = line;
+      state.resultReason = "five";
       state.phase = PHASE.FINISHED;
       state.restartRequestedBy = null;
       await this.setState(state);
@@ -174,6 +197,7 @@ export class GameRoom extends DurableObject {
       // 棋盘下满无人五连 → 平局
       state.winner = 3;
       state.winLine = [];
+      state.resultReason = "draw";
       state.phase = PHASE.FINISHED;
       state.restartRequestedBy = null;
       await this.setState(state);
@@ -230,6 +254,127 @@ export class GameRoom extends DurableObject {
     state.restartRequestedBy = null;
     await this.setState(state);
     this.broadcast({ type: "restartDeclined", text: "对方拒绝了重开请求" });
+  }
+
+  // ===== 认输：直接判负，需对方在位 =====
+  async handleResign(ws, a, state) {
+    const { player, pid, name } = a;
+    if (player === 0) return this.err(ws, "观战者不能认输");
+    if (!this.ensurePlaying(ws, state)) return;
+    if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "你的座位已失效，请重新加入");
+
+    const opponent = player === 1 ? 2 : 1;
+    // 对方不在座位上（理论上 PLAYING 阶段不会出现），本局按作废处理
+    const oppSeat = state.seats[String(opponent)];
+    if (!oppSeat || !oppSeat.pid) {
+      return this.err(ws, "对手已不在座位上，本局已无法继续");
+    }
+
+    state.winner = opponent;
+    state.winLine = [];
+    state.resultReason = "resign";
+    state.phase = PHASE.FINISHED;
+    state.restartRequestedBy = null;
+    state.undoRequestedBy = null;
+    await this.setState(state);
+
+    this.broadcast({
+      type: "result",
+      winner: opponent,
+      winLine: [],
+      reason: "resign",
+      loser: player
+    });
+    this.broadcast({
+      type: "system",
+      text: `${name} 认输，${opponent === 1 ? "黑棋" : "白棋"}获胜`
+    });
+    await this.recordResult(state, opponent, 0);
+  }
+
+  // ===== 悔棋：请求 + 对方同意 =====
+  async handleUndoRequest(ws, a, state) {
+    const { player, pid, name } = a;
+    if (player === 0) return this.err(ws, "观战者不能悔棋");
+    if (!this.ensurePlaying(ws, state)) return;
+    if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "你的座位已失效");
+
+    const last = (state.history || [])[state.history.length - 1];
+    if (!last) return this.err(ws, "还没有落子，无法悔棋");
+    if (last.player !== player) return this.err(ws, "只能悔自己刚下的那一步");
+    if (state.undoRequestedBy) return this.err(ws, "已有悔棋请求在处理中");
+
+    state.undoRequestedBy = player;
+    await this.setState(state);
+    await this.broadcastState();
+    this.broadcast({ type: "undoRequested", by: player, byName: name, text: `${name} 请求悔棋` });
+  }
+
+  async handleUndoAccept(ws, a, state) {
+    const { player, pid } = a;
+    if (player === 0) return;
+    if (!this.ensurePlaying(ws, state)) return;
+    if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "你的座位已失效");
+    if (!state.undoRequestedBy) return this.err(ws, "当前没有悔棋请求");
+    if (state.undoRequestedBy === player) return this.err(ws, "需要等对方同意");
+
+    // 请求方在提议之后可能又落了子，必须确认最后一步仍是他的
+    const last = (state.history || [])[state.history.length - 1];
+    if (!last || last.player !== state.undoRequestedBy) {
+      state.undoRequestedBy = null;
+      await this.setState(state);
+      await this.broadcastState();
+      return this.err(ws, "棋局已变化，悔棋请求已失效");
+    }
+
+    state.board[last.row][last.col] = 0;
+    state.history.pop();
+    state.moveCount = Math.max(0, (state.moveCount || 1) - 1);
+    state.currentPlayer = state.undoRequestedBy;
+    const prev = state.history[state.history.length - 1] || null;
+    state.lastMove = prev ? { row: prev.row, col: prev.col } : null;
+    state.undoRequestedBy = null;
+    await this.setState(state);
+
+    await this.broadcastState();
+    this.broadcast({ type: "system", text: "双方同意，撤回一步" });
+  }
+
+  async handleUndoDecline(ws, a, state) {
+    const { player, pid } = a;
+    if (player === 0) return;
+    if (!state.undoRequestedBy || state.undoRequestedBy === player) return;
+    if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "你的座位已失效");
+    state.undoRequestedBy = null;
+    await this.setState(state);
+    await this.broadcastState();
+    this.broadcast({ type: "undoDeclined", text: "对方拒绝了悔棋请求" });
+  }
+
+  // ===== 观战者入座：出现空位时可自己坐下，不用重新进房 =====
+  async handleTakeSeat(ws, a, state) {
+    if (a.player !== 0) return this.err(ws, "你已经有座位了");
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，请等本局结束");
+
+    // 同一账号不能占两个座位
+    for (const n of [1, 2]) {
+      const s = state.seats[String(n)];
+      if (s && s.pid === a.pid) return this.err(ws, "你的账号已在座位上");
+    }
+    const free = [1, 2].find(n => !state.seats[String(n)]);
+    if (!free) return this.err(ws, "座位已满，暂时无法入座");
+
+    state.seats[String(free)] = { pid: a.pid, name: a.name, connected: true, disconnectedAt: 0 };
+    if (this.seatedCount(state) === 2 && state.phase === PHASE.WAITING) {
+      state.phase = PHASE.PLAYING;
+    }
+    await this.setState(state);
+
+    // 只更新这一条连接的座位身份，并单独告知它自己的新座位号
+    ws.serializeAttachment({ ...a, player: free });
+    ws.send(JSON.stringify({ type: "seat", player: free }));
+    await this.broadcastState();
+    this.broadcast({ type: "system", text: `${a.name} 入座${state.phase === PHASE.PLAYING ? "，对局开始" : ""}` });
   }
 
   // ===== 断线处理：座位不立即释放，保留宽限期 =====
@@ -424,7 +569,11 @@ export class GameRoom extends DurableObject {
     state.winner = 0;
     state.winLine = [];
     state.moveCount = 0;
+    state.history = [];
+    state.lastMove = null;
     state.restartRequestedBy = null;
+    state.undoRequestedBy = null;
+    state.resultReason = "";
     state.phase = this.seatedCount(state) === 2 ? PHASE.PLAYING : PHASE.WAITING;
   }
 
@@ -438,7 +587,10 @@ export class GameRoom extends DurableObject {
       currentPlayer: state.currentPlayer,
       winner: state.winner,
       winLine: state.winLine,
+      lastMove: state.lastMove || null,
       restartRequestedBy: state.restartRequestedBy,
+      undoRequestedBy: state.undoRequestedBy || null,
+      resultReason: state.resultReason || "",
       players: this.getPlayerList(state)
     });
   }
@@ -459,7 +611,11 @@ export class GameRoom extends DurableObject {
       winner: 0,           // 0 无 1黑 2白 3平局
       winLine: [],
       moveCount: 0,
+      history: [],         // 落子历史（悔棋要回退到上一步）
+      lastMove: null,      // 最后一手，前端用来高亮
       restartRequestedBy: null,
+      undoRequestedBy: null,
+      resultReason: "",     // five | draw | resign，重连后仍能显示正确的结束语
       seats: { "1": null, "2": null }
     };
   }

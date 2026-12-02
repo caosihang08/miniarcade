@@ -17,10 +17,18 @@ const noticeEl = document.getElementById("notice");
 const playersBar = document.getElementById("playersBar");
 const boardEl = document.getElementById("board");
 const restartBtn = document.getElementById("restart");
-const restartBar = document.getElementById("restartBar");
-const restartText = document.getElementById("restartText");
-const acceptRestartBtn = document.getElementById("acceptRestartBtn");
-const declineRestartBtn = document.getElementById("declineRestartBtn");
+const undoBtn = document.getElementById("undoBtn");
+const resignBtn = document.getElementById("resignBtn");
+const requestBar = document.getElementById("requestBar");
+const requestText = document.getElementById("requestText");
+const acceptRequestBtn = document.getElementById("acceptRequestBtn");
+const declineRequestBtn = document.getElementById("declineRequestBtn");
+const spectatorBar = document.getElementById("spectatorBar");
+const spectatorText = document.getElementById("spectatorText");
+const takeSeatBtn = document.getElementById("takeSeatBtn");
+const resultBanner = document.getElementById("resultBanner");
+const resultTitle = document.getElementById("resultTitle");
+const resultSub = document.getElementById("resultSub");
 const soundToggleBtn = document.getElementById("soundToggle");
 const leaveBtn = document.getElementById("leaveBtn");
 const blackNameEl = document.getElementById("blackName");
@@ -59,8 +67,13 @@ let currentPlayer = 1;
 let winner = 0;
 let winLine = [];
 let lastMove = null;
-let pendingCell = null; // 触屏待确认的格子
+let pendingCell = null;      // 触屏待确认的格子
 let restartRequestedBy = 0;
+let undoRequestedBy = 0;
+let playersList = [];
+let lastResultReason = "";   // "five" | "draw" | "resign"
+let resignArmed = false;     // 认输二次确认
+let resignTimer = null;
 let soundOn = true;
 let ws = null;
 
@@ -110,6 +123,21 @@ function playWinSound() {
     gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
     osc.connect(gain); gain.connect(ctx.destination);
     osc.start(start); osc.stop(start + 0.3);
+  });
+}
+function playResignSound() {
+  if (!soundOn) return;
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  [392, 311, 262].forEach((freq, i) => {
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = "sine"; osc.frequency.value = freq;
+    const start = ctx.currentTime + i * 0.14;
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(0.16, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(start); osc.stop(start + 0.34);
   });
 }
 
@@ -178,33 +206,59 @@ function handleMessage(data) {
     case "state":
       applySnapshot(data);
       break;
+    case "seat":
+      // 观战者入座成功：服务端下发新座位号
+      myPlayer = data.player;
+      showNotice(`你已入座，执${data.player === 1 ? "黑" : "白"}`, "info");
+      updateStatus();
+      drawBoard();
+      updateSpectatorUI();
+      updateControlsUI();
+      break;
     case "move":
       board = data.board;
       currentPlayer = data.currentPlayer;
       lastMove = { row: data.row, col: data.col };
       pendingCell = null; // 落子已生效，清掉预览
+      undoRequestedBy = 0; // 有人落子，悔棋请求作废
       playStoneSound(data.player);
       updateStatus();
       drawBoard();
+      updateControlsUI();
       break;
     case "result":
       winner = data.winner;
       winLine = data.winLine || [];
+      lastResultReason = data.reason || "five";
       phase = "finished";
       updateStatus();
       drawBoard();
-      if (winner !== 3) playWinSound();
-      updateRestartUI();
+      showResultBanner();
+      if (winner === 3 || data.reason === "resign") playResignSound();
+      else playWinSound();
+      updateRequestUI();
+      updateControlsUI();
+      updateSpectatorUI();
       break;
     case "restartRequested":
       restartRequestedBy = data.by;
       showNotice(data.text, "info");
-      updateRestartUI();
+      updateRequestUI();
       break;
     case "restartDeclined":
       restartRequestedBy = 0;
       showNotice(data.text, "info");
-      updateRestartUI();
+      updateRequestUI();
+      break;
+    case "undoRequested":
+      undoRequestedBy = data.by;
+      showNotice(data.text, "info");
+      updateRequestUI();
+      break;
+    case "undoDeclined":
+      undoRequestedBy = 0;
+      showNotice(data.text, "info");
+      updateRequestUI();
       break;
     case "kicked":
       // 被新窗口顶下线：禁止自动重连，避免两边互相顶
@@ -224,6 +278,9 @@ function handleMessage(data) {
     case "players":
       updatePlayers(data.players);
       break;
+    case "leaderboardStale":
+      showNotice("战绩写入失败，排行榜可能未更新", "error");
+      break;
     case "error":
       showNotice(data.text, "error");
       break;
@@ -237,23 +294,66 @@ function applySnapshot(data) {
   currentPlayer = data.currentPlayer;
   winner = data.winner;
   winLine = data.winLine || [];
+  lastMove = data.lastMove || null;
   restartRequestedBy = data.restartRequestedBy || 0;
+  undoRequestedBy = data.undoRequestedBy || 0;
+  lastResultReason = data.resultReason || lastResultReason;
   pendingCell = null; // 局面变化后清掉预览
   if (data.players) updatePlayers(data.players);
   updateStatus();
   drawBoard();
-  updateRestartUI();
+  updateRequestUI();
+  updateControlsUI();
+  updateSpectatorUI();
+  updateResultVisibility();
 }
 
 // 更新玩家名字与在线状态
 function updatePlayers(players) {
-  const black = players.find(p => p.player === 1);
-  const white = players.find(p => p.player === 2);
+  playersList = players || [];
+  const black = playersList.find(p => p.player === 1);
+  const white = playersList.find(p => p.player === 2);
+  const spectators = playersList.filter(p => p.player === 0);
+
   blackNameEl.textContent = black ? black.name + (black.connected === false ? "（掉线）" : "") : "黑方（等待）";
   whiteNameEl.textContent = white ? white.name + (white.connected === false ? "（掉线）" : "") : "白方（等待）";
-  playersBar.textContent = players.map(p =>
-    `${p.player === 1 ? "黑" : p.player === 2 ? "白" : "观"}: ${p.name}${p.connected === false ? "（掉线）" : ""}`
-  ).join("  ·  ");
+
+  const parts = [];
+  if (black) parts.push(`黑: ${black.name}${black.connected === false ? "（掉线）" : ""}`);
+  if (white) parts.push(`白: ${white.name}${white.connected === false ? "（掉线）" : ""}`);
+  if (spectators.length) parts.push(`观战 ${spectators.length} 人`);
+  playersBar.textContent = parts.join("  ·  ");
+
+  updateSpectatorUI();
+}
+
+// 空座位数量（0 或 1）
+function freeSeatCount() {
+  const seated = playersList.filter(p => p.player === 1 || p.player === 2).length;
+  return Math.max(0, 2 - seated);
+}
+
+// 观战条：只有观战者看得到；有空位时才可入座
+function updateSpectatorUI() {
+  const isSpectator = myPlayer === 0 && !gameRoom.classList.contains("hidden");
+  spectatorBar.classList.toggle("hidden", !isSpectator);
+  if (!isSpectator) return;
+
+  const free = freeSeatCount();
+  if (phase === "playing") {
+    spectatorText.textContent = "你正在观战（对局进行中）";
+    takeSeatBtn.classList.add("hidden");
+  } else if (free > 0) {
+    spectatorText.textContent = "你正在观战，有空位可以入座";
+    takeSeatBtn.classList.remove("hidden");
+    takeSeatBtn.disabled = false;
+    takeSeatBtn.textContent = "入座";
+  } else {
+    spectatorText.textContent = "你正在观战（座位已满，等一局结束）";
+    takeSeatBtn.classList.remove("hidden");
+    takeSeatBtn.disabled = true;
+    takeSeatBtn.textContent = "暂无空位";
+  }
 }
 
 // 状态栏：按阶段区分，长期提示不被报错覆盖
@@ -268,7 +368,7 @@ function updateStatus() {
     return;
   }
   if (myPlayer === 0) {
-    statusEl.textContent = "观战中";
+    statusEl.textContent = "观战中 · 棋盘只读";
   } else if (currentPlayer === myPlayer) {
     statusEl.textContent = "轮到你落子";
   } else {
@@ -276,19 +376,73 @@ function updateStatus() {
   }
 }
 
-// 重开按钮与请求条
-function updateRestartUI() {
-  const finished = phase === "finished";
-  restartBtn.classList.toggle("hidden", !finished);
-  // 我发起的请求：等待对方；对方发起的请求：显示同意/拒绝
-  const pendingFromOther = finished && restartRequestedBy && restartRequestedBy !== myPlayer && myPlayer !== 0;
-  restartBar.classList.toggle("hidden", !pendingFromOther);
-  if (pendingFromOther) {
-    const names = playersBar.textContent;
-    restartText.textContent = "对方请求再来一局";
+// ===== 终局遮罩 =====
+function updateResultVisibility() {
+  const show = phase === "finished" && winner !== 0;
+  resultBanner.classList.toggle("hidden", !show);
+  if (show) showResultBanner();
+  else resultBanner.classList.remove("win", "lose", "draw");
+}
+
+function showResultBanner() {
+  if (phase !== "finished" || winner === 0) return;
+  resultBanner.classList.remove("hidden", "win", "lose", "draw");
+
+  let title, sub, tone;
+  if (winner === 3) {
+    title = "平局";
+    sub = "棋盘已下满，无人五连";
+    tone = "draw";
+  } else if (myPlayer === 0) {
+    title = (winner === 1 ? "黑棋" : "白棋") + "获胜";
+    sub = lastResultReason === "resign" ? "对手认输" : "五连达成";
+    tone = "win";
+  } else if (winner === myPlayer) {
+    title = "你赢了";
+    sub = lastResultReason === "resign" ? "对方认输" : "五连达成";
+    tone = "win";
+  } else {
+    title = "你输了";
+    sub = lastResultReason === "resign" ? "你已认输" : "对手连成五子";
+    tone = "lose";
   }
+  resultTitle.textContent = title;
+  resultSub.textContent = sub;
+  resultBanner.classList.add(tone);
+}
+
+// 请求条：重开（终局）与悔棋（对局中）共用
+function pendingRequestKind() {
+  if (myPlayer === 0) return null;
+  if (phase === "finished" && restartRequestedBy && restartRequestedBy !== myPlayer) return "restart";
+  if (phase === "playing" && undoRequestedBy && undoRequestedBy !== myPlayer) return "undo";
+  return null;
+}
+
+function updateRequestUI() {
+  const kind = pendingRequestKind();
+  requestBar.classList.toggle("hidden", !kind);
+  if (!kind) return;
+  requestText.textContent = kind === "restart" ? "对方请求再来一局" : "对方请求悔棋，撤回一步";
+}
+
+// 控制按钮可见性：悔棋只在对局中且最后一手是自己时出现
+function updateControlsUI() {
+  const playing = phase === "playing";
+  const seated = myPlayer !== 0;
+
+  restartBtn.classList.toggle("hidden", phase !== "finished" || !seated);
   restartBtn.textContent = restartRequestedBy === myPlayer ? "已请求，等待对方…" : "请求再来一局";
   restartBtn.disabled = !!restartRequestedBy;
+
+  const canUndo = playing && seated && lastMove
+    && board[lastMove.row] && board[lastMove.row][lastMove.col] === myPlayer;
+  undoBtn.classList.toggle("hidden", !canUndo);
+  undoBtn.disabled = !!undoRequestedBy;
+  undoBtn.textContent = undoRequestedBy === myPlayer ? "已请求悔棋…" : "悔棋";
+
+  resignBtn.classList.toggle("hidden", !playing || !seated);
+  if (!resignArmed) resignBtn.textContent = "认输";
 }
 
 // 画棋盘
@@ -311,7 +465,12 @@ function drawBoard() {
         if (board[r][c] === 1) blackCount++; else whiteCount++;
         const piece = document.createElement("div");
         piece.className = "piece " + (board[r][c] === 1 ? "black" : "white");
-        if (winLine.some(([wr, wc]) => wr === r && wc === c)) piece.classList.add("win");
+        const idx = winLine.findIndex(([wr, wc]) => wr === r && wc === c);
+        if (idx >= 0) {
+          piece.classList.add("win");
+          // 五颗棋子依次点亮，形成"连线扫过"的效果
+          piece.style.animationDelay = (idx * 110) + "ms";
+        }
         cell.appendChild(piece);
       }
       cell.addEventListener("click", () => sendMove(r, c));
@@ -361,6 +520,10 @@ function showNotice(text, type = "error") {
   noticeTimer = setTimeout(() => {
     noticeEl.classList.add("hidden");
   }, type === "error" ? 4000 : 3000);
+}
+
+function send(msg) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
 // ===== 按钮事件 =====
@@ -437,20 +600,55 @@ copyLinkBtn.addEventListener("click", async () => {
   }
 });
 
+// 再来一局：需对方同意
 restartBtn.addEventListener("click", () => {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: "restartRequest" }));
-  }
+  if (restartRequestedBy) return;
+  send({ type: "restartRequest" });
 });
-acceptRestartBtn.addEventListener("click", () => {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: "restartAccept" }));
-  }
+
+// 悔棋：需对方同意
+undoBtn.addEventListener("click", () => {
+  if (undoRequestedBy) return;
+  send({ type: "undoRequest" });
 });
-declineRestartBtn.addEventListener("click", () => {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: "restartDecline" }));
+
+// 认输：两步确认，避免手机误触直接判负
+resignBtn.addEventListener("click", () => {
+  if (!resignArmed) {
+    resignArmed = true;
+    resignBtn.textContent = "确认认输";
+    resignBtn.classList.add("armed");
+    clearTimeout(resignTimer);
+    resignTimer = setTimeout(() => {
+      resignArmed = false;
+      resignBtn.textContent = "认输";
+      resignBtn.classList.remove("armed");
+    }, 4000);
+    return;
   }
+  resignArmed = false;
+  resignBtn.textContent = "认输";
+  resignBtn.classList.remove("armed");
+  clearTimeout(resignTimer);
+  send({ type: "resign" });
+});
+
+// 请求条：同意 / 拒绝，按当前请求类型分发
+acceptRequestBtn.addEventListener("click", () => {
+  const kind = pendingRequestKind();
+  if (kind === "restart") send({ type: "restartAccept" });
+  else if (kind === "undo") send({ type: "undoAccept" });
+});
+declineRequestBtn.addEventListener("click", () => {
+  const kind = pendingRequestKind();
+  if (kind === "restart") send({ type: "restartDecline" });
+  else if (kind === "undo") send({ type: "undoDecline" });
+});
+
+// 观战者入座
+takeSeatBtn.addEventListener("click", () => {
+  if (takeSeatBtn.disabled) return;
+  send({ type: "takeSeat" });
 });
 
 soundToggleBtn.addEventListener("click", () => {

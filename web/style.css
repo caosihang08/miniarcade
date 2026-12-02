@@ -164,6 +164,10 @@ h1 {
 }
 
 /* 棋盘 */
+.board-wrap {
+  position: relative;
+  width: min(88vw, 560px);
+}
 .board {
   display: grid;
   grid-template-columns: repeat(15, 1fr);
@@ -171,7 +175,7 @@ h1 {
   background: #c8934a;
   border: 4px solid #7d5a26;
   border-radius: 6px;
-  width: min(88vw, 560px);
+  width: 100%;
   aspect-ratio: 1;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55),
               0 0 0 1px rgba(255, 255, 255, 0.06),
@@ -218,9 +222,75 @@ h1 {
   box-shadow: inset -2px -2px 4px rgba(0,0,0,0.12), 0 2px 4px rgba(0,0,0,0.4);
 }
 
-/* 胜利连线高亮 */
+/* 胜利连线高亮：逐颗脉冲，配合 JS 设置的 animation-delay 形成"点亮"效果 */
 .piece.win {
-  box-shadow: 0 0 16px 4px rgba(126, 231, 135, 0.75);
+  animation: winPulse 1.15s ease-in-out infinite;
+}
+@keyframes winPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 14px 3px rgba(126, 231, 135, 0.55);
+  }
+  50% {
+    transform: scale(1.12);
+    box-shadow: 0 0 26px 9px rgba(126, 231, 135, 0.95);
+  }
+}
+
+/* 胜负遮罩：覆盖棋盘、不挡点击 */
+.result-banner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+  border-radius: 6px;
+  background: radial-gradient(circle at 50% 45%, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.18) 72%);
+  animation: bannerFade 0.45s ease-out;
+}
+@keyframes bannerFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.result-title {
+  font-size: clamp(26px, 5vw, 42px);
+  font-weight: 800;
+  letter-spacing: 3px;
+  transform-origin: center;
+  animation: titlePop 0.5s cubic-bezier(0.2, 1.5, 0.4, 1) 0.1s both;
+}
+@keyframes titlePop {
+  from { transform: scale(0.6); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.result-sub {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.72);
+  letter-spacing: 1px;
+  animation: bannerFade 0.6s ease-out 0.25s both;
+}
+.result-banner.win .result-title {
+  background: linear-gradient(90deg, #9ef0a8, #56d364, #d6ff9b);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 18px rgba(86, 211, 100, 0.55));
+}
+.result-banner.lose .result-title {
+  background: linear-gradient(90deg, #ffb4ae, #f85149);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 16px rgba(248, 81, 73, 0.45));
+}
+.result-banner.draw .result-title {
+  background: linear-gradient(90deg, #d6dde5, #8b949e);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 /* 触屏待确认的预览棋子：半透明 + 呼吸动画 */
@@ -739,8 +809,8 @@ h1 {
 }
 .link-btn:hover { text-decoration: underline; }
 
-/* 重开请求条 */
-.restart-bar {
+/* 请求条（重开 / 悔棋共用） */
+.request-bar {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -755,6 +825,43 @@ h1 {
   color: #bc8cff;
   font-size: 14px;
   font-weight: 500;
+}
+
+/* 观战条：持续显示，占位不抢状态栏 */
+.spectator-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 0 auto 16px;
+  padding: 11px 18px;
+  max-width: 560px;
+  background: rgba(88, 166, 255, 0.1);
+  border: 1px dashed rgba(88, 166, 255, 0.45);
+  border-radius: 10px;
+  color: #79c0ff;
+  font-size: 14px;
+}
+
+/* 危险操作按钮（认输） */
+.btn-danger {
+  color: #ff7b72;
+  border-color: rgba(248, 81, 73, 0.45);
+}
+.btn-danger:hover {
+  background: rgba(248, 81, 73, 0.12);
+  color: #ffa198;
+}
+.btn-danger.armed {
+  background: rgba(248, 81, 73, 0.22);
+  border-color: rgba(248, 81, 73, 0.75);
+  color: #ffdcd7;
+  animation: armedPulse 0.9s ease-in-out infinite;
+}
+@keyframes armedPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(248, 81, 73, 0.35); }
+  50% { box-shadow: 0 0 0 6px rgba(248, 81, 73, 0); }
 }
 .btn:disabled { opacity: 0.45; cursor: default; transform: none; box-shadow: none; }
 
