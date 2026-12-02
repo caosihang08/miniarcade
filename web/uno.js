@@ -620,3 +620,5 @@ loadChatOptions();
     await joinRoom(inviteRoom);
   }
 })();
+
+window.__pageReady = "uno";

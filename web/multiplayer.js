@@ -918,3 +918,5 @@ const inviteRoom = params.get("room");
     await joinRoom(inviteRoom);
   }
 })();
+
+window.__pageReady = "multiplayer";
