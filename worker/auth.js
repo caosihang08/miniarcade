@@ -68,15 +68,24 @@ function validateMotto(m) {
 const NAME_COOLDOWN_MS = 30 * 60 * 1000;
 
 // ===== 登录/注册限流 =====
-// 复用 login_fails 表，用 key 前缀区分作用域（login: / register:）
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_MAX_FAILS = 10;
-const REGISTER_WINDOW_MS = 60 * 60 * 1000;
-const REGISTER_MAX = 5; // 同一 IP 每小时最多注册 5 个账号
+// 复用 login_fails 表（列名 ip，实际存的是"作用域:键"复合字符串，当作 TEXT 主键用）
+//
+// 设计原则：同一 WiFi / 同一校园网下所有人的公网 IP 相同，
+// 所以不能按"每 IP 固定次数"卡死，否则一人输错密码会连累全场。
+// 改为：按「IP + 账号」隔离计数，另加一个宽松的 IP 整体上限兜底脚本化攻击。
 
-async function isRateLimited(env, ip, scope, max, windowMs) {
-  if (!ip) return null; // 拿不到客户端 IP 时不做限流，避免所有人共用同一个桶
-  const key = scope + ":" + ip;
+// 登录失败：单个"IP + 账号"15 分钟内 8 次；同一 IP 整体 1 小时 80 次
+const LOGIN_USER_MAX = 8;
+const LOGIN_USER_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_IP_MAX = 80;
+const LOGIN_IP_WINDOW_MS = 60 * 60 * 1000;
+
+// 注册：同一 IP 每小时 30 个账号（覆盖十来人聚会，同时挡住批量注册）
+const REGISTER_MAX = 30;
+const REGISTER_WINDOW_MS = 60 * 60 * 1000;
+
+async function isRateLimited(env, key, max, windowMs) {
+  if (!key) return null; // 拿不到客户端 IP 时不做限流，避免所有人共用同一个桶
   const row = await env.DB.prepare(
     "SELECT count, window_start FROM login_fails WHERE ip = ?"
   ).bind(key).first();
@@ -86,9 +95,8 @@ async function isRateLimited(env, ip, scope, max, windowMs) {
   return { until: row.window_start + windowMs };
 }
 
-async function bumpRate(env, ip, scope, windowMs) {
-  if (!ip) return; // 无 IP 不计数
-  const key = scope + ":" + ip;
+async function bumpRate(env, key, windowMs) {
+  if (!key) return; // 无 IP 不计数
   const now = Date.now();
   const row = await env.DB.prepare(
     "SELECT count, window_start FROM login_fails WHERE ip = ?"
@@ -103,19 +111,34 @@ async function bumpRate(env, ip, scope, windowMs) {
   }
 }
 
-async function clearRate(env, ip, scope) {
-  if (!ip) return;
-  await env.DB.prepare("DELETE FROM login_fails WHERE ip = ?").bind(scope + ":" + ip).run();
+async function clearRate(env, key) {
+  if (!key) return;
+  await env.DB.prepare("DELETE FROM login_fails WHERE ip = ?").bind(key).run();
 }
 
-// 登录失败计数
-const isLoginBlocked = (env, ip) => isRateLimited(env, ip, "login", LOGIN_MAX_FAILS, LOGIN_WINDOW_MS);
-const recordLoginFail = (env, ip) => bumpRate(env, ip, "login", LOGIN_WINDOW_MS);
-const clearLoginFails = (env, ip) => clearRate(env, ip, "login");
+// 登录失败计数：先查"该账号在该 IP"的精确桶，再查 IP 整体桶
+async function isLoginBlocked(env, ip, username) {
+  const exact = await isRateLimited(env, ip ? `login:${ip}:${username}` : "", LOGIN_USER_MAX, LOGIN_USER_WINDOW_MS);
+  if (exact) return { ...exact, scope: "account" };
+  const byIp = await isRateLimited(env, ip ? `login_ip:${ip}` : "", LOGIN_IP_MAX, LOGIN_IP_WINDOW_MS);
+  return byIp ? { ...byIp, scope: "ip" } : null;
+}
+
+async function recordLoginFail(env, ip, username) {
+  if (!ip) return;
+  await bumpRate(env, `login:${ip}:${username}`, LOGIN_USER_WINDOW_MS);
+  await bumpRate(env, `login_ip:${ip}`, LOGIN_IP_WINDOW_MS);
+}
+
+// 登录成功只清掉自己的精确桶，不动 IP 整体桶（防止用有效账号给攻击者清零）
+async function clearLoginFails(env, ip, username) {
+  if (!ip) return;
+  await clearRate(env, `login:${ip}:${username}`);
+}
 
 // 注册频率限制
-const isRegisterBlocked = (env, ip) => isRateLimited(env, ip, "reg", REGISTER_MAX, REGISTER_WINDOW_MS);
-const recordRegister = (env, ip) => bumpRate(env, ip, "reg", REGISTER_WINDOW_MS);
+const isRegisterBlocked = (env, ip) => isRateLimited(env, ip ? `reg:${ip}` : "", REGISTER_MAX, REGISTER_WINDOW_MS);
+const recordRegister = (env, ip) => bumpRate(env, ip ? `reg:${ip}` : "", REGISTER_WINDOW_MS);
 
 function clientIp(request) {
   return request.headers.get("CF-Connecting-IP") || "";

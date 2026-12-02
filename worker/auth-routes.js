@@ -153,12 +153,12 @@ export async function handleAuth(pathname, request, env) {
     const pwIssue = passwordIssue(password);
     if (pwIssue) return json({ error: pwIssue }, 400);
 
-    // 注册频率限制：同一 IP 每小时最多 5 个账号
+    // 注册频率限制：同一 IP 每小时最多 30 个账号（够十来人聚会，同时挡批量注册）
     const regIp = clientIp(request);
     const regBlocked = await isRegisterBlocked(env, regIp);
     if (regBlocked) {
       const remainMin = Math.ceil((regBlocked.until - Date.now()) / 60000);
-      return json({ error: `注册过于频繁，请 ${remainMin} 分钟后再试` }, 429);
+      return json({ error: `当前网络注册过于频繁，请 ${remainMin} 分钟后再试` }, 429);
     }
 
     const exists = await env.DB.prepare("SELECT user_id FROM users WHERE username = ?").bind(username).first();
@@ -201,30 +201,33 @@ export async function handleAuth(pathname, request, env) {
 
     if (!username || !password) return json({ error: "请填写账号和密码" }, 400);
 
-    // 限流：同一 IP 15 分钟内失败 10 次后暂时锁定
+    // 限流：同一账号在同一网络下失败过多只锁该账号；IP 整体另有宽松上限
     const ip = clientIp(request);
-    const blocked = await isLoginBlocked(env, ip);
+    const blocked = await isLoginBlocked(env, ip, username);
     if (blocked) {
       const remainMin = Math.ceil((blocked.until - Date.now()) / 60000);
-      return json({ error: `尝试次数过多，请 ${remainMin} 分钟后再试` }, 429);
+      const msg = blocked.scope === "account"
+        ? `该账号密码错误次数过多，请 ${remainMin} 分钟后再试`
+        : `当前网络登录尝试过多，请 ${remainMin} 分钟后再试`;
+      return json({ error: msg }, 429);
     }
 
     const row = await env.DB.prepare(
       "SELECT user_id, username, display_name, password_hash, salt FROM users WHERE username = ?"
     ).bind(username).first();
     if (!row) {
-      await recordLoginFail(env, ip);
+      await recordLoginFail(env, ip, username);
       return json({ error: "账号或密码错误" }, 401);
     }
 
     const computed = await derive(password, row.salt);
     if (!safeEqual(computed, row.password_hash)) {
-      await recordLoginFail(env, ip);
+      await recordLoginFail(env, ip, username);
       return json({ error: "账号或密码错误" }, 401);
     }
 
-    // 登录成功清空该 IP 的失败计数
-    await clearLoginFails(env, ip);
+    // 登录成功清空该账号在本网络的失败计数
+    await clearLoginFails(env, ip, username);
     await cleanExpiredSessions(env);
     const session = await createSession(env, row.user_id);
     const uid = await allocateUid(env, row.user_id);
