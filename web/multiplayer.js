@@ -55,9 +55,13 @@ const bubbleLayer = document.getElementById("bubbleLayer");
 let currentUser = null;
 async function requireLogin() {
   try {
-    const res = await fetch("/api/me");
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch("/api/me", { signal: ctrl.signal, cache: "no-store" });
+    clearTimeout(timer);
     const data = await res.json();
     if (!data.user) {
+      lobbyMsg.textContent = "尚未登录，正在跳转登录页…";
       location.replace("auth.html?next=" + encodeURIComponent("multiplayer.html" + location.search));
       return false;
     }
@@ -66,7 +70,7 @@ async function requireLogin() {
     nameInput.disabled = true; // 昵称来自账号，不能在这里改
     return true;
   } catch (e) {
-    lobbyMsg.textContent = "无法确认登录状态，请刷新重试";
+    lobbyMsg.textContent = "读取登录状态失败（" + (e.message || "网络异常") + "），请强制刷新重试";
     return false;
   }
 }

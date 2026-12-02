@@ -1818,3 +1818,6 @@ h1 {
   color: #fff;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
+
+/* 大厅里不需要发言按钮，进房后再出现（UNO 页的按钮在游戏区之外） */
+.lobby:not(.hidden) ~ .chat-fab { display: none; }

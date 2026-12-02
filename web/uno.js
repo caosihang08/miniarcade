@@ -1,6 +1,14 @@
 // ===== 联机 UNO 前端 =====
 const el = (id) => document.getElementById(id);
 
+// 脚本一旦出错，直接把原因显示在页面上，避免"静默卡在加载中"
+window.addEventListener("error", (e) => {
+  const box = document.getElementById("lobbyMsg");
+  if (box && !box.textContent) {
+    box.textContent = "页面脚本出错：" + (e.message || "未知错误") + "，请强制刷新（Ctrl+Shift+R）";
+  }
+});
+
 const lobby = el("lobby");
 const gameRoom = el("gameRoom");
 const nameInput = el("nameInput");
@@ -73,9 +81,14 @@ let sayCooldownUntil = 0;
 // ===== 登录检查 =====
 async function requireLogin() {
   try {
-    const res = await fetch("/api/me");
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    // cache: "no-store" 与服务端响应头双保险，杜绝读到旧的登录状态
+    const res = await fetch("/api/me", { signal: ctrl.signal, cache: "no-store" });
+    clearTimeout(timer);
     const data = await res.json();
     if (!data.user) {
+      lobbyMsg.textContent = "尚未登录，正在跳转登录页…";
       location.replace("auth.html?next=" + encodeURIComponent("uno.html" + location.search));
       return false;
     }
@@ -84,7 +97,7 @@ async function requireLogin() {
     nameInput.disabled = true;
     return true;
   } catch (e) {
-    lobbyMsg.textContent = "无法确认登录状态，请刷新重试";
+    lobbyMsg.textContent = "读取登录状态失败（" + (e.message || "网络异常") + "），请强制刷新重试";
     return false;
   }
 }
