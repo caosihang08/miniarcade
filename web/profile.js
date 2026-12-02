@@ -40,6 +40,7 @@ function render() {
   const total = wins + losses + draws;
   const rate = total > 0 ? Math.round(wins / total * 100) : null;
 
+  el("rating").textContent = p.rating ?? 1000;
   el("wins").textContent = wins;
   el("losses").textContent = losses;
   el("draws").textContent = draws;
@@ -115,7 +116,6 @@ el("saveEditBtn").addEventListener("click", async () => {
     }
 
     await loadProfile();
-
     if (data.nameError) {
       // 昵称没改成，但宣言可能已保存：留在面板提示，不关闭
       el("editMsg").textContent = data.nameError + "（宣言已保存）";
@@ -151,3 +151,151 @@ el("copyUidBtn").addEventListener("click", async () => {
 });
 
 loadProfile();
+
+// ===== 最近对局 =====
+const REASON_LABEL = { five: "五连", draw: "棋盘下满", resign: "认输" };
+
+function fmtDate(ts) {
+  const d = new Date(ts);
+  const pad = n => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function fmtDur(ms) {
+  const total = Math.round((ms || 0) / 1000);
+  const m = Math.floor(total / 60);
+  const sec = total % 60;
+  return m > 0 ? `${m} 分 ${sec} 秒` : `${sec} 秒`;
+}
+
+async function loadRecent() {
+  const box = el("recentList");
+  try {
+    const res = await fetch("/api/games/recent?limit=10");
+    if (!res.ok) throw new Error("bad");
+    const list = await res.json();
+    if (!Array.isArray(list) || list.length === 0) {
+      box.innerHTML = '<p class="recent-empty">还没有对局记录，去联机打一局吧</p>';
+      el("recentHint").textContent = "";
+      return;
+    }
+    el("recentHint").textContent = `最近 ${list.length} 局`;
+    box.innerHTML = "";
+    for (const g of list) box.appendChild(recentRow(g));
+  } catch (e) {
+    box.innerHTML = '<p class="recent-empty">对局记录加载失败</p>';
+  }
+}
+
+function recentRow(g) {
+  const isBlack = g.black_user_id === (profile && profile.userId);
+  const oppName = isBlack ? g.white_name : g.black_name;
+  const draw = g.winner === 3;
+  const iWon = !draw && g.winner === (isBlack ? 1 : 2);
+
+  const row = document.createElement("div");
+  row.className = "recent-row";
+
+  const badge = document.createElement("span");
+  badge.className = "recent-result " + (draw ? "draw" : iWon ? "win" : "lose");
+  badge.textContent = draw ? "平" : iWon ? "胜" : "负";
+
+  const info = document.createElement("div");
+  info.className = "recent-info";
+  const l1 = document.createElement("div");
+  l1.className = "recent-opp";
+  l1.textContent = (isBlack ? "执黑 对 " : "执白 对 ") + (oppName || "对手");
+  const l2 = document.createElement("div");
+  l2.className = "recent-sub";
+  l2.textContent = `${fmtDate(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || "结束"}`;
+  info.append(l1, l2);
+
+  const btn = document.createElement("button");
+  btn.className = "btn btn-ghost btn-small";
+  btn.textContent = "复盘";
+  btn.addEventListener("click", () => openReplay(g.game_id));
+
+  row.append(badge, info, btn);
+  return row;
+}
+
+// ===== 复盘 =====
+const RSIZE = 15;
+const replay = { moves: [], step: 0, timer: null, game: null };
+
+async function openReplay(gameId) {
+  try {
+    const res = await fetch("/api/game/" + encodeURIComponent(gameId));
+    if (!res.ok) throw new Error("bad");
+    const g = await res.json();
+    replay.game = g;
+    replay.moves = Array.isArray(g.moves) ? g.moves : [];
+    replay.step = replay.moves.length; // 默认停在终局，再往回拖
+    const isBlack = g.black_user_id === (profile && profile.userId);
+    const draw = g.winner === 3;
+    const iWon = !draw && g.winner === (isBlack ? 1 : 2);
+    el("replayMeta").textContent = `${draw ? "平局" : iWon ? "你赢了" : "你输了"} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || ""}`;
+    el("replayPanel").classList.remove("hidden");
+    renderReplay();
+  } catch (e) {
+    el("recentHint").textContent = "这局棋谱加载失败";
+  }
+}
+
+function renderReplay() {
+  const boardEl = el("replayBoard");
+  boardEl.innerHTML = "";
+  const total = replay.moves.length;
+  const shown = Math.min(replay.step, total);
+  const grid = Array.from({ length: RSIZE }, () => new Array(RSIZE).fill(0));
+  for (let i = 0; i < shown; i++) {
+    const [r, c, p] = replay.moves[i];
+    grid[r][c] = p;
+  }
+  const lastMove = shown > 0 ? replay.moves[shown - 1] : null;
+
+  for (let r = 0; r < RSIZE; r++) {
+    for (let c = 0; c < RSIZE; c++) {
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      if (lastMove && lastMove[0] === r && lastMove[1] === c) cell.classList.add("last-move");
+      if (grid[r][c] !== 0) {
+        const piece = document.createElement("div");
+        piece.className = "piece " + (grid[r][c] === 1 ? "black" : "white");
+        cell.appendChild(piece);
+      }
+      boardEl.appendChild(cell);
+    }
+  }
+  el("stepLabel").textContent = `${shown} / ${total}`;
+  el("prevBtn").disabled = shown <= 0;
+  el("firstBtn").disabled = shown <= 0;
+  el("nextBtn").disabled = shown >= total;
+  el("lastBtn").disabled = shown >= total;
+}
+
+function setStep(n) {
+  replay.step = Math.max(0, Math.min(n, replay.moves.length));
+  renderReplay();
+}
+
+function stopAuto() {
+  if (replay.timer) { clearInterval(replay.timer); replay.timer = null; }
+  el("autoBtn").textContent = "自动播放";
+}
+
+el("closeReplayBtn").addEventListener("click", () => { stopAuto(); el("replayPanel").classList.add("hidden"); });
+el("firstBtn").addEventListener("click", () => setStep(0));
+el("prevBtn").addEventListener("click", () => setStep(replay.step - 1));
+el("nextBtn").addEventListener("click", () => setStep(replay.step + 1));
+el("lastBtn").addEventListener("click", () => setStep(replay.moves.length));
+el("autoBtn").addEventListener("click", () => {
+  if (replay.timer) { stopAuto(); return; }
+  if (replay.step >= replay.moves.length) setStep(0);
+  el("autoBtn").textContent = "停止";
+  replay.timer = setInterval(() => {
+    if (replay.step >= replay.moves.length) { stopAuto(); return; }
+    setStep(replay.step + 1);
+  }, 550);
+});
+
+loadProfile().then(loadRecent);

@@ -42,7 +42,7 @@ async function loadLeaderboard() {
     }
 
     let html = '<table class="lb-table"><thead><tr>' +
-      '<th class="lb-rank">排名</th><th>玩家</th><th>胜</th><th>负</th><th>平</th><th>胜率</th>' +
+      '<th class="lb-rank">排名</th><th>玩家</th><th>积分</th><th>胜</th><th>负</th><th>平</th><th>胜率</th>' +
       '</tr></thead><tbody>';
 
     data.forEach((p, i) => {
@@ -54,6 +54,7 @@ async function loadLeaderboard() {
       html += `<tr>
         <td class="lb-rank ${rankClass}">${i + 1}</td>
         <td>${label}</td>
+        <td class="lb-rating">${p.rating ?? 1000}</td>
         <td class="lb-win">${p.wins}</td>
         <td class="lb-loss">${p.losses}</td>
         <td>${p.draws || 0}</td>
@@ -74,5 +75,35 @@ function escapeHtml(str) {
   }[c]));
 }
 
+// 站点聚合数据：只显示总量，不含个人信息
+async function loadStats() {
+  const box = document.getElementById("siteStats");
+  if (!box) return;
+  try {
+    const res = await fetch("/api/stats");
+    const d = await res.json();
+    box.innerHTML = "";
+    const items = [
+      [d.users || 0, "注册玩家"],
+      [d.games || 0, "累计对局"],
+      [d.gamesToday || 0, "今日对局"],
+      [d.rooms || 0, "当前房间"]
+    ];
+    for (const [n, label] of items) {
+      const item = document.createElement("div");
+      item.className = "site-stat";
+      const num = document.createElement("b");
+      num.textContent = n;
+      const cap = document.createElement("span");
+      cap.textContent = label;
+      item.append(num, cap);
+      box.appendChild(item);
+    }
+  } catch (e) {
+    box.textContent = "";
+  }
+}
+
 initAccount();
 loadLeaderboard();
+loadStats();

@@ -47,11 +47,12 @@ export async function handleAuth(pathname, request, env) {
       "SELECT display_name, motto, name_changed_at, created_at FROM users WHERE user_id = ?"
     ).bind(user.userId).first();
     const stats = await env.DB.prepare(
-      "SELECT wins, losses, draws FROM players WHERE user_id = ?"
+      "SELECT wins, losses, draws, rating FROM players WHERE user_id = ?"
     ).bind(user.userId).first();
     const cooldown = await canChangeName(env, user.userId);
     return json({
       profile: {
+        userId: user.userId,
         uid,
         username: user.username,
         displayName: row?.display_name || user.displayName,
@@ -59,7 +60,8 @@ export async function handleAuth(pathname, request, env) {
         createdAt: row?.created_at || 0,
         wins: stats?.wins || 0,
         losses: stats?.losses || 0,
-        draws: stats?.draws || 0
+        draws: stats?.draws || 0,
+        rating: stats?.rating ?? 1000
       },
       cooldown
     });

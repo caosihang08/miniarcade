@@ -74,17 +74,65 @@ async function handleRequest(request, env) {
     return Response.json({ exists: !!row });
   }
 
-  // 排行榜：按胜场降序，取前 10
+  // 排行榜：按积分降序（同分再看胜场），取前 10
   // 带上 uid，前端显示成「昵称#UID」以便区分重名玩家
   if (pathname === "/api/leaderboard") {
     const { results } = await env.DB.prepare(
-      `SELECT p.name, p.wins, p.losses, p.draws, u.uid
+      `SELECT p.name, p.wins, p.losses, p.draws, p.rating, u.uid
        FROM players p LEFT JOIN users u ON u.user_id = p.user_id
-       ORDER BY p.wins DESC, p.losses ASC, p.updated_at DESC LIMIT 10`
+       ORDER BY p.rating DESC, p.wins DESC, p.updated_at DESC LIMIT 10`
     ).all();
     return new Response(JSON.stringify(results), {
       headers: { "Content-Type": "application/json" }
     });
+  }
+
+  // 我的最近对局（不含棋谱，列表用）
+  if (pathname === "/api/games/recent") {
+    const user = await getCurrentUser(request, env);
+    if (!user) return Response.json({ error: "请先登录" }, { status: 401 });
+    const raw = parseInt(url.searchParams.get("limit") || "10", 10);
+    const limit = Math.min(20, Math.max(1, Number.isNaN(raw) ? 10 : raw));
+    const { results } = await env.DB.prepare(
+      `SELECT game_id, room_id, black_user_id, white_user_id, black_name, white_name,
+              winner, reason, move_count, duration_ms, played_at
+       FROM games
+       WHERE black_user_id = ? OR white_user_id = ?
+       ORDER BY played_at DESC LIMIT ?`
+    ).bind(user.userId, user.userId, limit).all();
+    return Response.json(results || []);
+  }
+
+  // 单局棋谱详情：只有当事人能看
+  if (pathname.startsWith("/api/game/")) {
+    const user = await getCurrentUser(request, env);
+    if (!user) return Response.json({ error: "请先登录" }, { status: 401 });
+    const gameId = decodeURIComponent(pathname.slice("/api/game/".length));
+    const row = await env.DB.prepare("SELECT * FROM games WHERE game_id = ?").bind(gameId).first();
+    if (!row) return Response.json({ error: "对局不存在" }, { status: 404 });
+    if (row.black_user_id !== user.userId && row.white_user_id !== user.userId) {
+      return Response.json({ error: "只能查看自己的对局" }, { status: 403 });
+    }
+    let moves = [];
+    try { moves = JSON.parse(row.moves || "[]"); } catch (e) { moves = []; }
+    return Response.json({ ...row, moves });
+  }
+
+  // 站点聚合数据：只暴露总量，不含任何个人信息
+  if (pathname === "/api/stats") {
+    const now = new Date();
+    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const results = await env.DB.batch([
+      env.DB.prepare("SELECT COUNT(*) AS n FROM users"),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM games"),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM games WHERE played_at >= ?").bind(dayStart),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM rooms")
+    ]);
+    const pick = i => results[i]?.results?.[0]?.n || 0;
+    return Response.json(
+      { users: pick(0), games: pick(1), gamesToday: pick(2), rooms: pick(3) },
+      { headers: { "Cache-Control": "public, max-age=30" } }
+    );
   }
 
   // WebSocket 入口：必须已登录，身份从会话 Cookie 取，不信任前端参数

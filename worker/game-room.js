@@ -71,6 +71,7 @@ export class GameRoom extends DurableObject {
     const seated = this.seatedCount(state);
     if (state.phase === PHASE.WAITING && seated === 2) {
       state.phase = PHASE.PLAYING;
+      this.startClock(state);
     }
     await this.setState(state);
 
@@ -87,6 +88,9 @@ export class GameRoom extends DurableObject {
       restartRequestedBy: state.restartRequestedBy,
       undoRequestedBy: state.undoRequestedBy || null,
       resultReason: state.resultReason || "",
+      elapsed: state.elapsed || { "1": 0, "2": 0 },
+      turnStartedAt: state.turnStartedAt || 0,
+      serverNow: Date.now(),
       players: this.getPlayerList(state)
     }));
 
@@ -174,6 +178,7 @@ export class GameRoom extends DurableObject {
     }
     if (state.board[row][col] !== 0) return this.err(ws, "这里已经有棋子了");
 
+    this.accrue(state, player); // 落子即结算本步用时
     state.board[row][col] = player;
     state.moveCount = (state.moveCount || 0) + 1;
     state.history = state.history || [];
@@ -188,11 +193,12 @@ export class GameRoom extends DurableObject {
       state.resultReason = "five";
       state.phase = PHASE.FINISHED;
       state.restartRequestedBy = null;
+      state.turnStartedAt = 0;
       await this.setState(state);
-      this.broadcast({ type: "move", row, col, player, board: state.board, currentPlayer: player });
+      this.broadcast({ type: "move", row, col, player, board: state.board, currentPlayer: player, elapsed: state.elapsed, turnStartedAt: state.turnStartedAt, serverNow: Date.now() });
       this.broadcast({ type: "result", winner: player, winLine: line, reason: "five" });
       this.broadcast({ type: "system", text: `${player === 1 ? "黑棋" : "白棋"}获胜！` });
-      await this.recordResult(state, player, 0);
+      await this.recordResult(state, player, 0, "five");
     } else if (state.moveCount >= SIZE * SIZE) {
       // 棋盘下满无人五连 → 平局
       state.winner = 3;
@@ -200,17 +206,19 @@ export class GameRoom extends DurableObject {
       state.resultReason = "draw";
       state.phase = PHASE.FINISHED;
       state.restartRequestedBy = null;
+      state.turnStartedAt = 0;
       await this.setState(state);
-      this.broadcast({ type: "move", row, col, player, board: state.board, currentPlayer: player });
+      this.broadcast({ type: "move", row, col, player, board: state.board, currentPlayer: player, elapsed: state.elapsed, turnStartedAt: state.turnStartedAt, serverNow: Date.now() });
       this.broadcast({ type: "result", winner: 3, winLine: [], reason: "draw" });
       this.broadcast({ type: "system", text: "棋盘已满，本局平局" });
-      await this.recordResult(state, 0, 1);
+      await this.recordResult(state, 0, 1, "draw");
     } else {
       state.currentPlayer = player === 1 ? 2 : 1;
       await this.setState(state);
       this.broadcast({
         type: "move", row, col, player,
-        board: state.board, currentPlayer: state.currentPlayer
+        board: state.board, currentPlayer: state.currentPlayer,
+        elapsed: state.elapsed, turnStartedAt: state.turnStartedAt, serverNow: Date.now()
       });
     }
   }
@@ -270,12 +278,14 @@ export class GameRoom extends DurableObject {
       return this.err(ws, "对手已不在座位上，本局已无法继续");
     }
 
+    this.accrue(state, player);   // 认输也计入本步用时
     state.winner = opponent;
     state.winLine = [];
     state.resultReason = "resign";
     state.phase = PHASE.FINISHED;
     state.restartRequestedBy = null;
     state.undoRequestedBy = null;
+    state.turnStartedAt = 0;
     await this.setState(state);
 
     this.broadcast({
@@ -289,7 +299,7 @@ export class GameRoom extends DurableObject {
       type: "system",
       text: `${name} 认输，${opponent === 1 ? "黑棋" : "白棋"}获胜`
     });
-    await this.recordResult(state, opponent, 0);
+    await this.recordResult(state, opponent, 0, "resign");
   }
 
   // ===== 悔棋：请求 + 对方同意 =====
@@ -367,6 +377,7 @@ export class GameRoom extends DurableObject {
     state.seats[String(free)] = { pid: a.pid, name: a.name, connected: true, disconnectedAt: 0 };
     if (this.seatedCount(state) === 2 && state.phase === PHASE.WAITING) {
       state.phase = PHASE.PLAYING;
+      this.startClock(state);
     }
     await this.setState(state);
 
@@ -451,35 +462,91 @@ export class GameRoom extends DurableObject {
     }
   }
 
-  // ===== 战绩写入（按账号 user_id 归属）=====
-  async recordResult(state, winner, isDraw) {
+  // ===== 战绩 + 积分 + 棋谱（一次事务写入）=====
+  async recordResult(state, winner, isDraw, reason) {
     const db = this.env.DB;
     if (!db) return;
     const seats = state.seats;
-    const statements = [];
+    const black = seats["1"];
+    const white = seats["2"];
     const now = Date.now();
+    const K = 24;
 
+    const seated = [1, 2].map(n => seats[String(n)]).filter(s => s && s.pid);
+    if (seated.length === 0) return;
+
+    // 读当前积分（没有记录按 1000 起算）
+    const ratings = { 1: 1000, 2: 1000 };
+    try {
+      const ids = seated.map(s => s.pid);
+      const ph = ids.map(() => "?").join(",");
+      const { results } = await db.prepare(
+        `SELECT user_id, rating FROM players WHERE user_id IN (${ph})`
+      ).bind(...ids).all();
+      for (const r of results || []) {
+        if (black && r.user_id === black.pid) ratings[1] = r.rating ?? 1000;
+        if (white && r.user_id === white.pid) ratings[2] = r.rating ?? 1000;
+      }
+    } catch (e) { /* 读失败就按初始分算，不影响战绩写入 */ }
+
+    // Elo：只有两人对局且有胜负/平局时才算分
+    let delta = 0;
+    if (seated.length === 2 && winner !== 0) {
+      const score1 = winner === 1 ? 1 : winner === 2 ? 0 : 0.5;
+      const expected1 = 1 / (1 + Math.pow(10, (ratings[2] - ratings[1]) / 400));
+      delta = Math.round(K * (score1 - expected1));
+    }
+
+    const statements = [];
     for (const num of [1, 2]) {
       const s = seats[String(num)];
       if (!s || !s.pid) continue;
       const win = winner === num ? 1 : 0;
       const loss = winner !== 0 && winner !== num ? 1 : 0;
       const draw = isDraw ? 1 : 0;
+      // 黑方的增减量记为 delta，白方取反
+      const d = (seated.length === 2 && winner !== 0) ? (num === 1 ? delta : -delta) : 0;
       statements.push(
         db.prepare(
-          `INSERT INTO players (user_id, name, wins, losses, draws, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)
+          `INSERT INTO players (user_id, name, wins, losses, draws, rating, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(user_id) DO UPDATE SET
              name = excluded.name,
              wins = wins + excluded.wins,
              losses = losses + excluded.losses,
              draws = draws + excluded.draws,
+             rating = rating + ?,
              updated_at = excluded.updated_at`
-        ).bind(s.pid, s.name, win, loss, draw, now)
+        ).bind(s.pid, s.name, win, loss, draw, 1000 + d, now, d)
       );
     }
 
-    if (statements.length === 0) return;
+    // 棋谱入库：完整走子序列，供复盘
+    if (reason && state.roomId) {
+      const moves = (state.history || []).map(h => [h.row, h.col, h.player]);
+      statements.push(
+        db.prepare(
+          `INSERT INTO games (game_id, room_id, black_user_id, white_user_id,
+                              black_name, white_name, winner, reason,
+                              move_count, duration_ms, moves, played_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          `${state.roomId}-${now}`,
+          state.roomId,
+          black?.pid || null,
+          white?.pid || null,
+          black?.name || "",
+          white?.name || "",
+          winner,
+          reason,
+          moves.length,
+          Math.max(0, now - (state.gameStartedAt || now)),
+          JSON.stringify(moves),
+          now
+        )
+      );
+    }
+
     // batch 在同一事务内执行：避免一边写成功、另一边失败导致单边计分
     try {
       await db.batch(statements);
@@ -563,6 +630,24 @@ export class GameRoom extends DurableObject {
     return list;
   }
 
+  // ===== 计时：每方累计用时 + 本步开始时间 =====
+  startClock(state) {
+    const now = Date.now();
+    state.turnStartedAt = now;
+    state.gameStartedAt = now;
+    state.elapsed = { "1": 0, "2": 0 };
+  }
+
+  // 把当前这一手消耗的时间记到落子方账上
+  accrue(state, player) {
+    if (!state.turnStartedAt) return;
+    const now = Date.now();
+    state.elapsed = state.elapsed || { "1": 0, "2": 0 };
+    const key = String(player);
+    state.elapsed[key] = (state.elapsed[key] || 0) + Math.max(0, now - state.turnStartedAt);
+    state.turnStartedAt = now;
+  }
+
   resetBoard(state) {
     state.board = Array.from({ length: SIZE }, () => new Array(SIZE).fill(0));
     state.currentPlayer = 1;
@@ -575,6 +660,13 @@ export class GameRoom extends DurableObject {
     state.undoRequestedBy = null;
     state.resultReason = "";
     state.phase = this.seatedCount(state) === 2 ? PHASE.PLAYING : PHASE.WAITING;
+    if (state.phase === PHASE.PLAYING) {
+      this.startClock(state);
+    } else {
+      state.turnStartedAt = 0;
+      state.gameStartedAt = 0;
+      state.elapsed = { "1": 0, "2": 0 };
+    }
   }
 
   // 广播完整状态快照（重连、重开、掉线后统一用）
@@ -591,6 +683,9 @@ export class GameRoom extends DurableObject {
       restartRequestedBy: state.restartRequestedBy,
       undoRequestedBy: state.undoRequestedBy || null,
       resultReason: state.resultReason || "",
+      elapsed: state.elapsed || { "1": 0, "2": 0 },
+      turnStartedAt: state.turnStartedAt || 0,
+      serverNow: Date.now(),
       players: this.getPlayerList(state)
     });
   }

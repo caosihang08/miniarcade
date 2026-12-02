@@ -39,7 +39,11 @@
       </div>
 
       <!-- 战绩统计 -->
-      <div class="stats-grid">
+      <div class="stats-grid stats-grid-5">
+        <div class="stat-card stat-card-rating">
+          <span class="stat-num stat-rating" id="rating">1000</span>
+          <span class="stat-cap">积分</span>
+        </div>
         <div class="stat-card">
           <span class="stat-num stat-win" id="wins">0</span>
           <span class="stat-cap">胜场</span>
@@ -72,6 +76,17 @@
       </div>
 
       <p id="cooldownHint" class="cooldown-hint"></p>
+
+      <!-- 最近对局 -->
+      <section class="recent-section">
+        <div class="section-head">
+          <h2>最近对局</h2>
+          <span id="recentHint" class="section-hint"></span>
+        </div>
+        <div id="recentList" class="recent-list">
+          <p class="recent-empty">加载中…</p>
+        </div>
+      </section>
     </div>
 
     <!-- 编辑资料弹层 -->
@@ -87,6 +102,27 @@
         <div class="edit-actions">
           <button id="cancelEditBtn" class="btn btn-ghost">取消</button>
           <button id="saveEditBtn" class="btn">保存</button>
+        </div>
+      </div>
+    </div>
+    <!-- 复盘弹层 -->
+    <div id="replayPanel" class="edit-panel hidden">
+      <div class="replay-card">
+        <div class="replay-head">
+          <h2 id="replayTitle">对局复盘</h2>
+          <button id="closeReplayBtn" class="link-btn">关闭</button>
+        </div>
+        <p id="replayMeta" class="replay-meta"></p>
+        <div class="replay-board-wrap">
+          <div id="replayBoard" class="board replay-board"></div>
+        </div>
+        <div class="replay-controls">
+          <button id="firstBtn" class="btn btn-ghost btn-small" title="回到开局">⏮</button>
+          <button id="prevBtn" class="btn btn-ghost btn-small" title="上一步">◀</button>
+          <span id="stepLabel" class="step-label">0 / 0</span>
+          <button id="nextBtn" class="btn btn-ghost btn-small" title="下一步">▶</button>
+          <button id="lastBtn" class="btn btn-ghost btn-small" title="跳到终局">⏭</button>
+          <button id="autoBtn" class="btn btn-small">自动播放</button>
         </div>
       </div>
     </div>

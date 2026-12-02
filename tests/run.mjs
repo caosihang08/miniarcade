@@ -1,0 +1,108 @@
+// 回归测试入口：起一个隔离的本地服务器 → 跑全部套件 → 汇总
+// 用法：npm test            普通套件（约 20 秒）
+//       npm test -- --keep  失败时保留服务器，便于手工排查
+import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import fs from "node:fs";
+import path from "node:path";
+
+const PORT = process.env.TEST_PORT || "8791";
+const BASE = process.env.TEST_BASE || `http://127.0.0.1:${PORT}`;
+process.env.TEST_BASE = BASE;
+
+// 测试使用独立的数据目录，绝不碰开发/线上数据
+const STATE_DIR = path.join(".wrangler", "test-state");
+const keepOnFail = process.argv.includes("--keep");
+
+let server = null;
+
+function run(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { stdio: opts.stdio || "ignore", shell: true });
+    let out = "";
+    if (opts.capture) {
+      p.stdout?.on("data", (d) => { out += d.toString(); });
+      p.stderr?.on("data", (d) => { out += d.toString(); });
+    }
+    p.on("close", (code) => resolve({ code, out }));
+    p.on("error", () => resolve({ code: -1, out }));
+  });
+}
+
+function killServer() {
+  if (!server) return;
+  const pid = server.pid;
+  server = null;
+  if (process.platform === "win32") {
+    spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", shell: true });
+  } else {
+    try { process.kill(-pid, "SIGKILL"); } catch (e) { /* 忽略 */ }
+  }
+}
+
+async function waitForServer(timeoutMs = 60000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(BASE + "/api/ping", { signal: AbortSignal.timeout(2000) });
+      if (res.ok) return true;
+    } catch (e) { /* 还没起来 */ }
+    await sleep(500);
+  }
+  return false;
+}
+
+async function main() {
+  console.log(`准备隔离测试环境…  (${STATE_DIR})`);
+  fs.rmSync(STATE_DIR, { recursive: true, force: true });
+
+  const seed = await run("npx", [
+    "wrangler", "d1", "execute", "miniarcade-db", "--local",
+    `--persist-to=${STATE_DIR}`, "--file=schema.sql"
+  ], { capture: true });
+  if (seed.code !== 0) {
+    console.error("建表失败，输出如下：\n" + seed.out.slice(-1500));
+    process.exit(1);
+  }
+
+  console.log(`启动测试服务器 :${PORT} …`);
+  server = spawn("npx", [
+    "wrangler", "dev", "--local", `--persist-to=${STATE_DIR}`, "--port", PORT
+  ], { stdio: "ignore", shell: true });
+
+  const ready = await waitForServer();
+  if (!ready) {
+    console.error("服务器启动超时。请确认端口未被占用，或先手动运行 npx wrangler dev。");
+    killServer();
+    process.exit(1);
+  }
+  console.log("服务器就绪，开始测试\n");
+
+  const lib = await import("./lib.mjs");
+  const suites = ["suite-auth.mjs", "suite-game.mjs", "suite-security.mjs"];
+
+  try {
+    for (const name of suites) {
+      const mod = await import("./" + name);
+      await mod.default();
+    }
+  } catch (e) {
+    console.error("\n套件执行异常：" + (e && e.stack || e));
+    lib.check("套件完整执行", false, String(e && e.message || e));
+  }
+
+  const { pass, fail, failures } = lib.summary();
+  console.log("\n" + "=".repeat(46));
+  console.log(`结果：${pass} 通过 / ${fail} 失败`);
+  if (failures.length) {
+    console.log("\n失败项：");
+    for (const f of failures) console.log("  · " + f);
+  }
+
+  if (fail === 0 || !keepOnFail) killServer();
+  else console.log("\n（--keep：服务器仍在运行，端口 " + PORT + "）");
+
+  process.exit(fail === 0 ? 0 : 1);
+}
+
+main();

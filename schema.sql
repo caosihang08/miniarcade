@@ -48,5 +48,26 @@ CREATE TABLE IF NOT EXISTS players (
   wins INTEGER NOT NULL DEFAULT 0,
   losses INTEGER NOT NULL DEFAULT 0,
   draws INTEGER NOT NULL DEFAULT 0,
+  rating INTEGER NOT NULL DEFAULT 1000,
   updated_at INTEGER NOT NULL DEFAULT 0
 );
+
+-- 对局记录：存完整棋谱，供复盘
+CREATE TABLE IF NOT EXISTS games (
+  game_id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  black_user_id TEXT,
+  white_user_id TEXT,
+  black_name TEXT NOT NULL DEFAULT '',
+  white_name TEXT NOT NULL DEFAULT '',
+  winner INTEGER NOT NULL DEFAULT 0,     -- 1 黑 2 白 3 平局
+  reason TEXT NOT NULL DEFAULT 'five',   -- five / draw / resign
+  move_count INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  moves TEXT NOT NULL DEFAULT '[]',      -- JSON: [[row,col,player], ...]
+  played_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_games_black ON games(black_user_id, played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_games_white ON games(white_user_id, played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_games_played ON games(played_at DESC);

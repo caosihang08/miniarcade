@@ -35,6 +35,8 @@ const blackNameEl = document.getElementById("blackName");
 const whiteNameEl = document.getElementById("whiteName");
 const blackMovesEl = document.getElementById("blackMoves");
 const whiteMovesEl = document.getElementById("whiteMoves");
+const blackTimeEl = document.getElementById("blackTime");
+const whiteTimeEl = document.getElementById("whiteTime");
 const panelBlack = document.getElementById("panelBlack");
 const panelWhite = document.getElementById("panelWhite");
 
@@ -72,6 +74,9 @@ let restartRequestedBy = 0;
 let undoRequestedBy = 0;
 let playersList = [];
 let lastResultReason = "";   // "five" | "draw" | "resign"
+let elapsed = { 1: 0, 2: 0 };  // 双方累计用时（毫秒，服务端为准）
+let turnStartedAt = 0;         // 当前这一手的开始时间（服务端时钟）
+let clockSkew = 0;             // 服务端与本地时钟差，用于推算本步实时用时
 let resignArmed = false;     // 认输二次确认
 let resignTimer = null;
 let soundOn = true;
@@ -221,6 +226,7 @@ function handleMessage(data) {
       lastMove = { row: data.row, col: data.col };
       pendingCell = null; // 落子已生效，清掉预览
       undoRequestedBy = 0; // 有人落子，悔棋请求作废
+      syncClock(data);
       playStoneSound(data.player);
       updateStatus();
       drawBoard();
@@ -298,6 +304,7 @@ function applySnapshot(data) {
   restartRequestedBy = data.restartRequestedBy || 0;
   undoRequestedBy = data.undoRequestedBy || 0;
   lastResultReason = data.resultReason || lastResultReason;
+  syncClock(data);
   pendingCell = null; // 局面变化后清掉预览
   if (data.players) updatePlayers(data.players);
   updateStatus();
@@ -307,6 +314,33 @@ function applySnapshot(data) {
   updateSpectatorUI();
   updateResultVisibility();
 }
+
+// ===== 计时 =====
+// 服务端只下发"累计用时 + 本步开始时间"，客户端只做展示性推算，不作为判定依据
+function syncClock(data) {
+  if (data.elapsed) {
+    elapsed = { 1: data.elapsed["1"] || 0, 2: data.elapsed["2"] || 0 };
+  }
+  if (typeof data.turnStartedAt === "number") turnStartedAt = data.turnStartedAt;
+  if (data.serverNow) clockSkew = data.serverNow - Date.now();
+  renderClocks();
+}
+
+function fmtTime(ms) {
+  const total = Math.floor(Math.max(0, ms) / 1000);
+  const m = Math.floor(total / 60);
+  const sec = total % 60;
+  return `${m}:${String(sec).padStart(2, "0")}`;
+}
+
+function renderClocks() {
+  const now = Date.now() + clockSkew;
+  const running = phase === "playing" && turnStartedAt > 0;
+  const live = running ? Math.max(0, now - turnStartedAt) : 0;
+  blackTimeEl.textContent = fmtTime(elapsed[1] + (currentPlayer === 1 ? live : 0));
+  whiteTimeEl.textContent = fmtTime(elapsed[2] + (currentPlayer === 2 ? live : 0));
+}
+setInterval(renderClocks, 1000);
 
 // 更新玩家名字与在线状态
 function updatePlayers(players) {
@@ -481,6 +515,7 @@ function drawBoard() {
   whiteMovesEl.textContent = whiteCount;
   panelBlack.classList.toggle("active", phase === "playing" && currentPlayer === 1);
   panelWhite.classList.toggle("active", phase === "playing" && currentPlayer === 2);
+  renderClocks();
 }
 
 // 落子：发给服务器（服务器权威判定）
