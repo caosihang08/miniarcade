@@ -4,6 +4,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
 import { gomokuDeltas, gamesPlayed, clampRating } from "./rating.js";
+import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
 
 const SIZE = 15;
 const GRACE_MS = 60 * 1000; // 断线后座位保留 60 秒，期间可凭同一 pid 重连认领
@@ -579,38 +580,13 @@ export class GameRoom extends DurableObject {
 
   // ===== 正在对局标记：排行榜据此显示"观战"按钮 =====
   async markLive(state) {
-    const db = this.env.DB;
-    if (!db || !state.roomId) return;
-    const now = Date.now();
-    const stmts = [];
-    for (const n of [1, 2]) {
-      const seat = state.seats[String(n)];
-      if (!seat || !seat.pid) continue;
-      stmts.push(
-        db.prepare(
-          `INSERT INTO game_stats (user_id, game, name, active_room, active_at, updated_at)
-           VALUES (?, 'gomoku', ?, ?, ?, ?)
-           ON CONFLICT(user_id, game) DO UPDATE SET
-             name = excluded.name,
-             active_room = excluded.active_room,
-             active_at = excluded.active_at`
-        ).bind(seat.pid, seat.name, state.roomId, now, now)
-      );
-    }
-    if (stmts.length === 0) return;
-    try { await db.batch(stmts); } catch (e) { /* 观战入口是便利功能，失败不影响对局 */ }
+    const players = [1, 2].map((n) => state.seats[String(n)]).filter((s) => s && s.pid);
+    await markLiveDb(this.env, "gomoku", state.roomId, players);
   }
 
   async clearLive(state) {
-    const db = this.env.DB;
-    if (!db) return;
-    const ids = [1, 2].map(n => state.seats[String(n)]?.pid).filter(Boolean);
-    if (ids.length === 0) return;
-    const ph = ids.map(() => "?").join(",");
-    try {
-      await db.prepare(`UPDATE game_stats SET active_room = '', active_at = 0 WHERE game = 'gomoku' AND user_id IN (${ph})`)
-        .bind(...ids).run();
-    } catch (e) { /* 忽略 */ }
+    const ids = [1, 2].map((n) => state.seats[String(n)]?.pid).filter(Boolean);
+    await clearLiveDb(this.env, "gomoku", ids);
   }
 
   // ===== 局内快捷发言：只允许白名单内容，带防刷屏 =====
@@ -775,17 +751,7 @@ export class GameRoom extends DurableObject {
   // 把人数与阶段同步到 D1，供首页房间列表展示
   // 只在"人数或阶段变化"时立即写，其余情况 15 秒节流，避免每步落子都写库
   async syncRoomRow(state) {
-    if (!this.env.DB || !state.roomId) return;
-    const key = `${this.seatedCount(state)}|${state.phase}`;
-    const now = Date.now();
-    if (this._syncKey === key && now - (this._syncAt || 0) < 15000) return;
-    this._syncKey = key;
-    this._syncAt = now;
-    try {
-      await this.env.DB.prepare(
-        "UPDATE rooms SET player_count = ?, phase = ?, max_players = 2, updated_at = ? WHERE room_id = ?"
-      ).bind(this.seatedCount(state), state.phase, now, state.roomId).run();
-    } catch (e) { /* 列表展示是附加功能，写失败不影响对局 */ }
+    await syncRoomRowDb(this.env, state.roomId, this.seatedCount(state), state.phase, 2, this);
   }
 
   // 广播完整状态快照（重连、重开、掉线后统一用）

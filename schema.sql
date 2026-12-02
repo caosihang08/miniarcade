@@ -52,16 +52,12 @@ CREATE TABLE IF NOT EXISTS rooms (
 
 CREATE INDEX IF NOT EXISTS idx_rooms_public ON rooms(is_public, updated_at DESC);
 
--- 战绩表：按账号 ID 归属
-CREATE TABLE IF NOT EXISTS players (
+-- 个人偏好：设置与新手指引进度，跟着账号走（换设备可恢复）
+-- 空字符串表示"这个字段没有存过"，PUT 时用于保留原值
+CREATE TABLE IF NOT EXISTS user_prefs (
   user_id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  wins INTEGER NOT NULL DEFAULT 0,
-  losses INTEGER NOT NULL DEFAULT 0,
-  draws INTEGER NOT NULL DEFAULT 0,
-  rating INTEGER NOT NULL DEFAULT 1000,
-  active_room TEXT NOT NULL DEFAULT '',
-  active_at INTEGER NOT NULL DEFAULT 0,
+  settings_json TEXT NOT NULL DEFAULT '',
+  guide_json TEXT NOT NULL DEFAULT '',
   updated_at INTEGER NOT NULL DEFAULT 0
 );
 

@@ -3,15 +3,7 @@ import { getCurrentUser } from "./auth.js";
 import { readJsonLimited } from "./security.js";
 import { screenMessage } from "./moderation.js";
 import { chatOptions } from "./chat.js";
-
-const json = (obj, status = 200) =>
-  new Response(JSON.stringify(obj), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "no-store"
-    }
-  });
+import { json } from "./http.js";
 
 const BOARD_DAILY_LIMIT = 10;      // 对同一个人的留言板，每天最多 10 条
 const BOARD_WINDOW_MS = 24 * 60 * 60 * 1000; // 按滚动 24 小时计算

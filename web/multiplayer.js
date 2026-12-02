@@ -95,7 +95,6 @@ let clockSkew = 0;             // 服务端与本地时钟差，用于推算本�
 let resignArmed = false;     // 认输二次确认
 let resignTimer = null;
 let soundOn = window.MiniArcadeSettings ? MiniArcadeSettings.get("sound") : true;
-const soundGain = () => (window.MiniArcadeSettings ? MiniArcadeSettings.soundScale() : 1);
 let ws = null;
 let chatOptions = null;
 let chatTab = "text";
@@ -108,62 +107,6 @@ let manualLeave = false;
 let wasKicked = false;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
-
-// ===== 音效 =====
-let audioCtx = null;
-function getAudioCtx() {
-  if (!audioCtx) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    audioCtx = new AC();
-  }
-  if (audioCtx.state === "suspended") audioCtx.resume();
-  return audioCtx;
-}
-function playStoneSound(player) {
-  if (!soundOn) return;
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  const osc = ctx.createOscillator(), gain = ctx.createGain();
-  osc.type = "sine";
-  const base = player === 1 ? 190 : 280;
-  osc.frequency.setValueAtTime(base, ctx.currentTime);
-  osc.frequency.exponentialRampToValueAtTime(base * 0.55, ctx.currentTime + 0.09);
-  gain.gain.setValueAtTime(0.28 * soundGain(), ctx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
-  osc.connect(gain); gain.connect(ctx.destination);
-  osc.start(); osc.stop(ctx.currentTime + 0.15);
-}
-function playWinSound() {
-  if (!soundOn) return;
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
-    const osc = ctx.createOscillator(), gain = ctx.createGain();
-    osc.type = "triangle"; osc.frequency.value = freq;
-    const start = ctx.currentTime + i * 0.13;
-    gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(0.18 * soundGain(), start + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
-    osc.connect(gain); gain.connect(ctx.destination);
-    osc.start(start); osc.stop(start + 0.3);
-  });
-}
-function playResignSound() {
-  if (!soundOn) return;
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  [392, 311, 262].forEach((freq, i) => {
-    const osc = ctx.createOscillator(), gain = ctx.createGain();
-    osc.type = "sine"; osc.frequency.value = freq;
-    const start = ctx.currentTime + i * 0.14;
-    gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(0.16 * soundGain(), start + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
-    osc.connect(gain); gain.connect(ctx.destination);
-    osc.start(start); osc.stop(start + 0.34);
-  });
-}
 
 // ===== 连接房间 =====
 function connect(roomId, name) {
@@ -260,7 +203,7 @@ function handleMessage(data) {
       pendingCell = null; // 落子已生效，清掉预览
       undoRequestedBy = 0; // 有人落子，悔棋请求作废
       syncClock(data);
-      playStoneSound(data.player);
+      MiniArcadeSound.stone(data.player);
       updateStatus();
       drawBoard();
       updateControlsUI();
@@ -273,8 +216,8 @@ function handleMessage(data) {
       updateStatus();
       drawBoard();
       showResultBanner();
-      if (winner === 3 || data.reason === "resign") playResignSound();
-      else playWinSound();
+      if (winner === 3 || data.reason === "resign") MiniArcadeSound.resign();
+      else MiniArcadeSound.win();
       updateRequestUI();
       updateControlsUI();
       updateSpectatorUI();

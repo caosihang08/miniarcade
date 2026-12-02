@@ -14,6 +14,7 @@ const MiniArcadeGuide = (() => {
 
   // ===== 进度 =====
   let progressState = loadProgress();
+  let suppressPush = false;
 
   function loadProgress() {
     try {
@@ -24,6 +25,24 @@ const MiniArcadeGuide = (() => {
 
   function saveProgress() {
     try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(progressState)); } catch (e) { /* 忽略 */ }
+    // 引导进度也跟账号走；importProgress 写入时不回推，避免循环
+    if (!suppressPush && window.MiniArcadeSettings && MiniArcadeSettings.pushPrefs) {
+      MiniArcadeSettings.pushPrefs();
+    }
+  }
+
+  function exportProgress() {
+    try { return JSON.parse(JSON.stringify(progressState)); } catch (e) { return {}; }
+  }
+
+  function importProgress(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) return;
+    suppressPush = true;
+    progressState = data;
+    saveProgress();
+    suppressPush = false;
+    const mount = document.getElementById("guideBannerMount");
+    if (mount) renderBanner(mount);
   }
 
   function progress(key) {
@@ -779,6 +798,7 @@ const MiniArcadeGuide = (() => {
   return {
     progress, resetAll, startTour, maybeTour, hint, hintOnce,
     openManual, closeManual, renderBanner,
+    exportProgress, importProgress,
     tours: Object.keys(TOURS)
   };
 })();

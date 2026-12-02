@@ -7,6 +7,7 @@ import {
   unoDeltas, unoStandings, unoCardPoints, gamesPlayed, clampRating,
   BASE_RATING, RATING_FLOOR
 } from "./rating.js";
+import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
 
 const MAX_SEATS = 12;                       // 兼容聚会场景：最多 12 人同房
 const SEATS = Array.from({ length: MAX_SEATS }, (_, i) => i + 1);
@@ -169,7 +170,6 @@ export class UnoRoom extends DurableObject {
     state.unoPending = null;
     state.hasDrawn = 0;
     state.history = [];
-    state.resultReason = "";
     state.startedAt = Date.now();
     state.lastAction = `开局：翻开 ${cardName(top)}`;
 
@@ -375,7 +375,6 @@ export class UnoRoom extends DurableObject {
     state.phase = PHASE.FINISHED;
     state.winner = winnerSeat;
     state.unoPending = null;
-    state.resultReason = "empty";
     state.finishedAt = Date.now();
     // 先落盘：DO 若在结算过程中被回收重启，也不会把已结束的局当成进行中
     await this.setState(state);
@@ -551,38 +550,17 @@ export class UnoRoom extends DurableObject {
 
   // ===== 正在对局标记（排行榜观战入口）=====
   async markLive(state) {
-    const db = this.env.DB;
-    if (!db || !state.roomId) return;
-    const now = Date.now();
-    const stmts = [];
-    for (const n of this.seatedSeats(state)) {
-      const seat = state.seats[String(n)];
-      if (!seat || !seat.pid) continue;
-      stmts.push(
-        db.prepare(
-          `INSERT INTO game_stats (user_id, game, name, active_room, active_at, updated_at)
-           VALUES (?, 'uno', ?, ?, ?, ?)
-           ON CONFLICT(user_id, game) DO UPDATE SET
-             name = excluded.name,
-             active_room = excluded.active_room,
-             active_at = excluded.active_at`
-        ).bind(seat.pid, seat.name, state.roomId, now, now)
-      );
-    }
-    if (!stmts.length) return;
-    try { await db.batch(stmts); } catch (e) { /* 忽略 */ }
+    const players = this.seatedSeats(state)
+      .map((n) => state.seats[String(n)])
+      .filter((s) => s && s.pid);
+    await markLiveDb(this.env, "uno", state.roomId, players);
   }
 
   async clearLive(state) {
-    const db = this.env.DB;
-    if (!db) return;
-    const ids = this.seatedSeats(state).map((n) => state.seats[String(n)]?.pid).filter(Boolean);
-    if (!ids.length) return;
-    const ph = ids.map(() => "?").join(",");
-    try {
-      await db.prepare(`UPDATE game_stats SET active_room = '', active_at = 0 WHERE game = 'uno' AND user_id IN (${ph})`)
-        .bind(...ids).run();
-    } catch (e) { /* 忽略 */ }
+    const ids = this.seatedSeats(state)
+      .map((n) => state.seats[String(n)]?.pid)
+      .filter(Boolean);
+    await clearLiveDb(this.env, "uno", ids);
   }
 
   // ===== 房间回收 =====
@@ -659,13 +637,11 @@ export class UnoRoom extends DurableObject {
       currentColor: "r",
       direction: 1,
       turn: 1,
-      phaseTurn: 0,
       hasDrawn: 0,
       unoPending: null,
       winner: 0,
       history: [],
       lastAction: "",
-      resultReason: "",
       startedAt: 0,
       finishedAt: 0,
       perf: {},
@@ -844,17 +820,7 @@ export class UnoRoom extends DurableObject {
 
   // 把人数与阶段同步到 D1，供首页房间列表展示（15 秒节流）
   async syncRoomRow(state) {
-    if (!this.env.DB || !state.roomId) return;
-    const key = `${this.seatedCount(state)}|${state.phase}`;
-    const now = Date.now();
-    if (this._syncKey === key && now - (this._syncAt || 0) < 15000) return;
-    this._syncKey = key;
-    this._syncAt = now;
-    try {
-      await this.env.DB.prepare(
-        "UPDATE rooms SET player_count = ?, phase = ?, max_players = ?, updated_at = ? WHERE room_id = ?"
-      ).bind(this.seatedCount(state), state.phase, MAX_SEATS, now, state.roomId).run();
-    } catch (e) { /* 忽略 */ }
+    await syncRoomRowDb(this.env, state.roomId, this.seatedCount(state), state.phase, MAX_SEATS, this);
   }
 
   async broadcastState(stateArg) {

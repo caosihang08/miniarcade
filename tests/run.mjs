@@ -84,6 +84,7 @@ async function main() {
     "suite-ui.mjs",       // 设置与引导接入检查，不依赖服务器
     "suite-rating.mjs",   // 积分算法单元测试，不依赖服务器
     "suite-auth.mjs",
+    "suite-prefs.mjs",
     "suite-game.mjs",
     "suite-uno.mjs",
     "suite-rooms.mjs",

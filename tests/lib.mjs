@@ -48,6 +48,15 @@ export async function post(path, body, opts = {}) {
   return { status: res.status, data: await res.json().catch(() => ({})), cookie: cookieOf(res) };
 }
 
+export async function put(path, body, opts = {}) {
+  const res = await fetch(BASE + path, {
+    method: "PUT",
+    headers: headers(opts),
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+}
+
 export async function get(path, opts = {}) {
   const res = await fetch(BASE + path, { headers: headers(opts) });
   return { status: res.status, data: await res.json().catch(() => ({})) };

@@ -63,38 +63,6 @@ const VALUE_ORDER = {
   skip: 10, rev: 11, d2: 12, wild: 13, w4: 14
 };
 
-// ===== 音效：现场合成，不依赖外部音频文件 =====
-let audioCtx = null;
-function getAudioCtx() {
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return null;
-  if (!audioCtx) audioCtx = new AC();
-  if (audioCtx.state === "suspended") audioCtx.resume();
-  return audioCtx;
-}
-function beep(freq, dur, type, delay, vol) {
-  const scale = window.MiniArcadeSettings ? MiniArcadeSettings.soundScale() : 1;
-  if (!scale) return;
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = type || "sine";
-  osc.frequency.value = freq;
-  const start = ctx.currentTime + (delay || 0);
-  gain.gain.setValueAtTime(0, start);
-  gain.gain.linearRampToValueAtTime((vol || 0.15) * scale, start + 0.015);
-  gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(start);
-  osc.stop(start + dur + 0.02);
-}
-function playCardSound() { beep(520, 0.09, "triangle", 0, 0.16); beep(780, 0.06, "sine", 0.035, 0.09); }
-function playDrawSound() { beep(300, 0.1, "sine", 0, 0.12); }
-function playWinSound() { [523, 659, 784, 1046].forEach((f, i) => beep(f, 0.2, "triangle", i * 0.12, 0.14)); }
-function playLoseSound() { [392, 311, 262].forEach((f, i) => beep(f, 0.2, "sine", i * 0.13, 0.12)); }
-
 // 每张牌的功能说明：用于悬停提示与「为什么出不了」
 const CARD_HELP = {
   skip: "跳过：下家停一轮",
@@ -250,7 +218,7 @@ function handleMessage(data) {
       break;
     case "finished":
       if (mySeat !== 0) {
-        if (data.winner === mySeat) playWinSound(); else playLoseSound();
+        if (data.winner === mySeat) MiniArcadeSound.win(); else MiniArcadeSound.lose();
       }
       showNotice(`${data.winnerName} 出完了手牌，本局结束`, "info");
       scoreboard = Array.isArray(data.scoreboard) ? data.scoreboard : [];
@@ -534,14 +502,14 @@ function onCardClick(card) {
     colorPanel.classList.remove("hidden");
     return;
   }
-  playCardSound();
+  MiniArcadeSound.card();
   send({ type: "play", cardId: card.i });
 }
 
 document.querySelectorAll(".color-choice").forEach((btn) => {
   btn.addEventListener("click", () => {
     if (!pendingWildCard) return;
-    playCardSound();
+    MiniArcadeSound.card();
     send({ type: "play", cardId: pendingWildCard.i, color: btn.dataset.color });
     pendingWildCard = null;
     colorPanel.classList.add("hidden");
@@ -552,14 +520,14 @@ cancelColorBtn.addEventListener("click", () => {
   colorPanel.classList.add("hidden");
 });
 
-drawBtn.addEventListener("click", () => { playDrawSound(); send({ type: "draw" }); });
+drawBtn.addEventListener("click", () => { MiniArcadeSound.draw(); send({ type: "draw" }); });
 passBtn.addEventListener("click", () => send({ type: "pass" }));
 startBtn.addEventListener("click", () => send({ type: "start" }));
 unoBtn.addEventListener("click", () => send({ type: "uno" }));
 catchBtn.addEventListener("click", () => send({ type: "catch" }));
 drawPileEl.addEventListener("click", () => {
   if (phase === "playing" && turn === mySeat && mySeat !== 0 && !hasDrawn) {
-    playDrawSound();
+    MiniArcadeSound.draw();
     send({ type: "draw" });
   }
 });

@@ -9,18 +9,7 @@ import {
   isRegisterBlocked, recordRegister, clientIp, passwordIssue
 } from "./auth.js";
 import { readJsonLimited } from "./security.js";
-
-function json(data, status = 200, headers = {}) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      // 账号/资料类接口不能缓存：否则改名、登出后仍会读到旧值
-      "Cache-Control": "no-store",
-      ...headers
-    }
-  });
-}
+import { json } from "./http.js";
 
 // 生成易读的恢复码：16 位，显示成 XXXX-XXXX-XXXX-XXXX
 function makeRecoveryCode() {
@@ -34,12 +23,41 @@ function normalizeCode(s) {
   return typeof s === "string" ? s.replace(/[-\s]/g, "").toUpperCase() : "";
 }
 
+// 偏好 JSON：最多两层对象，叶子是短字符串/有限数字/布尔，防止塞入奇怪结构
+function validPrefs(value, depth = 0) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length > 60) return false;
+  for (const k of keys) {
+    if (!/^[A-Za-z][A-Za-z0-9_:.-]{0,39}$/.test(k)) return false;
+    const v = value[k];
+    if (v === null) continue;
+    if (typeof v === "object") {
+      if (depth >= 2 || !validPrefs(v, depth + 1)) return false;
+    } else if (typeof v === "string") {
+      if (v.length > 200) return false;
+    } else if (typeof v === "number") {
+      if (!Number.isFinite(v)) return false;
+    } else if (typeof v !== "boolean") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function parsePrefs(raw) {
+  try {
+    const v = JSON.parse(raw || "null");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch (e) { return null; }
+}
+
 export async function handleAuth(pathname, request, env) {
   // 查询当前登录状态（顺带为迁移前的老账号补齐 UID）
   if (pathname === "/api/me" && request.method === "GET") {
     const user = await getCurrentUser(request, env);
     if (!user) return json({ user: null });
-    const uid = await allocateUid(env, user.userId);
+    const uid = user.uid || await allocateUid(env, user.userId);
     return json({ user: { ...user, uid } });
   }
 
@@ -47,7 +65,7 @@ export async function handleAuth(pathname, request, env) {
   if (pathname === "/api/profile" && request.method === "GET") {
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
-    const uid = await allocateUid(env, user.userId);
+    const uid = user.uid || await allocateUid(env, user.userId);
     const row = await env.DB.prepare(
       "SELECT display_name, motto, name_changed_at, created_at, silent FROM users WHERE user_id = ?"
     ).bind(user.userId).first();
@@ -306,6 +324,67 @@ export async function handleAuth(pathname, request, env) {
     await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.user_id).run();
 
     return json({ ok: true, recoveryCode: newCode });
+  }
+
+  // ===== 个人偏好：设置与新手指引进度，跟着账号走 =====
+  if (pathname === "/api/prefs" && request.method === "GET") {
+    const user = await getCurrentUser(request, env);
+    // 未登录也返回 200，前端不用为"没登录"处理一个 401 分支
+    if (!user) return json({ loggedIn: false, settings: null, guide: null, updatedAt: 0 });
+    const row = await env.DB.prepare(
+      "SELECT settings_json, guide_json, updated_at FROM user_prefs WHERE user_id = ?"
+    ).bind(user.userId).first();
+    return json({
+      loggedIn: true,
+      userId: user.userId,
+      settings: parsePrefs(row?.settings_json),
+      guide: parsePrefs(row?.guide_json),
+      updatedAt: row?.updated_at || 0
+    });
+  }
+
+  if (pathname === "/api/prefs" && request.method === "PUT") {
+    const user = await getCurrentUser(request, env);
+    if (!user) return json({ error: "请先登录" }, 401);
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, 400);
+    const body = parsed.data;
+    const hasSettings = body.settings !== undefined;
+    const hasGuide = body.guide !== undefined;
+    if (!hasSettings && !hasGuide) return json({ error: "没有要保存的内容" }, 400);
+
+    let settingsJson = "";
+    let guideJson = "";
+    if (hasSettings) {
+      if (!validPrefs(body.settings)) return json({ error: "设置格式不正确" }, 400);
+      settingsJson = JSON.stringify(body.settings);
+      if (settingsJson.length > 6000) return json({ error: "设置内容过长" }, 400);
+    }
+    if (hasGuide) {
+      if (!validPrefs(body.guide)) return json({ error: "引导进度格式不正确" }, 400);
+      guideJson = JSON.stringify(body.guide);
+      if (guideJson.length > 6000) return json({ error: "引导内容过长" }, 400);
+    }
+
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO user_prefs (user_id, settings_json, guide_json, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         settings_json = CASE WHEN excluded.settings_json = '' THEN user_prefs.settings_json ELSE excluded.settings_json END,
+         guide_json = CASE WHEN excluded.guide_json = '' THEN user_prefs.guide_json ELSE excluded.guide_json END,
+         updated_at = excluded.updated_at`
+    ).bind(user.userId, settingsJson, guideJson, now).run();
+
+    const row = await env.DB.prepare(
+      "SELECT settings_json, guide_json, updated_at FROM user_prefs WHERE user_id = ?"
+    ).bind(user.userId).first();
+    return json({
+      ok: true,
+      settings: parsePrefs(row?.settings_json),
+      guide: parsePrefs(row?.guide_json),
+      updatedAt: row?.updated_at || now
+    });
   }
 
   return null; // 不是认证接口

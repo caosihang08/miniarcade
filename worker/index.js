@@ -5,21 +5,10 @@ import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
 import { getCurrentUser } from "./auth.js";
 import { withSecurityHeaders, checkPostOrigin } from "./security.js";
+import { json, parseJsonArray } from "./http.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
 export { GameRoom, UnoRoom };
-
-// 统一的 JSON 响应：API 一律不缓存，避免读到旧数据
-function json(data, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "no-store",
-      ...extraHeaders
-    }
-  });
-}
 
 // 房间号：6 位数字，避免 4 位太少撞车
 function randomRoomId() {
@@ -56,9 +45,8 @@ async function handleRequest(request, env) {
 
   // 分配新房间号：写入 D1 rooms 表，主键冲突则重试
   if (pathname === "/api/room/new") {
-    if (!(await getCurrentUser(request, env))) {
-      return new Response("请先登录", { status: 401 });
-    }
+    const host = await getCurrentUser(request, env);
+    if (!host) return new Response("请先登录", { status: 401 });
     // 兜底：清理 24 小时无活跃的孤儿房间号
     const now = Date.now();
     const cutoff = now - 24 * 60 * 60 * 1000;
@@ -72,7 +60,6 @@ async function handleRequest(request, env) {
     // private=1 表示私密房间：不在首页列表出现，只能凭房间号或邀请链接进入
     const isPublic = url.searchParams.get("private") === "1" ? 0 : 1;
     const maxPlayers = game === "uno" ? 12 : 2;
-    const host = await getCurrentUser(request, env);
     for (let i = 0; i < 8; i++) {
       const roomId = randomRoomId();
       try {
@@ -152,18 +139,15 @@ async function handleRequest(request, env) {
     const row = await env.DB.prepare("SELECT * FROM games WHERE game_id = ?").bind(gameId).first();
     if (!row) return json({ error: "对局不存在" }, 404);
     // UNO 是多人局，3 号位以后不在 black/white 两列里，用 players_json 判定当事人
-    let participants = [];
-    try { participants = JSON.parse(row.players_json || "[]"); } catch (e) { participants = []; }
+    const participants = parseJsonArray(row.players_json);
     const isParticipant = row.black_user_id === user.userId
       || row.white_user_id === user.userId
       || (Array.isArray(participants) && participants.includes(user.userId));
     if (!isParticipant) {
       return json({ error: "只能查看自己的对局" }, 403);
     }
-    let moves = [];
-    let scoreboard = [];
-    try { moves = JSON.parse(row.moves || "[]"); } catch (e) { moves = []; }
-    try { scoreboard = JSON.parse(row.score_json || "[]"); } catch (e) { scoreboard = []; }
+    const moves = parseJsonArray(row.moves);
+    const scoreboard = parseJsonArray(row.score_json);
     return json({ ...row, moves, scoreboard });
   }
 
@@ -200,12 +184,11 @@ async function handleRequest(request, env) {
     const roomGame = exists.game === "uno" ? "uno" : "gomoku";
 
     // 把服务端确认的身份与房间号注入请求，GameRoom 从这里读取
-    const uidRow = await env.DB.prepare("SELECT uid, silent FROM users WHERE user_id = ?")
-      .bind(user.userId).first();
+    // uid / silent 已随会话查询一起取出，不再额外查一次 users
     const headers = new Headers(request.headers);
     headers.set("X-User-Id", user.userId);
-    headers.set("X-User-Uid", (uidRow && uidRow.uid) || "");
-    headers.set("X-Silent", uidRow && uidRow.silent ? "1" : "0");
+    headers.set("X-User-Uid", user.uid || "");
+    headers.set("X-Silent", user.silent ? "1" : "0");
     headers.set("X-Display-Name", encodeURIComponent(user.displayName));
     headers.set("X-Room-Id", roomId);
     headers.set("X-Game", roomGame);

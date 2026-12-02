@@ -57,7 +57,7 @@ export default async function run() {
   // 2) 引用完整性 + 重复 id + 版本号统一
   let badRefs = [];
   let dupIds = [];
-  let oldVersions = [];
+  const versions = new Set();
   for (const file of htmlFiles) {
     const src = read(path.join("web", file));
     for (const m of src.matchAll(/(?:src|href)="([^"?#]+\.(?:js|css))[^"]*"/g)) {
@@ -66,11 +66,11 @@ export default async function run() {
     const ids = [...src.matchAll(/id="([^"]+)"/g)].map((m) => m[1]);
     const dup = ids.filter((x, i) => ids.indexOf(x) !== i);
     if (dup.length) dupIds.push(file + " → " + dup.join(","));
-    if (/\?v=20261203[abc]/.test(src)) oldVersions.push(file);
+    for (const m of src.matchAll(/\?v=([0-9a-z]+)/g)) versions.add(m[1]);
   }
   check("页面引用的 js/css 都存在", badRefs.length === 0, badRefs.join("；"));
   check("页面没有重复 id", dupIds.length === 0, dupIds.join("；"));
-  check("静态资源版本号统一", oldVersions.length === 0, oldVersions.join("；"));
+  check("静态资源版本号全站一致", versions.size === 1, [...versions].join(","));
 
   // 3) 设置项与代码里读取的 key 必须一一对应，避免"假开关"
   const keys = settingsKeys();
@@ -138,4 +138,23 @@ export default async function run() {
   const needCss = [".settings-sheet", ".manual-sheet", ".guide-tour-card", ".guide-hint", ".guide-banner"];
   check("设置/说明书/引导样式齐全", needCss.every((c) => css.includes(c)),
     needCss.filter((c) => !css.includes(c)).join(","));
+
+  // 10) 设置跟随账号：客户端有同步逻辑，服务端有对应接口
+  check("设置模块包含账号同步逻辑",
+    settingsSrc.includes("/api/prefs") && settingsSrc.includes("syncPrefs")
+    && settingsSrc.includes("pushPrefs"));
+  const authSrc = read("worker/auth-routes.js");
+  check("服务端提供 /api/prefs 读写",
+    authSrc.includes('pathname === "/api/prefs"') && authSrc.includes('request.method === "PUT"'));
+  const schema = read("schema.sql");
+  check("数据库结构：有 user_prefs、无遗留 players 表",
+    schema.includes("user_prefs") && !/CREATE TABLE IF NOT EXISTS players/.test(schema));
+
+  // 11) 音效只保留一份实现，三个游戏页都加载共享模块
+  const audioPages = ["gomoku.html", "multiplayer.html", "uno.html"];
+  check("三个游戏页都加载了 sound.js",
+    audioPages.every((f) => read(path.join("web", f)).includes("sound.js")), audioPages.join(","));
+  const dupAudio = fs.readdirSync("web").filter((f) => f.endsWith(".js") && f !== "sound.js")
+    .filter((f) => read(path.join("web", f)).includes("createOscillator"));
+  check("音效实现没有重复拷贝", dupAudio.length === 0, dupAudio.join(","));
 }

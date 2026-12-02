@@ -5,6 +5,7 @@
 //  3. 面板由本文件动态生成，四个页面共用，避免复制 HTML。
 const MiniArcadeSettings = (() => {
   const KEY = "miniarcade_settings_v1";
+  const PENDING_KEY = "miniarcade_prefs_pending";
 
   const prefersReduced = (() => {
     try { return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches; }
@@ -91,6 +92,7 @@ const MiniArcadeSettings = (() => {
     save();
     apply();
     emit(key);
+    pushPrefs();
   }
 
   function reset() {
@@ -98,6 +100,7 @@ const MiniArcadeSettings = (() => {
     save();
     apply();
     emit("*");
+    pushPrefs();
   }
 
   function subscribe(fn) {
@@ -114,6 +117,74 @@ const MiniArcadeSettings = (() => {
   // 触屏确认：只在"粗指针 + 用户开启"时才需要二次确认
   function tapConfirm() {
     return !!state.tapConfirm;
+  }
+
+  // ===== 账号同步：服务器为准，localStorage 只做即时缓存 =====
+  let accountId = null;
+  let localDirty = false;
+  let pushTimer = null;
+
+  function buildPayload() {
+    const payload = { settings: state };
+    if (window.MiniArcadeGuide && MiniArcadeGuide.exportProgress) {
+      payload.guide = MiniArcadeGuide.exportProgress();
+    }
+    return payload;
+  }
+
+  function pushPrefs() {
+    if (!accountId) return;
+    localDirty = true;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => { flushPrefs(); }, 700);
+  }
+
+  // 立即上传；页面关闭时用 keepalive 尽最大努力送达
+  function flushPrefs() {
+    if (!accountId || !localDirty) return;
+    const body = JSON.stringify(buildPayload());
+    localDirty = false;
+    // 先标记 pending：即使页面立刻关闭、请求没回来，下次也会以本地为准重传
+    try { localStorage.setItem(PENDING_KEY, "1"); } catch (e) { /* 忽略 */ }
+    fetch("/api/prefs", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: true
+    }).then((res) => {
+      if (!res.ok) throw new Error("save failed");
+      try { localStorage.removeItem(PENDING_KEY); } catch (e) { /* 忽略 */ }
+    }).catch(() => {
+      localDirty = true;
+    });
+  }
+
+  async function syncPrefs() {
+    try {
+      const res = await fetch("/api/prefs", { cache: "no-store" });
+      if (!res.ok) return;
+      const d = await res.json();
+      if (!d || !d.loggedIn) { accountId = null; return; }
+      accountId = d.userId;
+      let pending = false;
+      try { pending = localStorage.getItem(PENDING_KEY) === "1"; } catch (e) { /* 忽略 */ }
+      // 本地有改动、或服务器还没有记录：以本地为准上传
+      if (localDirty || pending || !d.updatedAt) { pushPrefs(); return; }
+      // 否则以服务器为准（换设备时就是靠这一步恢复）
+      if (d.settings) {
+        state = sanitize(d.settings);
+        save();
+        apply();
+      }
+      // 先落地设置再导入引导，横幅渲染时就能拿到正确的开关
+      if (d.guide && window.MiniArcadeGuide && MiniArcadeGuide.importProgress) {
+        MiniArcadeGuide.importProgress(d.guide);
+      }
+      emit("*");
+      localDirty = false;
+    } catch (e) {
+      // 离线：继续用本地缓存，下次再同步
+    }
   }
 
   // ===== 设置面板 =====
@@ -382,11 +453,16 @@ const MiniArcadeSettings = (() => {
     document.querySelectorAll("[data-open-settings]").forEach((btn) => {
       btn.addEventListener("click", (e) => { e.preventDefault(); open(); });
     });
+    // 等所有模块加载完再同步，确保能带上引导进度
+    syncPrefs();
   });
+
+  // 关页面前把没发出去的改动尽量送达
+  window.addEventListener("pagehide", flushPrefs);
 
   return {
     DEFAULTS, get, set, reset, subscribe, apply,
-    soundScale, tapConfirm, open, close,
+    soundScale, tapConfirm, open, close, pushPrefs,
     isOpen: () => !!overlay && !overlay.classList.contains("hidden")
   };
 })();

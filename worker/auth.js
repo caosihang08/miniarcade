@@ -218,10 +218,17 @@ async function getCurrentUser(request, env) {
   const token = getSessionToken(request);
   if (!token) return null;
   const row = await env.DB.prepare(
-    "SELECT s.user_id, s.expires_at, u.username, u.display_name FROM sessions s JOIN users u ON u.user_id = s.user_id WHERE s.token_hash = ?"
+    "SELECT s.user_id, s.expires_at, u.username, u.display_name, u.uid, u.silent FROM sessions s JOIN users u ON u.user_id = s.user_id WHERE s.token_hash = ?"
   ).bind(await hashToken(token)).first();
   if (!row || row.expires_at < Date.now()) return null;
-  return { userId: row.user_id, username: row.username, displayName: row.display_name };
+  // 顺带带上 uid / silent：/api/me 与 WebSocket 握手就不用再查一次 users
+  return {
+    userId: row.user_id,
+    username: row.username,
+    displayName: row.display_name,
+    uid: row.uid || "",
+    silent: !!row.silent
+  };
 }
 
 // 创建会话并写入 D1

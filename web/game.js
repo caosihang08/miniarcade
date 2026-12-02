@@ -6,66 +6,12 @@ let currentPlayer = 1; // 1=黑，2=白
 let gameOver = false;
 let lastMove = null;   // 记录最后落子位置，用于高亮
 let soundOn = window.MiniArcadeSettings ? MiniArcadeSettings.get("sound") : true; // 音效开关（跟全局设置同步）
-const soundGain = () => (window.MiniArcadeSettings ? MiniArcadeSettings.soundScale() : 1);
 let pendingCell = null; // 触屏待确认的格子 {row, col}
 
 const boardEl = document.getElementById("board");
 const statusEl = document.getElementById("status");
 const restartBtn = document.getElementById("restart");
 const soundToggleBtn = document.getElementById("soundToggle");
-
-// ===== 音效：用 Web Audio API 现场生成，无需外部音频文件 =====
-let audioCtx = null;
-function getAudioCtx() {
-  if (!audioCtx) {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return null;
-    audioCtx = new AudioContextClass();
-  }
-  if (audioCtx.state === "suspended") audioCtx.resume();
-  return audioCtx;
-}
-
-// 落子音：短促的"嗒"声，黑子低沉、白子清脆
-function playStoneSound(player) {
-  if (!soundOn) return;
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = "sine";
-  const base = player === 1 ? 190 : 280;
-  osc.frequency.setValueAtTime(base, ctx.currentTime);
-  osc.frequency.exponentialRampToValueAtTime(base * 0.55, ctx.currentTime + 0.09);
-  gain.gain.setValueAtTime(0.28 * soundGain(), ctx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start();
-  osc.stop(ctx.currentTime + 0.15);
-}
-
-// 胜利音：一段上行音阶
-function playWinSound() {
-  if (!soundOn) return;
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  const notes = [523.25, 659.25, 783.99, 1046.5]; // C E G C
-  notes.forEach((freq, i) => {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "triangle";
-    osc.frequency.value = freq;
-    const start = ctx.currentTime + i * 0.13;
-    gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(0.18 * soundGain(), start + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(start);
-    osc.stop(start + 0.3);
-  });
-}
 
 // ===== 胜场统计：存浏览器本地，刷新不丢（联机后改为存云数据库）=====
 const STORAGE_KEY = "miniarcade_gomoku_wins";
@@ -208,7 +154,7 @@ function applyMove(row, col, player) {
   board[row][col] = player;
   lastMove = { row, col };
   pendingCell = null;
-  playStoneSound(player);
+  MiniArcadeSound.stone(player);
 
   const line = checkWinner(row, col, player);
   if (line) {
@@ -220,7 +166,7 @@ function applyMove(row, col, player) {
     statusEl.textContent = (player === 1 ? "黑棋" : "白棋") + " 获胜！";
     updatePanels();
     drawBoard();
-    playWinSound();
+    MiniArcadeSound.win();
     return;
   }
 
@@ -281,7 +227,7 @@ soundToggleBtn.addEventListener("click", () => {
   soundOn = !soundOn;
   if (window.MiniArcadeSettings) MiniArcadeSettings.set("sound", soundOn);
   syncSoundBtn();
-  if (soundOn) playStoneSound(1); // 开启时试听一下
+  if (soundOn) MiniArcadeSound.stone(1); // 开启时试听一下
 });
 if (window.MiniArcadeSettings) {
   MiniArcadeSettings.subscribe((key) => {
