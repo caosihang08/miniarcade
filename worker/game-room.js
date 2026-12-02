@@ -37,7 +37,7 @@ export class GameRoom extends DurableObject {
     await this.ctx.storage.deleteAlarm();
     if (roomId && this.env.DB) {
       try {
-        await this.env.DB.prepare("UPDATE rooms SET created_at = ? WHERE room_id = ?")
+        await this.env.DB.prepare("UPDATE rooms SET last_active_at = ? WHERE room_id = ?")
           .bind(Date.now(), roomId).run();
       } catch (e) { /* 数据库暂不可用不影响进房 */ }
     }
@@ -104,10 +104,13 @@ export class GameRoom extends DurableObject {
 
     // 惰性清理过期座位：即使没有新连接，掉线超时后房间也会回到等待阶段
     const seatsBefore = JSON.stringify(state.seats);
-    this.expireSeats(state);
+    const expired = this.expireSeats(state);
     if (JSON.stringify(state.seats) !== seatsBefore) {
       await this.setState(state);
       await this.broadcastState();
+      if (expired.aborted) {
+        this.broadcast({ type: "system", text: "对手已离开，本局作废，棋盘已清空" });
+      }
     }
 
     switch (data.type) {
@@ -220,9 +223,10 @@ export class GameRoom extends DurableObject {
   }
 
   async handleRestartDecline(ws, a, state) {
-    const { player } = a;
+    const { player, pid } = a;
     if (player === 0) return;
     if (!state.restartRequestedBy || state.restartRequestedBy === player) return;
+    if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "座位已失效");
     state.restartRequestedBy = null;
     await this.setState(state);
     this.broadcast({ type: "restartDeclined", text: "对方拒绝了重开请求" });
@@ -236,24 +240,28 @@ export class GameRoom extends DurableObject {
     if (a && a.kicked) return;
     if (!a || a.player === 0) {
       await this.broadcastState();
-      await this.scheduleReclaimIfEmpty();
+      // 观众离开：只有房间已无座位时才需要安排回收，避免无谓唤醒
+      const st = await this.getState();
+      if (this.seatedCount(st) === 0) await this.scheduleReclaimIfEmpty();
       return;
     }
     const state = await this.getState();
     const seat = state.seats[String(a.player)];
-    if (seat && seat.pid === a.pid) {
+    // 幂等：同一连接多次触发关闭事件时，只处理第一次（避免重复提示、重复写库）
+    const alreadyMarked = seat && seat.pid === a.pid && seat.connected === false;
+    if (seat && seat.pid === a.pid && !alreadyMarked) {
       seat.connected = false;
       seat.disconnectedAt = Date.now();
       await this.setState(state);
       this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回到原座位` });
     }
+    if (alreadyMarked) return;
     await this.broadcastState();
     await this.scheduleReclaimIfEmpty();
   }
 
-  async webSocketError(ws) {
-    // 异常断开走同样的保留逻辑
-    await this.webSocketClose(ws);
+  async webSocketError() {
+    // 出错后 Cloudflare 还会触发 webSocketClose，交给它统一处理，避免重复执行
   }
 
   // ===== 房间号延迟回收 =====
@@ -264,12 +272,29 @@ export class GameRoom extends DurableObject {
   }
 
   async alarm() {
-    // 有人回来了（可能正在重连）→ 不回收
+    const state = await this.getState();
+
+    // 关键：alarm 除了回收房间，还必须清理过期座位
+    // 否则"对手掉线、自己留在房间"的人会永远卡在等待
+    const before = JSON.stringify(state.seats) + "|" + state.phase + "|" + JSON.stringify(state.board);
+    const { aborted } = this.expireSeats(state);
+    const after = JSON.stringify(state.seats) + "|" + state.phase + "|" + JSON.stringify(state.board);
+
+    if (before !== after) {
+      await this.setState(state);
+      await this.broadcastState();
+      if (aborted) {
+        this.broadcast({
+          type: "system",
+          text: "对手已离开，本局作废，棋盘已清空，等待新玩家加入"
+        });
+      }
+    }
+
+    // 还有人连着 → 不回收房间号
     if (this.ctx.getWebSockets().length > 0) return;
 
-    const state = await this.getState();
     const roomId = state.roomId || "";
-
     // 清空房间状态，避免号码被重新分配时残留旧棋局
     await this.ctx.storage.deleteAll();
 
@@ -286,22 +311,37 @@ export class GameRoom extends DurableObject {
     const db = this.env.DB;
     if (!db) return;
     const seats = state.seats;
+    const statements = [];
+    const now = Date.now();
+
     for (const num of [1, 2]) {
       const s = seats[String(num)];
       if (!s || !s.pid) continue;
       const win = winner === num ? 1 : 0;
       const loss = winner !== 0 && winner !== num ? 1 : 0;
       const draw = isDraw ? 1 : 0;
-      await db.prepare(
-        `INSERT INTO players (user_id, name, wins, losses, draws, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET
-           name = excluded.name,
-           wins = wins + excluded.wins,
-           losses = losses + excluded.losses,
-           draws = draws + excluded.draws,
-           updated_at = excluded.updated_at`
-      ).bind(s.pid, s.name, win, loss, draw, Date.now()).run();
+      statements.push(
+        db.prepare(
+          `INSERT INTO players (user_id, name, wins, losses, draws, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             name = excluded.name,
+             wins = wins + excluded.wins,
+             losses = losses + excluded.losses,
+             draws = draws + excluded.draws,
+             updated_at = excluded.updated_at`
+        ).bind(s.pid, s.name, win, loss, draw, now)
+      );
+    }
+
+    if (statements.length === 0) return;
+    // batch 在同一事务内执行：避免一边写成功、另一边失败导致单边计分
+    try {
+      await db.batch(statements);
+    } catch (e) {
+      // 写失败时通知客户端重新拉取，避免界面显示已更新但其实没写
+      this.broadcast({ type: "leaderboardStale" });
+      return;
     }
     this.broadcast({ type: "leaderboardUpdated" });
   }
@@ -309,17 +349,26 @@ export class GameRoom extends DurableObject {
   // ===== 工具方法 =====
   err(ws, text) { ws.send(JSON.stringify({ type: "error", text })); }
 
-  // 清理超过宽限期的断线座位（惰性执行，不需要 alarm）
+  // 清理超过宽限期的断线座位
+  // 返回 { removed, aborted }：removed 有人被清离，aborted 表示因此作废了一局未结束的对局
   expireSeats(state) {
     const now = Date.now();
+    let removed = false;
     for (const num of [1, 2]) {
       const s = state.seats[String(num)];
       if (s && !s.connected && s.disconnectedAt && now - s.disconnectedAt > GRACE_MS) {
         state.seats[String(num)] = null;
-        // 有人离席后，未结束的对局回到等待阶段
-        if (state.phase === PHASE.PLAYING) state.phase = PHASE.WAITING;
+        removed = true;
       }
     }
+    if (!removed) return { removed: false, aborted: false };
+
+    // 有人永久离席：对局无法继续，棋盘一并清空，避免残局留给下一个人
+    const wasActive = state.phase === PHASE.PLAYING || state.phase === PHASE.FINISHED;
+    if (wasActive) {
+      this.resetBoard(state); // resetBoard 会按在场人数设置 phase
+    }
+    return { removed: true, aborted: wasActive };
   }
 
   // 分配座位：认领旧座位 > 空位 > 观众

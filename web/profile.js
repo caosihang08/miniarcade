@@ -106,18 +106,32 @@ el("saveEditBtn").addEventListener("click", async () => {
       body: JSON.stringify(payload)
     });
     const data = await res.json();
-    if (!res.ok) {
+
+    // 两个字段独立处理：一个失败另一个仍可能已保存
+    if (!res.ok && data.nameError && data.mottoError) {
       el("editMsg").textContent = data.error || "保存失败";
       el("editMsg").className = "auth-msg auth-msg-error";
       return;
     }
-    el("editPanel").classList.add("hidden");
+
     await loadProfile();
-    // 昵称改动会触发 30 分钟冷却
-    if (payload.displayName) {
+
+    if (data.nameError) {
+      // 昵称没改成，但宣言可能已保存：留在面板提示，不关闭
+      el("editMsg").textContent = data.nameError + "（宣言已保存）";
+      el("editMsg").className = "auth-msg auth-msg-error";
+      if (data.cooldown) {
+        cooldown = data.cooldown;
+        startTimer();
+      }
+      return;
+    }
+
+    el("editPanel").classList.add("hidden");
+    // 昵称确实改动了才进入冷却
+    if (data.nameChanged) {
       cooldown = { allowed: false, nextAt: Date.now() + 30 * 60 * 1000 };
       startTimer();
-      render();
     }
   } catch (e) {
     el("editMsg").textContent = "网络错误，请重试";

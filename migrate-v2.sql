@@ -1,5 +1,7 @@
--- 增量迁移 v2：保留所有现有账号数据
--- 新增：固定 UID、个性宣言、昵称修改时间戳
+-- ⚠️ 只执行一次：v1 → v2 增量迁移（保留所有现有账号数据）
+-- 新增：固定 UID、个性宣言、昵称修改时间戳、UID 计数器
+-- 重复执行会因列已存在而报错，这属于正常现象，不要重试
+-- 全新部署请直接用 schema.sql，不要用本文件
 ALTER TABLE users ADD COLUMN uid TEXT;
 ALTER TABLE users ADD COLUMN motto TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN name_changed_at INTEGER NOT NULL DEFAULT 0;

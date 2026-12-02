@@ -27,15 +27,22 @@ export default {
 
     // 分配新房间号：写入 D1 rooms 表，主键冲突则重试
     if (pathname === "/api/room/new") {
-      // 兜底：清理 24 小时内无人活跃的孤儿房间号
-      // created_at 会在有人进房时被 DO 刷新为活跃时间；正常房间空置后由 alarm 回收
-      await env.DB.prepare("DELETE FROM rooms WHERE created_at < ?").bind(Date.now() - 24 * 60 * 60 * 1000).run();
+      // 兜底：清理 24 小时无活跃的孤儿房间号
+      // 用 last_active_at 判断（进房时刷新），避免误删打了很久但仍在进行的房间
+      const now = Date.now();
+      const cutoff = now - 24 * 60 * 60 * 1000;
+      // 两种孤儿：①有人玩过但超过 24 小时无活跃 ②分配后从没人进过且已超 24 小时
+      await env.DB.prepare(
+        `DELETE FROM rooms WHERE
+           (last_active_at > 0 AND last_active_at < ?)
+           OR (last_active_at = 0 AND created_at < ?)`
+      ).bind(cutoff, cutoff).run();
       for (let i = 0; i < 8; i++) {
         const roomId = randomRoomId();
         try {
           await env.DB.prepare(
-            "INSERT INTO rooms (room_id, created_at) VALUES (?, ?)"
-          ).bind(roomId, Date.now()).run();
+            "INSERT INTO rooms (room_id, created_at, last_active_at) VALUES (?, ?, 0)"
+          ).bind(roomId, now).run();
           return Response.json({ room: roomId });
         } catch (e) {
           // 主键冲突：换一个号重试
@@ -44,8 +51,10 @@ export default {
       return Response.json({ error: "房间号分配失败，请重试" }, { status: 500 });
     }
 
-    // 校验房间号是否存在
+    // 校验房间号是否存在（需登录，避免被当房间目录枚举）
     if (pathname === "/api/room/check") {
+      const user = await getCurrentUser(request, env);
+      if (!user) return new Response("请先登录", { status: 401 });
       const roomId = url.searchParams.get("room") || "";
       const row = await env.DB.prepare(
         "SELECT room_id FROM rooms WHERE room_id = ?"
@@ -54,9 +63,12 @@ export default {
     }
 
     // 排行榜：按胜场降序，取前 10
+    // 带上 uid，前端显示成「昵称#UID」以便区分重名玩家
     if (pathname === "/api/leaderboard") {
       const { results } = await env.DB.prepare(
-        "SELECT name, wins, losses, draws FROM players ORDER BY wins DESC, losses ASC, updated_at DESC LIMIT 10"
+        `SELECT p.name, p.wins, p.losses, p.draws, u.uid
+         FROM players p LEFT JOIN users u ON u.user_id = p.user_id
+         ORDER BY p.wins DESC, p.losses ASC, p.updated_at DESC LIMIT 10`
       ).all();
       return new Response(JSON.stringify(results), {
         headers: { "Content-Type": "application/json" }

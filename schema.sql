@@ -26,10 +26,19 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at INTEGER NOT NULL
 );
 
+-- 登录失败计数：按 IP 限流，防撞库
+CREATE TABLE IF NOT EXISTS login_fails (
+  ip TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  window_start INTEGER NOT NULL
+);
+
 -- 房间号表：房间空置后由 Durable Object 回收删除
+-- created_at 创建时间；last_active_at 最后一次有人进房的时间（用于孤儿清理）
 CREATE TABLE IF NOT EXISTS rooms (
   room_id TEXT PRIMARY KEY,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  last_active_at INTEGER NOT NULL DEFAULT 0
 );
 
 -- 战绩表：按账号 ID 归属

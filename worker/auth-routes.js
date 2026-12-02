@@ -4,7 +4,8 @@ import {
   validateUsername, validatePassword, validateDisplayName, validateMotto,
   getSessionToken, sessionCookie, clearCookie,
   getCurrentUser, createSession, cleanExpiredSessions,
-  allocateUid, canChangeName
+  allocateUid, canChangeName,
+  isLoginBlocked, recordLoginFail, clearLoginFails, clientIp
 } from "./auth.js";
 
 function json(data, status = 200, headers = {}) {
@@ -73,31 +74,62 @@ export async function handleAuth(pathname, request, env) {
     const wantsMotto = body.motto !== undefined;
     if (!wantsName && !wantsMotto) return json({ error: "没有要修改的内容" }, 400);
 
-    if (wantsName) {
-      const newName = String(body.displayName).trim();
-      if (!validateDisplayName(newName)) return json({ error: "昵称需 1-12 个字符" }, 400);
-      const current = await env.DB.prepare(
-        "SELECT display_name FROM users WHERE user_id = ?"
-      ).bind(user.userId).first();
-      if (newName === current?.display_name) return json({ error: "新昵称与当前相同" }, 400);
-      const cd = await canChangeName(env, user.userId);
-      if (!cd.allowed) {
-        return json({ error: "昵称 30 分钟内只能修改一次", nextAt: cd.nextAt }, 429);
-      }
-      await env.DB.prepare(
-        "UPDATE users SET display_name = ?, name_changed_at = ? WHERE user_id = ?"
-      ).bind(newName, Date.now(), user.userId).run();
-    }
+    // 两个字段独立处理：一个失败不影响另一个，避免"改昵称被冷却拒绝连宣言都存不上"
+    let nameError = null, mottoError = null;
+    let nameChanged = false;
+    let cooldown = null;
 
     if (wantsMotto) {
       const motto = String(body.motto).trim();
-      if (!validateMotto(motto)) return json({ error: "宣言最多 60 字" }, 400);
-      await env.DB.prepare(
-        "UPDATE users SET motto = ? WHERE user_id = ?"
-      ).bind(motto, user.userId).run();
+      if (!validateMotto(motto)) {
+        mottoError = "宣言最多 60 字";
+      } else {
+        await env.DB.prepare(
+          "UPDATE users SET motto = ? WHERE user_id = ?"
+        ).bind(motto, user.userId).run();
+      }
     }
 
-    return json({ ok: true });
+    if (wantsName) {
+      const newName = String(body.displayName).trim();
+      if (!validateDisplayName(newName)) {
+        nameError = "昵称需 1-12 个字符";
+      } else {
+        const current = await env.DB.prepare(
+          "SELECT display_name FROM users WHERE user_id = ?"
+        ).bind(user.userId).first();
+        if (newName === current?.display_name) {
+          nameError = "新昵称与当前相同";
+        } else {
+          const cd = await canChangeName(env, user.userId);
+          if (!cd.allowed) {
+            nameError = "昵称 30 分钟内只能修改一次";
+            cooldown = cd;
+          } else {
+            await env.DB.prepare(
+              "UPDATE users SET display_name = ?, name_changed_at = ? WHERE user_id = ?"
+            ).bind(newName, Date.now(), user.userId).run();
+            // 同步排行榜里的显示名，避免改名后看板还是旧名
+            await env.DB.prepare(
+              "UPDATE players SET name = ? WHERE user_id = ?"
+            ).bind(newName, user.userId).run();
+            nameChanged = true;
+          }
+        }
+      }
+    }
+
+    // 两个都失败才算失败；只有一个失败时返回 200 并说明哪项没成功
+    if (nameError && mottoError) {
+      return json({ error: nameError, nameError, mottoError }, 400);
+    }
+    return json({
+      ok: true,
+      nameChanged,
+      nameError: nameError || null,
+      mottoError: mottoError || null,
+      cooldown
+    }, 200);
   }
 
   // 注册
@@ -110,7 +142,7 @@ export async function handleAuth(pathname, request, env) {
     const displayName = String(body.displayName || "").trim();
 
     if (!validateUsername(username)) return json({ error: "账号需 3-20 位字母、数字或下划线" }, 400);
-    if (!validatePassword(password)) return json({ error: "密码需 6-64 位" }, 400);
+    if (!validatePassword(password)) return json({ error: "密码需 8-64 位" }, 400);
     if (!validateDisplayName(displayName)) return json({ error: "昵称需 1-12 个字符" }, 400);
 
     const exists = await env.DB.prepare("SELECT user_id FROM users WHERE username = ?").bind(username).first();
@@ -150,14 +182,30 @@ export async function handleAuth(pathname, request, env) {
 
     if (!username || !password) return json({ error: "请填写账号和密码" }, 400);
 
+    // 限流：同一 IP 15 分钟内失败 10 次后暂时锁定
+    const ip = clientIp(request);
+    const blocked = await isLoginBlocked(env, ip);
+    if (blocked) {
+      const remainMin = Math.ceil((blocked.until - Date.now()) / 60000);
+      return json({ error: `尝试次数过多，请 ${remainMin} 分钟后再试` }, 429);
+    }
+
     const row = await env.DB.prepare(
       "SELECT user_id, username, display_name, password_hash, salt FROM users WHERE username = ?"
     ).bind(username).first();
-    if (!row) return json({ error: "账号或密码错误" }, 401);
+    if (!row) {
+      await recordLoginFail(env, ip);
+      return json({ error: "账号或密码错误" }, 401);
+    }
 
     const computed = await derive(password, row.salt);
-    if (!safeEqual(computed, row.password_hash)) return json({ error: "账号或密码错误" }, 401);
+    if (!safeEqual(computed, row.password_hash)) {
+      await recordLoginFail(env, ip);
+      return json({ error: "账号或密码错误" }, 401);
+    }
 
+    // 登录成功清空该 IP 的失败计数
+    await clearLoginFails(env, ip);
     await cleanExpiredSessions(env);
     const session = await createSession(env, row.user_id);
     const uid = await allocateUid(env, row.user_id);
@@ -184,7 +232,7 @@ export async function handleAuth(pathname, request, env) {
     const code = normalizeCode(body.recoveryCode);
     const newPassword = String(body.newPassword || "");
 
-    if (!validatePassword(newPassword)) return json({ error: "新密码需 6-64 位" }, 400);
+    if (!validatePassword(newPassword)) return json({ error: "新密码需 8-64 位" }, 400);
     const row = await env.DB.prepare(
       "SELECT user_id, recovery_hash FROM users WHERE username = ?"
     ).bind(username).first();

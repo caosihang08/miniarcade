@@ -49,9 +49,11 @@ async function loadLeaderboard() {
       const total = p.wins + p.losses + (p.draws || 0);
       const rate = total > 0 ? Math.round(p.wins / total * 100) : 0;
       const rankClass = i === 0 ? "lb-first" : i === 1 ? "lb-second" : i === 2 ? "lb-third" : "";
+      // 昵称#UID：重名玩家也能区分
+      const label = p.uid ? `${escapeHtml(p.name)}<span class="lb-uid">#${escapeHtml(p.uid)}</span>` : escapeHtml(p.name);
       html += `<tr>
         <td class="lb-rank ${rankClass}">${i + 1}</td>
-        <td>${escapeHtml(p.name)}</td>
+        <td>${label}</td>
         <td class="lb-win">${p.wins}</td>
         <td class="lb-loss">${p.losses}</td>
         <td>${p.draws || 0}</td>

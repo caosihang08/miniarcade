@@ -458,6 +458,10 @@ h1 {
 .lb-third { color: #d1874f !important; }
 .lb-win { color: #56d364; font-weight: 600; }
 .lb-loss { color: #f85149; }
+.lb-uid {
+  font-family: var(--font-mono), monospace;
+  font-size: 11px; color: #6e7681; margin-left: 6px;
+}
 
 .home-footer {
   margin-top: 48px;
@@ -611,16 +615,18 @@ h1 {
 .cooldown-hint.ready { color: #56d364; }
 .cooldown-hint.waiting { color: #8b949e; }
 
-/* 编辑弹层 */
+/* 编辑弹层：覆盖整个视口并居中，手机上不会顶到页面顶端 */
 .edit-panel {
-  position: absolute; inset: 0; z-index: 10;
-  display: flex; justify-content: center; align-items: flex-start;
-  padding: 80px 20px;
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; justify-content: center; align-items: center;
+  padding: 24px 20px;
   background: rgba(5, 8, 14, 0.72);
   backdrop-filter: blur(4px);
 }
 .edit-card {
   width: 100%; max-width: 420px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
   background: #161b22;
   border: 1px solid rgba(255,255,255,0.12);
   border-radius: 18px; padding: 26px;

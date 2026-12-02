@@ -54,7 +54,8 @@ function validateUsername(u) {
   return typeof u === "string" && /^[a-zA-Z0-9_]{3,20}$/.test(u);
 }
 function validatePassword(p) {
-  return typeof p === "string" && p.length >= 6 && p.length <= 64;
+  // 公开站点建议至少 8 位；上限 64 防止超长输入拖慢 PBKDF2
+  return typeof p === "string" && p.length >= 8 && p.length <= 64;
 }
 function validateDisplayName(n) {
   return typeof n === "string" && n.trim().length >= 1 && n.trim().length <= 12;
@@ -65,6 +66,46 @@ function validateMotto(m) {
 
 // 昵称修改冷却：30 分钟
 const NAME_COOLDOWN_MS = 30 * 60 * 1000;
+
+// ===== 登录限流：同一 IP 15 分钟内最多失败 10 次 =====
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS = 10;
+
+async function isLoginBlocked(env, ip) {
+  if (!ip) return null;
+  const row = await env.DB.prepare(
+    "SELECT count, window_start FROM login_fails WHERE ip = ?"
+  ).bind(ip).first();
+  if (!row) return null;
+  if (Date.now() - row.window_start > LOGIN_WINDOW_MS) return null; // 窗口已过
+  if (row.count < LOGIN_MAX_FAILS) return null;
+  return { until: row.window_start + LOGIN_WINDOW_MS };
+}
+
+async function recordLoginFail(env, ip) {
+  if (!ip) return;
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    "SELECT count, window_start FROM login_fails WHERE ip = ?"
+  ).bind(ip).first();
+  if (!row || now - row.window_start > LOGIN_WINDOW_MS) {
+    await env.DB.prepare(
+      `INSERT INTO login_fails (ip, count, window_start) VALUES (?, 1, ?)
+       ON CONFLICT(ip) DO UPDATE SET count = 1, window_start = excluded.window_start`
+    ).bind(ip, now).run();
+  } else {
+    await env.DB.prepare("UPDATE login_fails SET count = count + 1 WHERE ip = ?").bind(ip).run();
+  }
+}
+
+async function clearLoginFails(env, ip) {
+  if (!ip) return;
+  await env.DB.prepare("DELETE FROM login_fails WHERE ip = ?").bind(ip).run();
+}
+
+function clientIp(request) {
+  return request.headers.get("CF-Connecting-IP") || "";
+}
 
 // 原子分配终身不变的 8 位数字 UID
 async function allocateUid(env, userId) {
@@ -151,5 +192,6 @@ export {
   validateUsername, validatePassword, validateDisplayName, validateMotto,
   getSessionToken, sessionCookie, clearCookie,
   getCurrentUser, createSession, cleanExpiredSessions,
-  allocateUid, canChangeName, NAME_COOLDOWN_MS
+  allocateUid, canChangeName, NAME_COOLDOWN_MS,
+  isLoginBlocked, recordLoginFail, clearLoginFails, clientIp
 };
