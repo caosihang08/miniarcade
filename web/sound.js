@@ -26,6 +26,8 @@ const MiniArcadeSound = (() => {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     if (!audioCtx) {
+      // 先声明播放通道（iOS 17+），再创建上下文，避免被静音拨片接管
+      setAudioSession();
       try { audioCtx = new AC(); } catch (e) { audioCtx = null; }
     }
     return audioCtx;
@@ -202,6 +204,9 @@ const MiniArcadeSound = (() => {
     }
     fallback(kind, Math.min(1, vol));
   }
+
+  // 页面加载时就尝试声明播放通道；不支持的环境会被 try/catch 忽略
+  setAudioSession();
 
   // 首次手势解锁：pointerdown/touchstart/click 都在同步栈里
   ["pointerdown", "touchstart", "touchend", "click", "keydown"].forEach((ev) => {
