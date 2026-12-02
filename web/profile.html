@@ -4,18 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 个人主页</title>
-  <link rel="stylesheet" href="style.css?v=20261203f">
-  <script src="settings.js?v=20261203f"></script>
+  <link rel="stylesheet" href="style.css?v=20261203g">
+  <script src="settings.js?v=20261203g"></script>
 </head>
 <body>
   <div class="app profile-app">
-    <nav class="top-nav">
-      <a href="index.html" class="back-link" id="backLink">← 返回首页</a>
-      <div class="nav-right">
-        <button type="button" class="nav-tool" data-open-guide="site">指南</button>
-        <button type="button" class="nav-tool" data-open-settings>设置</button>
-      </div>
-    </nav>
+    <nav class="top-nav" data-nav="profile" data-guide="site" data-back="auto" data-back-label="返回上一页"></nav>
 
     <div class="profile-card">
       <!-- 封面 -->
@@ -156,8 +150,9 @@
       </div>
     </div>
   </div>
-  <script src="scoreboard.js?v=20261203f"></script>
-  <script src="guide.js?v=20261203f"></script>
-  <script src="profile.js?v=20261203f"></script>
+  <script src="scoreboard.js?v=20261203g"></script>
+  <script src="guide.js?v=20261203g"></script>
+  <script src="nav.js?v=20261203g"></script>
+  <script src="profile.js?v=20261203g"></script>
 </body>
 </html>

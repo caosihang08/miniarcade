@@ -8,14 +8,14 @@ async function initAccount() {
     const res = await fetch("/api/me");
     const data = await res.json();
     if (data.user) {
-      accountBar.innerHTML = '<a class="link-btn" href="profile.html">个人主页</a><span>你好，<b id="acctName"></b></span><button id="logoutBtn" class="link-btn">退出</button>';
+      accountBar.innerHTML = '<span class="acct-dot"></span><span>你好，<b id="acctName"></b></span><button id="logoutBtn" class="acct-btn">退出</button>';
       document.getElementById("acctName").textContent = data.user.displayName;
       document.getElementById("logoutBtn").addEventListener("click", async () => {
         await fetch("/api/logout", { method: "POST" });
         location.reload();
       });
     } else {
-      accountBar.innerHTML = '<span>未登录</span><a class="link-btn" href="auth.html">登录 / 注册</a>';
+      accountBar.innerHTML = '<span class="acct-dot off"></span><span>未登录</span><a class="acct-btn" href="auth.html">登录 / 注册</a>';
       // 联机版强制登录；单机版无需账号（胜场仍存本地）
       document.querySelectorAll(".game-card-link").forEach(link => {
         const target = link.getAttribute("href");
@@ -40,7 +40,18 @@ async function loadLeaderboard(game = currentGame) {
     const data = await res.json();
 
     if (!Array.isArray(data) || data.length === 0) {
-      lbEl.innerHTML = '<p class="lb-empty">这个项目还没有战绩，去玩一局吧</p>';
+      lbEl.innerHTML = `
+        <div class="lb-empty">
+          <span class="lb-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3"/>
+              <path d="M7 5H4v2a3 3 0 0 0 3 3"/><path d="M12 13v4"/><path d="M8.5 20h7"/>
+            </svg>
+          </span>
+          <p class="lb-empty-title">这个项目还没有战绩</p>
+          <p class="lb-empty-sub">开一局，赢下第一场就会出现在这里</p>
+        </div>`;
       return;
     }
 

@@ -4,18 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 登录</title>
-  <link rel="stylesheet" href="style.css?v=20261203f">
-  <script src="settings.js?v=20261203f"></script>
+  <link rel="stylesheet" href="style.css?v=20261203g">
+  <script src="settings.js?v=20261203g"></script>
 </head>
 <body>
   <div class="app auth-app">
-    <nav class="top-nav">
-      <a href="index.html" class="back-link">← 返回首页</a>
-      <div class="nav-right">
-        <button type="button" class="nav-tool" data-open-guide="site">指南</button>
-        <button type="button" class="nav-tool" data-open-settings>设置</button>
-      </div>
-    </nav>
+    <nav class="top-nav" data-nav="auth" data-compact data-guide="site" data-back="index.html" data-back-label="返回首页"></nav>
 
     <h1 class="auth-title">账号</h1>
     <p class="auth-sub">登录后战绩归到你的账号，换浏览器也不会丢</p>
@@ -86,7 +80,8 @@
       <button id="continueBtn" class="btn auth-submit">我已保存，进入网站</button>
     </div>
   </div>
-  <script src="guide.js?v=20261203f"></script>
-  <script src="auth.js?v=20261203f"></script>
+  <script src="guide.js?v=20261203g"></script>
+  <script src="nav.js?v=20261203g"></script>
+  <script src="auth.js?v=20261203g"></script>
 </body>
 </html>

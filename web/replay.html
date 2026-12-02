@@ -4,18 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 对局回放</title>
-  <link rel="stylesheet" href="style.css?v=20261203f">
-  <script src="settings.js?v=20261203f"></script>
+  <link rel="stylesheet" href="style.css?v=20261203g">
+  <script src="settings.js?v=20261203g"></script>
 </head>
 <body>
   <div class="app replay-app">
-    <nav class="top-nav">
-      <a href="profile.html" class="back-link">← 返回个人主页</a>
-      <div class="nav-right">
-        <button type="button" class="nav-tool" data-open-guide="site">指南</button>
-        <button type="button" class="nav-tool" data-open-settings>设置</button>
-      </div>
-    </nav>
+    <nav class="top-nav" data-nav="replay" data-guide="site" data-back="profile.html" data-back-label="返回个人主页"></nav>
 
     <header class="replay-page-head">
       <h1>对局回放</h1>
@@ -77,9 +71,10 @@
     </section>
   </div>
 
-  <script src="guide.js?v=20261203f"></script>
-  <script src="sound.js?v=20261203f"></script>
-  <script src="room-ui.js?v=20261203f"></script>
-  <script src="replay.js?v=20261203f"></script>
+  <script src="guide.js?v=20261203g"></script>
+  <script src="nav.js?v=20261203g"></script>
+  <script src="sound.js?v=20261203g"></script>
+  <script src="room-ui.js?v=20261203g"></script>
+  <script src="replay.js?v=20261203g"></script>
 </body>
 </html>

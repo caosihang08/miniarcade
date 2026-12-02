@@ -496,25 +496,4 @@ function openScorePanel(rows, mine) {
 }
 el("closeScoreBtn").addEventListener("click", () => el("scorePanel").classList.add("hidden"));
 
-// 返回按钮：从站内其他页面进来时回上一页，直接打开则回首页
-// 注意排除 auth.html —— 登录页在已登录时会自动跳回来，回退会形成死循环
-(function setupBackLink() {
-  const link = document.getElementById("backLink");
-  if (!link) return;
-  let ref = null;
-  try { ref = document.referrer ? new URL(document.referrer) : null; } catch (e) { ref = null; }
-  const sameOrigin = !!ref && ref.origin === location.origin;
-  const fromAuth = sameOrigin && /\/auth(\.html)?$/.test(ref.pathname);
-
-  if (sameOrigin && !fromAuth) {
-    link.textContent = "← 返回上一页";
-    link.addEventListener("click", (e) => {
-      e.preventDefault();
-      history.back();
-    });
-  } else {
-    link.textContent = "← 返回首页";
-  }
-})();
-
 boot();

@@ -4,18 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 联机 UNO</title>
-  <link rel="stylesheet" href="style.css?v=20261203f">
-  <script src="settings.js?v=20261203f"></script>
+  <link rel="stylesheet" href="style.css?v=20261203g">
+  <script src="settings.js?v=20261203g"></script>
 </head>
 <body>
   <div class="app uno-app">
-    <nav class="top-nav">
-      <a href="index.html" class="back-link">← 返回游戏列表</a>
-      <div class="nav-right">
-        <button type="button" class="nav-tool" data-open-guide="uno">指南</button>
-        <button type="button" class="nav-tool" data-open-settings>设置</button>
-      </div>
-    </nav>
+    <nav class="top-nav" data-nav="uno" data-guide="uno" data-back="index.html" data-back-label="返回游戏列表"></nav>
 
     <!-- 大厅 -->
     <div id="lobby" class="lobby">
@@ -47,9 +41,9 @@
     <div id="gameRoom" class="uno-room hidden">
       <div class="room-bar">
         <span>房间号 <b id="roomLabel">----</b></span>
-        <button id="copyRoomBtn" class="btn btn-small">复制房间号</button>
-        <button id="copyLinkBtn" class="btn btn-small">复制邀请链接</button>
-        <button id="seatBtn" class="btn btn-small">座位</button>
+        <button id="copyRoomBtn" class="btn btn-ghost btn-small">复制房间号</button>
+        <button id="copyLinkBtn" class="btn btn-ghost btn-small">复制邀请链接</button>
+        <button id="seatBtn" class="btn btn-ghost btn-small">座位</button>
       </div>
 
       <p id="status" class="status">连接中…</p>
@@ -57,7 +51,7 @@
 
       <div class="players-bar" id="playersBar"></div>
       <button id="spectatorsBtn" class="spectators-btn hidden">
-        <span class="eye">👁</span><span id="spectatorsLabel">观战 0 人</span>
+        <span class="eye" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></span><span id="spectatorsLabel">观战 0 人</span>
       </button>
 
       <!-- 牌桌：对手 → 中央牌堆 → 自己手牌 -->
@@ -187,11 +181,12 @@
     </div>
   </div>
 
-  <script src="boot-check.js?v=20261203f"></script>
-  <script src="scoreboard.js?v=20261203f"></script>
-  <script src="guide.js?v=20261203f"></script>
-  <script src="sound.js?v=20261203f"></script>
-  <script src="room-ui.js?v=20261203f"></script>
-  <script src="uno.js?v=20261203f"></script>
+  <script src="boot-check.js?v=20261203g"></script>
+  <script src="scoreboard.js?v=20261203g"></script>
+  <script src="guide.js?v=20261203g"></script>
+  <script src="nav.js?v=20261203g"></script>
+  <script src="sound.js?v=20261203g"></script>
+  <script src="room-ui.js?v=20261203g"></script>
+  <script src="uno.js?v=20261203g"></script>
 </body>
 </html>

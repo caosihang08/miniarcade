@@ -43,8 +43,18 @@ function nameOf(seat) {
 
 function showError(text) {
   el("replayLoading").classList.add("hidden");
+  const sub = el("replaySub");
+  if (sub) sub.textContent = "没有可显示的对局";
   const box = el("replayError");
-  box.textContent = text;
+  box.className = "replay-empty";
+  box.innerHTML = `
+    <div class="replay-empty-icon">!</div>
+    <p class="replay-empty-text"></p>
+    <div class="replay-empty-actions">
+      <a class="btn btn-ghost btn-small" href="index.html">回首页</a>
+      <a class="btn btn-small" href="profile.html">去个人主页</a>
+    </div>`;
+  box.querySelector(".replay-empty-text").textContent = text;
   box.classList.remove("hidden");
 }
 

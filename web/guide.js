@@ -227,14 +227,14 @@ const MiniArcadeGuide = (() => {
         { target: ".game-grid", title: "挑一个游戏", text: "五子棋可以单机或联机；UNO 支持 2-12 人。卡片上的标签会写明玩法。" },
         { target: ".rooms-section", title: "直接进别人的房", text: "公开房间会实时出现在这里，点一下就能加入或观战，不用先加好友。" },
         { target: ".leaderboard-section", title: "积分与观战", text: "排行榜按积分排序；正在对局的人可以直接点「观战」。" },
-        { target: "#homeTools", title: "设置与指南", text: "音效、动效、触屏确认、新手指引都在这里调；「指南」随时打开完整说明书。" }
+        { target: ".top-nav", title: "菜单与快捷入口", text: "左上角菜单能去首页、个人主页、指南和设置；右侧三个图标是同样的快捷入口。" }
       ]
     },
     gomoku: {
       game: "gomoku",
       title: "五子棋怎么玩",
       steps: [
-        { target: ".top-nav", title: "指南与设置", text: "任何页面都能从这里打开说明书或设置，不用回首页。" },
+        { target: ".top-nav", title: "菜单与设置", text: "左上角菜单里有首页、个人主页、指南和设置；右侧图标可以一键打开指南或设置。" },
         { target: "#board", title: "落子", text: "点击交叉点落子，黑棋先手。横、竖、斜先连成五子获胜；手机默认点两次确认。" },
         { target: "#panelBlack", title: "看局势", text: "两侧面板显示落子数和本地胜场，方便面对面轮流下。" },
         { target: ".controls", title: "重开与音效", text: "「重新开始」清空棋盘；音效可以在这里快速开关，也会同步到全局设置。" }
@@ -246,7 +246,7 @@ const MiniArcadeGuide = (() => {
       steps: [
         { target: "#lobby .lobby-card", title: "建房或加入", text: "创建房间会得到 6 位房间号；也可以输入朋友的房间号直接加入。" },
         { target: "#publicRoom", title: "公开还是私密", text: "公开房会出现在首页列表；取消勾选就是私密房，只能凭房间号或邀请链接进入。" },
-        { target: ".top-nav", title: "先看说明书", text: "不熟悉规则时，点「指南」看五子棋的悔棋、认输、计时和观战说明。" }
+        { target: ".top-nav", title: "先看说明书", text: "不熟悉规则时，点右上角的书本图标，看五子棋的悔棋、认输、计时和观战说明。" }
       ]
     },
     multiplayerRoom: {
@@ -264,7 +264,7 @@ const MiniArcadeGuide = (() => {
       steps: [
         { target: "#lobby .lobby-card", title: "开一桌", text: "创建房间或输入房间号。一桌 2-12 人，人齐后任意一位点「开始游戏」。" },
         { target: "#publicRoom", title: "公开还是私密", text: "聚会用公开房最方便；只想和熟人玩就取消勾选，把链接发给他。" },
-        { target: ".top-nav", title: "牌型速查", text: "不熟规则就点「指南」，里面有每张功能牌的说明和积分算法。" }
+        { target: ".top-nav", title: "牌型速查", text: "不熟规则就点右上角的书本图标，里面有每张功能牌的说明和积分算法。" }
       ]
     },
     unoRoom: {
@@ -307,7 +307,7 @@ const MiniArcadeGuide = (() => {
     if (!enabled() || !sg("guideHints", true)) return;
     if (tour.key) return; // 引导进行中不叠加
     const root = ensureHintRoot();
-    while (root.children.length >= 2) root.removeChild(root.firstChild);
+    while (root.children.length >= 1) root.removeChild(root.firstChild);
     const box = h("div", "guide-hint");
     const tag = h("span", "guide-hint-tag", "小贴士");
     const body = h("span", "guide-hint-text", text);

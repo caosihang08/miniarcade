@@ -52,11 +52,16 @@ const MiniArcadeRoomUI = (() => {
       if (p && p.isHost) slot.classList.add("host");
 
       const no = h("span", "seat-no", String(n));
-      const name = h("span", "seat-name", p ? p.name : "空位");
-      if (p && p.isHost) name.appendChild(h("i", "seat-host", "房主"));
-      const tag = h("span", "seat-tag",
-        p ? `${p.connected === false ? "掉线 · " : ""}玩家${typeof p.cards === "number" ? ` · ${p.cards} 张` : ""}` : "点击入座");
-      slot.append(no, name, tag);
+      if (p) {
+        const avatar = h("span", "seat-avatar", (p.name || "?").slice(0, 1));
+        const name = h("span", "seat-name", p.name);
+        if (p.isHost) name.appendChild(h("i", "seat-host", "房主"));
+        const tag = h("span", "seat-tag",
+          `${p.connected === false ? "掉线 · " : ""}${typeof p.cards === "number" ? `${p.cards} 张手牌` : "对局玩家"}`);
+        slot.append(no, avatar, name, tag);
+      } else {
+        slot.append(no, h("span", "seat-plus", "+"), h("span", "seat-tag", "点击入座"));
+      }
 
       if (p) {
         if (p.uid) {

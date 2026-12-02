@@ -4,22 +4,21 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 小游戏合集</title>
-  <link rel="stylesheet" href="style.css?v=20261203f">
-  <script src="settings.js?v=20261203f"></script>
+  <link rel="stylesheet" href="style.css?v=20261203g">
+  <script src="settings.js?v=20261203g"></script>
 </head>
 <body>
   <div class="app home-app">
-    <div class="account-bar" id="accountBar">
-      <span>检查登录状态…</span>
-    </div>
+    <nav class="top-nav" data-nav="home" data-guide="site"></nav>
+
     <header class="home-header">
-      <div class="home-tools" id="homeTools">
-        <button type="button" class="tool-pill" data-open-guide="site">新手指南</button>
-        <button type="button" class="tool-pill" data-open-settings>设置</button>
-      </div>
+      <p class="home-eyebrow">PLAY IN SECONDS</p>
       <h1 class="home-title">MiniArcade</h1>
       <p class="home-tagline">一个打开就能玩的小游戏合集</p>
-      <p class="home-desc">选一个游戏，随时开一局。不熟规则？随时查指南。</p>
+      <p class="home-desc">选一个游戏，随时开一局。左上角菜单里有指引、设置与个人主页。</p>
+      <div class="account-bar" id="accountBar">
+        <span>检查登录状态…</span>
+      </div>
     </header>
 
     <div id="guideBannerMount"></div>
@@ -100,7 +99,8 @@
       <span>MiniArcade · 从零开始的项目</span>
     </footer>
   </div>
-  <script src="guide.js?v=20261203f"></script>
-  <script src="home.js?v=20261203f"></script>
+  <script src="guide.js?v=20261203g"></script>
+  <script src="nav.js?v=20261203g"></script>
+  <script src="home.js?v=20261203g"></script>
 </body>
 </html>

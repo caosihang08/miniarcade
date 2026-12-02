@@ -107,13 +107,27 @@ export default async function run() {
   check("说明书覆盖关键规则", required.every((x) => x[1]),
     required.filter((x) => !x[1]).map((x) => x[0]).join("；"));
 
-  // 5) 首页与各游戏入口都有统一查询入口
-  const home = read("web/index.html");
-  check("首页有设置与新手入口",
-    home.includes("data-open-settings") && home.includes('data-open-guide="site"'));
-  const entryGuides = ["gomoku.html", "multiplayer.html", "uno.html", "profile.html", "replay.html", "auth.html"]
-    .filter((f) => read(path.join("web", f)).includes("data-open-guide"));
-  check("每个游戏入口都能打开说明书", entryGuides.length === 6, entryGuides.join(","));
+  // 5) 每个页面都有统一的图标导航（左上角菜单 + 指南/设置/个人主页图标）
+  const navPages = ["index.html", "gomoku.html", "multiplayer.html", "uno.html", "profile.html", "replay.html", "auth.html"];
+  const missingNav = navPages.filter((f) => {
+    const src = read(path.join("web", f));
+    return !src.includes('class="top-nav"') || !src.includes("nav.js");
+  });
+  check("所有页面都接入图标导航", missingNav.length === 0, missingNav.join("；"));
+  const navSrc = read("web/nav.js");
+  const navBits = [
+    ["菜单按钮", 'nav-menu-toggle'],
+    ["个人主页入口", 'href="profile.html"'],
+    ["指南入口", "data-nav-guide"],
+    ["设置入口", "data-nav-settings"],
+    ["图标为内联 SVG", "viewBox=\"0 0 24 24\""],
+    ["外点/Esc 关闭", 'e.key === "Escape"']
+  ];
+  check("导航含菜单、主页、指南、设置且为图标",
+    navBits.every((x) => navSrc.includes(x[1])),
+    navBits.filter((x) => !navSrc.includes(x[1])).map((x) => x[0]).join("；"));
+  const textLinks = navPages.filter((f) => /class="(nav-tool|tool-pill|back-link)"/.test(read(path.join("web", f))));
+  check("导航不再使用文字按钮/文字返回链", textLinks.length === 0, textLinks.join("；"));
 
   // 6) 新手指引子目录包含承诺的选项
   const settingsSrc = read("web/settings.js");
