@@ -39,6 +39,7 @@ const MiniArcadeGuide = (() => {
   function resetAll() {
     progressState = {};
     saveProgress();
+    try { window.dispatchEvent(new CustomEvent("miniarcade:guide-reset")); } catch (e) { /* 忽略 */ }
   }
 
   // ===== 说明书内容 =====
@@ -755,6 +756,12 @@ const MiniArcadeGuide = (() => {
 
   window.addEventListener("miniarcade:guide-seen", (e) => {
     if (!e.detail || e.detail.key !== "site") return;
+    const mount = document.getElementById("guideBannerMount");
+    if (mount) renderBanner(mount);
+  });
+
+  // 重置指引进度后，首页横幅重新出现
+  window.addEventListener("miniarcade:guide-reset", () => {
     const mount = document.getElementById("guideBannerMount");
     if (mount) renderBanner(mount);
   });
