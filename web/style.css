@@ -1524,10 +1524,11 @@ h1 {
 
 /* 对手区 */
 .opponents {
-  display: flex;
-  justify-content: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(94px, 1fr));
+  gap: 10px;
+  max-width: 720px;
+  margin: 0 auto;
   min-height: 92px;
 }
 .seat {
