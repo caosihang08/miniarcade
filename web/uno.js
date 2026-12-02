@@ -66,7 +66,7 @@ let mySeat = 0;
 let phase = "waiting";
 let playersList = [];
 let hand = [];
-let top = null;
+let topCard = null;   // 注意：不能叫 top，它是 window.top
 let currentColor = "r";
 let turn = 0;
 let deckCount = 0;
@@ -199,7 +199,7 @@ function applyState(s) {
   phase = s.phase;
   playersList = s.players || [];
   hand = s.hand || [];
-  top = s.top;
+  topCard = s.top;
   currentColor = s.currentColor || "r";
   turn = s.turn;
   deckCount = s.deckCount || 0;
@@ -275,8 +275,8 @@ function renderOpponents() {
 function renderCenter() {
   // 弃牌堆
   discardEl.innerHTML = "";
-  if (top) {
-    discardEl.appendChild(cardEl(top, { small: false }));
+  if (topCard) {
+    discardEl.appendChild(cardEl(topCard, { small: false }));
   } else {
     const placeholder = document.createElement("span");
     placeholder.className = "pile-empty";
