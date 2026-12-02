@@ -6,6 +6,7 @@ let currentPlayer = 1; // 1=黑，2=白
 let gameOver = false;
 let lastMove = null;   // 记录最后落子位置，用于高亮
 let soundOn = true;    // 音效开关
+let pendingCell = null; // 触屏待确认的格子 {row, col}
 
 const boardEl = document.getElementById("board");
 const statusEl = document.getElementById("status");
@@ -103,6 +104,7 @@ function initBoard() {
   gameOver = false;
   lastMove = null;
   winLine = [];
+  pendingCell = null;
   statusEl.textContent = "黑棋先手，请落子";
 }
 
@@ -144,6 +146,14 @@ function drawBoard() {
         cell.classList.add("last-move");
       }
 
+      // 触屏待确认的格子：画半透明预览棋子
+      if (sameCell(pendingCell, { row: r, col: c })) {
+        cell.classList.add("pending");
+        const ghost = document.createElement("div");
+        ghost.className = "piece ghost " + (currentPlayer === 1 ? "black" : "white");
+        cell.appendChild(ghost);
+      }
+
       // 如果这个位置有棋子，就画一个圆点
       if (board[r][c] !== 0) {
         const piece = document.createElement("div");
@@ -167,7 +177,26 @@ function drawBoard() {
 // 联机版（阶段五）：改成 ws.send(...) 发给服务器
 function sendMove(row, col) {
   if (gameOver) return;
-  if (board[row][col] !== 0) return; // 已有棋子，不能覆盖
+  if (board[row][col] !== 0) {
+    // 点到已有棋子：取消待确认
+    if (pendingCell) { pendingCell = null; drawBoard(); }
+    return;
+  }
+
+  // 触屏设备：第一次点预览，第二次点同一格才落子
+  if (IS_COARSE_POINTER) {
+    if (sameCell(pendingCell, { row, col })) {
+      pendingCell = null;
+      applyMove(row, col, currentPlayer);
+    } else {
+      pendingCell = { row, col };
+      statusEl.textContent = "再点一次确认落子";
+      drawBoard();
+    }
+    return;
+  }
+
+  // 桌面鼠标：直接落子
   applyMove(row, col, currentPlayer);
 }
 
@@ -176,6 +205,7 @@ function sendMove(row, col) {
 function applyMove(row, col, player) {
   board[row][col] = player;
   lastMove = { row, col };
+  pendingCell = null;
   playStoneSound(player);
 
   const line = checkWinner(row, col, player);

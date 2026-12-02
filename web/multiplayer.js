@@ -11,6 +11,7 @@ const joinBtn = document.getElementById("joinBtn");
 const lobbyMsg = document.getElementById("lobbyMsg");
 const roomLabel = document.getElementById("roomLabel");
 const copyRoomBtn = document.getElementById("copyRoomBtn");
+const copyLinkBtn = document.getElementById("copyLinkBtn");
 const statusEl = document.getElementById("status");
 const noticeEl = document.getElementById("notice");
 const playersBar = document.getElementById("playersBar");
@@ -58,6 +59,7 @@ let currentPlayer = 1;
 let winner = 0;
 let winLine = [];
 let lastMove = null;
+let pendingCell = null; // 触屏待确认的格子
 let restartRequestedBy = 0;
 let soundOn = true;
 let ws = null;
@@ -180,6 +182,7 @@ function handleMessage(data) {
       board = data.board;
       currentPlayer = data.currentPlayer;
       lastMove = { row: data.row, col: data.col };
+      pendingCell = null; // 落子已生效，清掉预览
       playStoneSound(data.player);
       updateStatus();
       drawBoard();
@@ -235,6 +238,7 @@ function applySnapshot(data) {
   winner = data.winner;
   winLine = data.winLine || [];
   restartRequestedBy = data.restartRequestedBy || 0;
+  pendingCell = null; // 局面变化后清掉预览
   if (data.players) updatePlayers(data.players);
   updateStatus();
   drawBoard();
@@ -296,6 +300,13 @@ function drawBoard() {
       const cell = document.createElement("div");
       cell.className = "cell";
       if (lastMove && lastMove.row === r && lastMove.col === c) cell.classList.add("last-move");
+      // 触屏待确认：半透明预览
+      if (sameCell(pendingCell, { row: r, col: c })) {
+        cell.classList.add("pending");
+        const ghost = document.createElement("div");
+        ghost.className = "piece ghost " + (myPlayer === 1 ? "black" : "white");
+        cell.appendChild(ghost);
+      }
       if (board[r][c] !== 0) {
         if (board[r][c] === 1) blackCount++; else whiteCount++;
         const piece = document.createElement("div");
@@ -319,7 +330,25 @@ function sendMove(row, col) {
   if (phase !== "playing") return;
   if (myPlayer === 0) { showNotice("观战模式下不能落子", "error"); return; }
   if (currentPlayer !== myPlayer) { showNotice("还没轮到你", "error"); return; }
-  if (board[row][col] !== 0) return;
+  if (board[row][col] !== 0) {
+    if (pendingCell) { pendingCell = null; drawBoard(); }
+    return;
+  }
+
+  // 触屏设备：第一次点预览，第二次点同一格才发出
+  if (IS_COARSE_POINTER) {
+    if (sameCell(pendingCell, { row, col })) {
+      pendingCell = null;
+      ws.send(JSON.stringify({ type: "move", row, col }));
+      drawBoard();
+    } else {
+      pendingCell = { row, col };
+      statusEl.textContent = "再点一次确认落子";
+      drawBoard();
+    }
+    return;
+  }
+
   ws.send(JSON.stringify({ type: "move", row, col }));
 }
 
@@ -353,9 +382,9 @@ createBtn.addEventListener("click", async () => {
   }
 });
 
-joinBtn.addEventListener("click", async () => {
+// 加入房间（按钮点击和邀请链接共用）
+async function joinRoom(room) {
   if (!currentUser) return;
-  const room = roomInput.value.trim();
   const name = currentUser.displayName;
   if (!/^\d{6}$/.test(room)) { lobbyMsg.textContent = "请输入 6 位房间号"; return; }
   joinBtn.disabled = true;
@@ -363,7 +392,7 @@ joinBtn.addEventListener("click", async () => {
   try {
     const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
     const data = await res.json();
-    if (!data.exists) { lobbyMsg.textContent = "房间不存在，请检查房间号"; return; }
+    if (!data.exists) { lobbyMsg.textContent = "房间不存在，请检查房间号或邀请链接"; return; }
     lobbyMsg.textContent = "";
     connect(room, name);
   } catch (e) {
@@ -371,7 +400,9 @@ joinBtn.addEventListener("click", async () => {
   } finally {
     joinBtn.disabled = false;
   }
-});
+}
+
+joinBtn.addEventListener("click", () => joinRoom(roomInput.value.trim()));
 
 copyRoomBtn.addEventListener("click", async () => {
   const room = roomLabel.textContent;
@@ -381,6 +412,28 @@ copyRoomBtn.addEventListener("click", async () => {
     setTimeout(() => { copyRoomBtn.textContent = "复制房间号"; }, 1500);
   } catch (e) {
     showNotice("房间号: " + room, "info");
+  }
+});
+
+// ===== 邀请链接：直接带房间号，点开自动加入 =====
+// Cloudflare 静态资源会自动去掉 .html 后缀，这里统一输出规范路径
+function buildInviteLink(room) {
+  let path = location.pathname.replace(/\/index\.html$/, "/");
+  path = path.replace(/\.html$/, "");
+  return location.origin + path + "?room=" + encodeURIComponent(room);
+}
+
+copyLinkBtn.addEventListener("click", async () => {
+  const room = roomLabel.textContent;
+  const link = buildInviteLink(room);
+  try {
+    await navigator.clipboard.writeText(link);
+    copyLinkBtn.textContent = "已复制 ✓";
+    setTimeout(() => { copyLinkBtn.textContent = "复制邀请链接"; }, 1800);
+    showNotice("链接已复制，发给朋友即可加入", "info");
+  } catch (e) {
+    // 剪贴板不可用时，把链接显示出来让用户手动复制
+    showNotice(link, "info");
   }
 });
 
@@ -415,11 +468,16 @@ leaveBtn.addEventListener("click", () => {
   lobbyMsg.textContent = "已离开房间";
 });
 
-// URL 带 ?room=xxxxxx 时自动填入（邀请链接用）
+// 页面加载：先确认登录，若带邀请链接的房间号则自动加入
 const params = new URLSearchParams(location.search);
-if (params.get("room")) {
-  roomInput.value = params.get("room");
-}
+const inviteRoom = params.get("room");
 
-// 页面加载：先确认已登录
-requireLogin();
+(async () => {
+  const ok = await requireLogin();
+  if (!ok) return;
+  if (inviteRoom) {
+    roomInput.value = inviteRoom;
+    lobbyMsg.textContent = "正在通过邀请链接加入房间…";
+    await joinRoom(inviteRoom);
+  }
+})();

@@ -223,6 +223,20 @@ h1 {
   box-shadow: 0 0 16px 4px rgba(126, 231, 135, 0.75);
 }
 
+/* 触屏待确认的预览棋子：半透明 + 呼吸动画 */
+.piece.ghost {
+  opacity: 0.45;
+  animation: ghostPulse 1s ease-in-out infinite;
+}
+@keyframes ghostPulse {
+  0%, 100% { transform: scale(0.92); }
+  50% { transform: scale(1); }
+}
+.cell.pending {
+  background: #e8bc72;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
+}
+
 /* 按钮区 */
 .controls {
   margin-top: 26px;
