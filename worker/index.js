@@ -69,18 +69,37 @@ async function handleRequest(request, env) {
     ).bind(cutoff, cutoff).run();
     const gameParam = (url.searchParams.get("game") || "gomoku").toLowerCase();
     const game = gameParam === "uno" ? "uno" : "gomoku";
+    // private=1 表示私密房间：不在首页列表出现，只能凭房间号或邀请链接进入
+    const isPublic = url.searchParams.get("private") === "1" ? 0 : 1;
+    const maxPlayers = game === "uno" ? 12 : 2;
+    const host = await getCurrentUser(request, env);
     for (let i = 0; i < 8; i++) {
       const roomId = randomRoomId();
       try {
         await env.DB.prepare(
-          "INSERT INTO rooms (room_id, game, created_at, last_active_at) VALUES (?, ?, ?, 0)"
-        ).bind(roomId, game, now).run();
-        return json({ room: roomId, game });
+          `INSERT INTO rooms (room_id, game, is_public, host_user_id, host_name,
+                              player_count, max_players, phase, created_at, last_active_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 0, ?, 'waiting', ?, 0, ?)`
+        ).bind(roomId, game, isPublic, host.userId, host.displayName, maxPlayers, now, now).run();
+        return json({ room: roomId, game, isPublic: !!isPublic, maxPlayers });
       } catch (e) {
         // 主键冲突：换一个号重试
       }
     }
     return json({ error: "房间号分配失败，请重试" }, 500);
+  }
+
+  // 公开房间列表：首页展示，只返回公开且近 3 小时活跃过的房间
+  if (pathname === "/api/rooms") {
+    const cutoff = Date.now() - 3 * 60 * 60 * 1000;
+    const { results } = await env.DB.prepare(
+      `SELECT room_id, game, host_name, player_count, max_players, phase, created_at, updated_at
+         FROM rooms
+        WHERE is_public = 1 AND updated_at > ?
+        ORDER BY updated_at DESC
+        LIMIT 30`
+    ).bind(cutoff).all();
+    return json(results || []);
   }
 
   // 校验房间号是否存在（需登录，避免被当房间目录枚举）

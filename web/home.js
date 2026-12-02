@@ -98,8 +98,7 @@ async function loadStats() {
     const items = [
       [d.users || 0, "注册玩家"],
       [d.games || 0, "累计对局"],
-      [d.gamesToday || 0, "今日对局"],
-      [d.rooms || 0, "当前房间"]
+      [d.gamesToday || 0, "今日对局"]
     ];
     for (const [n, label] of items) {
       const item = document.createElement("div");
@@ -127,3 +126,62 @@ document.querySelectorAll(".lb-tab").forEach((tab) => {
 initAccount();
 loadLeaderboard("gomoku");
 loadStats();
+
+// ===== 公开房间列表 =====
+const PHASE_TEXT = { waiting: "等待中", playing: "对局中", finished: "已结束" };
+
+async function loadRooms() {
+  const box = document.getElementById("roomList");
+  const hint = document.getElementById("roomsHint");
+  if (!box) return;
+  try {
+    const res = await fetch("/api/rooms", { cache: "no-store" });
+    const list = await res.json();
+    if (!Array.isArray(list) || list.length === 0) {
+      box.innerHTML = '<p class="rooms-empty">现在没有公开房间，创建一个等朋友来吧</p>';
+      if (hint) hint.textContent = "";
+      return;
+    }
+    if (hint) hint.textContent = `${list.length} 个公开房间`;
+    box.innerHTML = "";
+    for (const r of list) box.appendChild(roomRow(r));
+  } catch (e) {
+    box.innerHTML = '<p class="rooms-empty">房间列表加载失败，请刷新重试</p>';
+  }
+}
+
+function roomRow(r) {
+  const page = r.game === "uno" ? "uno.html" : "multiplayer.html";
+  const row = document.createElement("a");
+  row.className = "room-row";
+  row.href = page + "?room=" + encodeURIComponent(r.room_id);
+
+  const game = document.createElement("span");
+  game.className = "room-game " + (r.game === "uno" ? "uno" : "gomoku");
+  game.textContent = r.game === "uno" ? "UNO" : "五子棋";
+
+  const main = document.createElement("div");
+  main.className = "room-main";
+  const host = document.createElement("div");
+  host.className = "room-host";
+  host.textContent = (r.host_name || "匿名") + " 的房间";
+  const meta = document.createElement("div");
+  meta.className = "room-meta";
+  const phase = PHASE_TEXT[r.phase] || "等待中";
+  meta.textContent = `${phase} · ${r.player_count || 0}/${r.max_players || 2} 人 · 房间号 ${r.room_id}`;
+  main.append(host, meta);
+
+  const cta = document.createElement("span");
+  cta.className = "room-cta";
+  cta.textContent = r.phase === "playing" ? "观战 →" : "进入 →";
+
+  row.append(game, main, cta);
+  return row;
+}
+
+// 每 20 秒刷新一次，页面回到前台也刷新
+loadRooms();
+setInterval(loadRooms, 20000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) loadRooms();
+});

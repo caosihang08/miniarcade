@@ -3,8 +3,10 @@
 // 万能牌指定颜色、跳过/反转/+2/+4、剩 1 张要喊 UNO（可被抓）、先出完者胜
 import { DurableObject } from "cloudflare:workers";
 import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
+import { unoDeltas, gamesPlayed, clampRating } from "./rating.js";
 
-const MAX_SEATS = 4;
+const MAX_SEATS = 12;                       // 兼容聚会场景：最多 12 人同房
+const SEATS = Array.from({ length: MAX_SEATS }, (_, i) => i + 1);
 const HAND_SIZE = 7;
 const GRACE_MS = 60 * 1000;
 
@@ -375,35 +377,32 @@ export class UnoRoom extends DurableObject {
 
     await this.clearLive(state);
     const now = Date.now();
-    const K = 24;
 
-    // 读当前积分
+    // 读各座位当前积分与已赛局数（新手期分变动更大）
     const ids = seats.map((n) => state.seats[String(n)].pid);
     const ph = ids.map(() => "?").join(",");
-    let ratings = new Map();
+    const ratingMap = new Map();
+    const gamesMap = new Map();
     try {
       const { results } = await db.prepare(
-        `SELECT user_id, rating FROM game_stats WHERE game = 'uno' AND user_id IN (${ph})`
+        `SELECT user_id, rating, wins, losses, draws FROM game_stats
+          WHERE game = 'uno' AND user_id IN (${ph})`
       ).bind(...ids).all();
-      ratings = new Map((results || []).map((r) => [r.user_id, r.rating ?? 1000]));
+      for (const r of results || []) {
+        ratingMap.set(r.user_id, r.rating ?? 1000);
+        gamesMap.set(r.user_id, gamesPlayed(r));
+      }
     } catch (e) { /* 按初始分算 */ }
 
-    const winnerPid = state.seats[String(winnerSeat)].pid;
-    const winnerRating = ratings.get(winnerPid) ?? 1000;
-    const losers = seats.filter((n) => n !== winnerSeat);
+    // 按座位顺序组装积分数组，交给统一的多人规则计算
+    const seatOrder = seats;
+    const ratingList = seatOrder.map((n) => ratingMap.get(state.seats[String(n)].pid) ?? 1000);
+    const gamesList = seatOrder.map((n) => gamesMap.get(state.seats[String(n)].pid) ?? 0);
+    const winnerIndex = seatOrder.indexOf(winnerSeat);
+    const deltaList = unoDeltas({ ratings: ratingList, games: gamesList, winnerIndex });
 
-    // 多人 Elo：胜者与每个败者两两结算，零和
-    let winnerDelta = 0;
     const deltas = new Map();
-    for (const n of losers) {
-      const pid = state.seats[String(n)].pid;
-      const r = ratings.get(pid) ?? 1000;
-      const expected = 1 / (1 + Math.pow(10, (r - winnerRating) / 400));
-      const d = Math.round((K * (1 - expected)) / Math.max(1, losers.length));
-      winnerDelta += d;
-      deltas.set(pid, -d);
-    }
-    deltas.set(winnerPid, winnerDelta);
+    seatOrder.forEach((n, idx) => deltas.set(state.seats[String(n)].pid, deltaList[idx]));
 
     const statements = [];
     for (const n of seats) {
@@ -420,9 +419,9 @@ export class UnoRoom extends DurableObject {
              name = excluded.name,
              wins = wins + excluded.wins,
              losses = losses + excluded.losses,
-             rating = rating + ?,
+             rating = MAX(100, rating + ?),
              updated_at = excluded.updated_at`
-        ).bind(seat.pid, seat.name, win, loss, 1000 + d, now, d)
+        ).bind(seat.pid, seat.name, win, loss, clampRating(1000 + d), now, d)
       );
     }
 
@@ -536,7 +535,7 @@ export class UnoRoom extends DurableObject {
     return {
       phase: PHASE.WAITING,
       roomId: "",
-      seats: { "1": null, "2": null, "3": null, "4": null },
+      seats: Object.fromEntries(SEATS.map((n) => [String(n), null])),
       hands: {},
       deck: [],
       discard: [],
@@ -556,7 +555,7 @@ export class UnoRoom extends DurableObject {
   }
 
   seatedSeats(state) {
-    return [1, 2, 3, 4].filter((n) => !!state.seats[String(n)]);
+    return SEATS.filter((n) => !!state.seats[String(n)]);
   }
 
   seatedCount(state) {
@@ -612,7 +611,7 @@ export class UnoRoom extends DurableObject {
 
   // 座位分配：优先认领旧座位 > 空位 > 观战
   assignSeat(state, pid, name, uid) {
-    for (const n of [1, 2, 3, 4]) {
+    for (const n of SEATS) {
       const s = state.seats[String(n)];
       if (s && s.pid === pid) {
         s.connected = true;
@@ -622,7 +621,7 @@ export class UnoRoom extends DurableObject {
         return n;
       }
     }
-    for (const n of [1, 2, 3, 4]) {
+    for (const n of SEATS) {
       if (!state.seats[String(n)]) {
         state.seats[String(n)] = { pid, uid: uid || "", name, connected: true, disconnectedAt: 0 };
         return n;
@@ -635,7 +634,7 @@ export class UnoRoom extends DurableObject {
   expireSeats(state) {
     const now = Date.now();
     let removed = false;
-    for (const n of [1, 2, 3, 4]) {
+    for (const n of SEATS) {
       const s = state.seats[String(n)];
       if (s && !s.connected && s.disconnectedAt && now - s.disconnectedAt > GRACE_MS) {
         state.seats[String(n)] = null;
@@ -657,7 +656,7 @@ export class UnoRoom extends DurableObject {
 
   getPlayerList(state) {
     const list = [];
-    for (const n of [1, 2, 3, 4]) {
+    for (const n of SEATS) {
       const s = state.seats[String(n)];
       if (!s) continue;
       const hand = state.hands?.[String(n)];
@@ -700,7 +699,7 @@ export class UnoRoom extends DurableObject {
       deckCount: (state.deck || []).length,
       hand,
       handCounts: Object.fromEntries(
-        [1, 2, 3, 4]
+        SEATS
           .filter((n) => state.seats[String(n)])
           .map((n) => [n, (state.hands?.[String(n)] || []).length])
       ),
@@ -720,11 +719,27 @@ export class UnoRoom extends DurableObject {
     try { ws.send(JSON.stringify(this.snapshotFor(state, seat))); } catch (e) { /* 已断 */ }
   }
 
+  // 把人数与阶段同步到 D1，供首页房间列表展示（15 秒节流）
+  async syncRoomRow(state) {
+    if (!this.env.DB || !state.roomId) return;
+    const key = `${this.seatedCount(state)}|${state.phase}`;
+    const now = Date.now();
+    if (this._syncKey === key && now - (this._syncAt || 0) < 15000) return;
+    this._syncKey = key;
+    this._syncAt = now;
+    try {
+      await this.env.DB.prepare(
+        "UPDATE rooms SET player_count = ?, phase = ?, max_players = ?, updated_at = ? WHERE room_id = ?"
+      ).bind(this.seatedCount(state), state.phase, MAX_SEATS, now, state.roomId).run();
+    } catch (e) { /* 忽略 */ }
+  }
+
   async broadcastState(stateArg) {
     const state = stateArg || (await this.getState());
     for (const ws of this.ctx.getWebSockets()) {
       this.sendStateTo(ws, state);
     }
+    await this.syncRoomRow(state);
   }
 
   broadcast(msg, exclude = null) {

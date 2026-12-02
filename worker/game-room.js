@@ -3,6 +3,7 @@
 //       落子校验、胜负/平局判定、战绩写入、消息广播
 import { DurableObject } from "cloudflare:workers";
 import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
+import { gomokuDeltas, gamesPlayed, clampRating } from "./rating.js";
 
 const SIZE = 15;
 const GRACE_MS = 60 * 1000; // 断线后座位保留 60 秒，期间可凭同一 pid 重连认领
@@ -482,7 +483,6 @@ export class GameRoom extends DurableObject {
     const black = seats["1"];
     const white = seats["2"];
     const now = Date.now();
-    const K = 24;
 
     const seated = [1, 2].map(n => seats[String(n)]).filter(s => s && s.pid);
     if (seated.length === 0) return;
@@ -490,24 +490,30 @@ export class GameRoom extends DurableObject {
 
     // 读当前积分（没有记录按 1000 起算）
     const ratings = { 1: 1000, 2: 1000 };
+    const gamesCount = { 1: 0, 2: 0 };
     try {
       const ids = seated.map(s => s.pid);
       const ph = ids.map(() => "?").join(",");
       const { results } = await db.prepare(
-        `SELECT user_id, rating FROM game_stats WHERE game = 'gomoku' AND user_id IN (${ph})`
+        `SELECT user_id, rating, wins, losses, draws FROM game_stats
+          WHERE game = 'gomoku' AND user_id IN (${ph})`
       ).bind(...ids).all();
       for (const r of results || []) {
-        if (black && r.user_id === black.pid) ratings[1] = r.rating ?? 1000;
-        if (white && r.user_id === white.pid) ratings[2] = r.rating ?? 1000;
+        const games = gamesPlayed(r);
+        if (black && r.user_id === black.pid) { ratings[1] = r.rating ?? 1000; gamesCount[1] = games; }
+        if (white && r.user_id === white.pid) { ratings[2] = r.rating ?? 1000; gamesCount[2] = games; }
       }
     } catch (e) { /* 读失败就按初始分算，不影响战绩写入 */ }
 
-    // Elo：只有两人对局且有胜负/平局时才算分
+    // 积分：胜 1 / 平 0.5 / 负 0，K 值随对局数衰减，赢负至少 ±1
     let delta = 0;
     if (seated.length === 2 && winner !== 0) {
       const score1 = winner === 1 ? 1 : winner === 2 ? 0 : 0.5;
-      const expected1 = 1 / (1 + Math.pow(10, (ratings[2] - ratings[1]) / 400));
-      delta = Math.round(K * (score1 - expected1));
+      const [d1] = gomokuDeltas({
+        rating1: ratings[1], rating2: ratings[2],
+        score1, games1: gamesCount[1], games2: gamesCount[2]
+      });
+      delta = d1;
     }
 
     const statements = [];
@@ -528,9 +534,9 @@ export class GameRoom extends DurableObject {
              wins = wins + excluded.wins,
              losses = losses + excluded.losses,
              draws = draws + excluded.draws,
-             rating = rating + ?,
+             rating = MAX(100, rating + ?),
              updated_at = excluded.updated_at`
-        ).bind(s.pid, s.name, win, loss, draw, 1000 + d, now, d)
+        ).bind(s.pid, s.name, win, loss, draw, clampRating(1000 + d), now, d)
       );
     }
 
@@ -766,6 +772,22 @@ export class GameRoom extends DurableObject {
     }
   }
 
+  // 把人数与阶段同步到 D1，供首页房间列表展示
+  // 只在"人数或阶段变化"时立即写，其余情况 15 秒节流，避免每步落子都写库
+  async syncRoomRow(state) {
+    if (!this.env.DB || !state.roomId) return;
+    const key = `${this.seatedCount(state)}|${state.phase}`;
+    const now = Date.now();
+    if (this._syncKey === key && now - (this._syncAt || 0) < 15000) return;
+    this._syncKey = key;
+    this._syncAt = now;
+    try {
+      await this.env.DB.prepare(
+        "UPDATE rooms SET player_count = ?, phase = ?, max_players = 2, updated_at = ? WHERE room_id = ?"
+      ).bind(this.seatedCount(state), state.phase, now, state.roomId).run();
+    } catch (e) { /* 列表展示是附加功能，写失败不影响对局 */ }
+  }
+
   // 广播完整状态快照（重连、重开、掉线后统一用）
   async broadcastState() {
     const state = await this.getState();
@@ -785,6 +807,7 @@ export class GameRoom extends DurableObject {
       serverNow: Date.now(),
       players: this.getPlayerList(state)
     });
+    await this.syncRoomRow(state);
   }
 
   async getState() {

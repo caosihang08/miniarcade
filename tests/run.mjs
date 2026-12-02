@@ -81,9 +81,11 @@ async function main() {
   const lib = await import("./lib.mjs");
   const suites = [
     "static-check.mjs",   // 先做静态检查，不依赖服务器
+    "suite-rating.mjs",   // 积分算法单元测试，不依赖服务器
     "suite-auth.mjs",
     "suite-game.mjs",
     "suite-uno.mjs",
+    "suite-rooms.mjs",
     "suite-social.mjs",
     "suite-security.mjs"
   ];

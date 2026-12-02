@@ -39,9 +39,18 @@ CREATE TABLE IF NOT EXISTS login_fails (
 CREATE TABLE IF NOT EXISTS rooms (
   room_id TEXT PRIMARY KEY,
   game TEXT NOT NULL DEFAULT 'gomoku',
+  is_public INTEGER NOT NULL DEFAULT 1,      -- 0 = 私密，不出现在首页列表
+  host_user_id TEXT NOT NULL DEFAULT '',
+  host_name TEXT NOT NULL DEFAULT '',
+  player_count INTEGER NOT NULL DEFAULT 0,
+  max_players INTEGER NOT NULL DEFAULT 2,
+  phase TEXT NOT NULL DEFAULT 'waiting',
   created_at INTEGER NOT NULL,
-  last_active_at INTEGER NOT NULL DEFAULT 0
+  last_active_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE INDEX IF NOT EXISTS idx_rooms_public ON rooms(is_public, updated_at DESC);
 
 -- 战绩表：按账号 ID 归属
 CREATE TABLE IF NOT EXISTS players (

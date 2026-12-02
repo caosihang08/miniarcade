@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 小游戏合集</title>
-  <link rel="stylesheet" href="style.css?v=20261202e">
+  <link rel="stylesheet" href="style.css?v=20261203a">
 </head>
 <body>
   <div class="app home-app">
@@ -64,6 +64,17 @@
       </a>
     </div>
 
+    <!-- 公开房间：可直接进入，私密房间不会出现在这里 -->
+    <section class="rooms-section">
+      <div class="section-head">
+        <h2 class="section-title">公开房间</h2>
+        <span id="roomsHint" class="section-hint"></span>
+      </div>
+      <div id="roomList" class="room-list">
+        <p class="rooms-empty">加载中…</p>
+      </div>
+    </section>
+
     <!-- 排行榜 -->
     <section class="leaderboard-section">
       <h2 class="section-title">玩家排行榜</h2>
@@ -82,6 +93,6 @@
       <span>MiniArcade · 从零开始的项目</span>
     </footer>
   </div>
-  <script src="home.js?v=20261202e"></script>
+  <script src="home.js?v=20261203a"></script>
 </body>
 </html>

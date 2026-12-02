@@ -452,14 +452,16 @@ leaveBtn.addEventListener("click", () => {
 // ===== 大厅操作 =====
 createBtn.addEventListener("click", async () => {
   if (!currentUser) return;
+  const isPublic = !el("publicRoom") || el("publicRoom").checked;
   createBtn.disabled = true;
   lobbyMsg.textContent = "正在分配房间号…";
   try {
-    const res = await fetch("/api/room/new?game=uno");
+    const res = await fetch("/api/room/new?game=uno" + (isPublic ? "" : "&private=1"));
     const data = await res.json();
     if (!data.room) throw new Error(data.error || "分配失败");
     lobbyMsg.textContent = "";
     connect(data.room);
+    if (!isPublic) setTimeout(() => showNotice("私密房间：不会出现在首页列表，把房间号或链接发给朋友", "info"), 900);
     history.replaceState(null, "", "uno.html?room=" + encodeURIComponent(data.room));
   } catch (e) {
     lobbyMsg.textContent = "创建房间失败：" + e.message;

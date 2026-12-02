@@ -671,14 +671,16 @@ function send(msg) {
 createBtn.addEventListener("click", async () => {
   if (!currentUser) return;
   const name = currentUser.displayName;
+  const isPublic = !el("publicRoom") || el("publicRoom").checked;
   createBtn.disabled = true;
   lobbyMsg.textContent = "正在分配房间号…";
   try {
-    const res = await fetch("/api/room/new");
+    const res = await fetch("/api/room/new" + (isPublic ? "" : "?private=1"));
     const data = await res.json();
     if (!data.room) throw new Error(data.error || "分配失败");
     lobbyMsg.textContent = "";
     connect(data.room, name);
+    if (!isPublic) setTimeout(() => showNotice("私密房间：不会出现在首页列表，把房间号或链接发给朋友", "info"), 900);
   } catch (e) {
     lobbyMsg.textContent = "创建房间失败：" + e.message;
   } finally {
