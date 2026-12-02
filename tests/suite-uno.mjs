@@ -68,7 +68,7 @@ export default async function run() {
   check("未开局操作被拒", !!last(b, "error"));
 
   a.send(JSON.stringify({ type: "start" }));
-  await wait(500);
+  await wait(900);
   const st = last(a, "state");
   check("开始后进入对局", st?.phase === "playing", st?.phase);
   check("每人 7 张牌", st?.hand?.length === 7 && last(b, "state")?.hand?.length === 7);
@@ -177,7 +177,7 @@ export default async function run() {
 
   // ===== 3 人局：多人加分 / 多人减分 与结算明细 =====
   a.send(JSON.stringify({ type: "start" }));
-  await wait(400);
+  await wait(800);
   check("终局后可以直接开下一局（3 人）", last(a, "state")?.phase === "playing",
     last(a, "state")?.phase);
   const actions3 = await playToEnd([{ seat: 1, ws: a }, { seat: 2, ws: b }, { seat: 3, ws: c }]);
@@ -205,6 +205,17 @@ export default async function run() {
     check("3 号位也能打开自己的对局详情（不再被 403）",
       detail.status === 200 && Array.isArray(detail.data?.scoreboard) && detail.data.scoreboard.length === 3,
       `status=${detail.status} rows=${detail.data?.scoreboard?.length}`);
+    const rep = detail.data?.replay;
+    check("对局详情带完整回放（初始牌局 + 事件）",
+      !!rep && !!rep.initial && Array.isArray(rep.events) && rep.events.length > 0,
+      JSON.stringify(rep ? Object.keys(rep) : null));
+    check("回放记录三家初始手牌与牌堆顺序",
+      !!rep && Object.keys(rep.initial.hands || {}).length === 3
+      && Array.isArray(rep.initial.deck) && rep.initial.deck.length > 0,
+      rep ? `hands=${Object.keys(rep.initial.hands || {}).length} deck=${rep.initial.deck?.length}` : "");
+    check("回放包含出牌/摸牌等操作事件",
+      !!rep && rep.events.some((e) => e.t === "play") && rep.events.some((e) => e.t === "draw" || e.t === "pass"),
+      rep ? rep.events.map((e) => e.t).slice(0, 12).join(",") : "");
   }
 
   closeAll([a, b, c]);

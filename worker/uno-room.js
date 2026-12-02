@@ -8,6 +8,9 @@ import {
   BASE_RATING, RATING_FLOOR
 } from "./rating.js";
 import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
+import {
+  initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom
+} from "./room-host.js";
 
 const MAX_SEATS = 12;                       // 兼容聚会场景：最多 12 人同房
 const SEATS = Array.from({ length: MAX_SEATS }, (_, i) => i + 1);
@@ -35,9 +38,14 @@ export class UnoRoom extends DurableObject {
     const uid = request.headers.get("X-User-Uid") || "";
     const silent = request.headers.get("X-Silent") === "1";
     const roomId = request.headers.get("X-Room-Id") || "";
+    const mode = new URL(request.url).searchParams.get("mode") || "auto";
+    let hostName = "";
+    try { hostName = decodeURIComponent(request.headers.get("X-Host-Name") || ""); } catch (e) { /* 忽略 */ }
 
     const state = await this.getState();
     state.roomId = roomId;
+    initHost(state, request.headers.get("X-Host-Id") || "", "", hostName);
+    if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; }
     this.expireSeats(state);
 
     await this.ctx.storage.deleteAlarm();
@@ -64,12 +72,21 @@ export class UnoRoom extends DurableObject {
     }
 
     this.ctx.acceptWebSocket(server);
-    const player = this.assignSeat(state, pid, name, uid);
-    server.serializeAttachment({ pid, name, uid, silent, player });
+    const player = this.assignSeat(state, pid, name, uid, mode === "spectate");
+    server.serializeAttachment({ pid, name, uid, silent, player, joinedAt: Date.now() });
+
+    if (!state.hostPid && player > 0) {
+      setHost(state, { pid, uid, name });
+      await saveHost(this.env, state.roomId, state);
+    }
     await this.setState(state);
+    if (await this.hostVacancy(state)) {
+      return new Response("房间已解散", { status: 409 });
+    }
 
     this.sendStateTo(server, state);
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
+    this.broadcast({ type: "presence", action: "join", player, name }, server);
     this.broadcastState(state);
 
     return new Response(null, { status: 101, webSocket: client });
@@ -89,6 +106,7 @@ export class UnoRoom extends DurableObject {
       await this.setState(state);
       await this.broadcastState(state);
     }
+    if (before !== JSON.stringify(state.seats) && await this.hostVacancy(state)) return;
 
     switch (data.type) {
       case "start": await this.handleStart(ws, a, state); break;
@@ -97,17 +115,25 @@ export class UnoRoom extends DurableObject {
       case "pass": await this.handlePass(ws, a, state); break;
       case "uno": await this.handleUno(ws, a, state); break;
       case "catch": await this.handleCatch(ws, a, state); break;
+      case "sit":
+      case "takeSeat": await this.handleSit(ws, a, state, data); break;
+      case "stand": await this.handleStand(ws, a, state); break;
+      case "leave": await this.handleLeave(ws, a, state, data); break;
+      case "peek": await this.handlePeek(ws, a, state, data); break;
       case "say": await this.handleSay(ws, a, data); break;
     }
   }
 
   async webSocketClose(ws) {
+    if (this._dissolving) return;
     const a = ws.deserializeAttachment();
     try { ws.close(); } catch (e) { /* 已关 */ }
     if (a && a.kicked) return;
 
     const state = await this.getState();
     if (!a || a.player === 0) {
+      this.broadcast({ type: "presence", action: "leave", player: 0, name: a ? a.name : "" }, ws);
+      if (await this.hostVacancy(state)) return;
       await this.broadcastState(state);
       if (this.seatedCount(state) === 0) await this.scheduleReclaim();
       return;
@@ -119,6 +145,7 @@ export class UnoRoom extends DurableObject {
       seat.connected = false;
       seat.disconnectedAt = Date.now();
       await this.setState(state);
+      this.broadcast({ type: "presence", action: "leave", player: a.player, name: a.name }, ws);
       this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回原座位` });
     }
     if (already) return;
@@ -139,6 +166,7 @@ export class UnoRoom extends DurableObject {
     await this.setState(state);
     await this.markLive(state);
     await this.broadcastState(state);
+    this.broadcast({ type: "started" });
     this.broadcast({ type: "system", text: "游戏开始，每人 7 张牌" });
   }
 
@@ -191,6 +219,26 @@ export class UnoRoom extends DurableObject {
       state.turn = this.nextSeat(state, first, 1);
       state.lastAction += `，首位玩家摸 2 张并跳过`;
     }
+
+    // 完整回放：初始牌局（各家手牌/牌堆顺序/弃牌堆）+ 后续操作事件
+    state.replay = {
+      v: 1,
+      initial: {
+        hands: JSON.parse(JSON.stringify(state.hands)),
+        deck: state.deck.map((c) => ({ ...c })),
+        discard: state.discard.map((c) => ({ ...c })),
+        currentColor: state.currentColor,
+        direction: state.direction,
+        turn: state.turn,
+        seats: this.seatedSeats(state).map((n) => ({
+          seat: n,
+          name: state.seats[String(n)].name,
+          uid: state.seats[String(n)].uid || ""
+        })),
+        startedAt: state.startedAt
+      },
+      events: []
+    };
   }
 
   // ===== 出牌 =====
@@ -237,6 +285,11 @@ export class UnoRoom extends DurableObject {
 
     // 出完了 → 胜利
     if (hand.length === 0) {
+      this.recordEvent(state, {
+        t: "play", seat, card: { ...card }, color: state.currentColor,
+        turn: 0, dir: state.direction, draws: [], skipped: [], win: true
+      });
+      this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v }, color: state.currentColor, effect: card.v, win: true });
       await this.finishGame(state, seat);
       return;
     }
@@ -244,7 +297,13 @@ export class UnoRoom extends DurableObject {
     // 剩最后一张：进入"可被抓"状态
     state.unoPending = hand.length === 1 ? { seat, at: Date.now(), called: false } : null;
 
-    this.applyEffect(state, card, seat);
+    const effects = this.applyEffect(state, card, seat);
+    this.recordEvent(state, {
+      t: "play", seat, card: { ...card }, color: state.currentColor,
+      turn: state.turn, dir: state.direction,
+      draws: effects.draws, skipped: effects.skipped
+    });
+    this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v }, color: state.currentColor, effect: card.v });
     await this.setState(state);
     await this.broadcastState(state);
   }
@@ -252,8 +311,10 @@ export class UnoRoom extends DurableObject {
   // 功能牌效果 + 轮转；同时记录谁压制了谁，供终局表现分使用
   applyEffect(state, card, seat) {
     const seated = this.seatedSeats(state);
+    const effects = { draws: [], skipped: [] };
     if (card.v === "skip") {
       const victim = this.nextSeat(state, seat, 1);
+      effects.skipped.push(victim);
       this.markPressure(state, seat, victim, 0);
       state.turn = this.nextSeat(state, seat, 2);
       state.lastAction += `，${this.seatName(state, victim)} 被跳过`;
@@ -262,11 +323,16 @@ export class UnoRoom extends DurableObject {
       const victim = two ? this.nextSeat(state, seat, 1) : 0;
       state.direction *= -1;
       state.turn = this.nextSeat(state, seat, two ? 2 : 1);
-      if (two) this.markPressure(state, seat, victim, 0);
+      if (two) {
+        effects.skipped.push(victim);
+        this.markPressure(state, seat, victim, 0);
+      }
       state.lastAction += two ? "，两人局中反转视为跳过" : "，方向反转";
     } else if (card.v === "d2" || card.v === "w4") {
       const victim = this.nextSeat(state, seat, 1);
       const got = this.drawCards(state, victim, card.v === "w4" ? 4 : 2);
+      effects.draws.push({ seat: victim, cards: got });
+      effects.skipped.push(victim);
       this.perfOf(state, victim).forcedCards += got.length;
       this.markPressure(state, seat, victim, got.length);
       state.turn = this.nextSeat(state, seat, 2);
@@ -274,6 +340,7 @@ export class UnoRoom extends DurableObject {
     } else {
       state.turn = this.nextSeat(state, seat, 1);
     }
+    return effects;
   }
 
   // ===== 摸牌 =====
@@ -299,6 +366,11 @@ export class UnoRoom extends DurableObject {
       state.lastAction += "，无法出牌，轮到下家";
     }
 
+    this.recordEvent(state, {
+      t: "draw", seat, card: card ? { ...card } : null,
+      turn: state.turn, hasDrawn: state.hasDrawn === seat
+    });
+    this.broadcast({ type: "drew", seat, playable: !!playable });
     await this.setState(state);
     await this.broadcastState(state);
   }
@@ -314,6 +386,8 @@ export class UnoRoom extends DurableObject {
     state.hasDrawn = 0;
     state.turn = this.nextSeat(state, seat, 1);
     state.lastAction = `${a.name} 选择过牌`;
+    this.recordEvent(state, { t: "pass", seat, turn: state.turn });
+    this.broadcast({ type: "passed", seat });
     await this.setState(state);
     await this.broadcastState(state);
   }
@@ -325,6 +399,8 @@ export class UnoRoom extends DurableObject {
     state.unoPending.called = true;
     this.perfOf(state, seat).unoCalls += 1;
     state.lastAction = `${a.name} 喊了 UNO！`;
+    this.recordEvent(state, { t: "uno", seat });
+    this.broadcast({ type: "unoCalled", seat });
     await this.setState(state);
     await this.broadcastState(state);
   }
@@ -342,8 +418,154 @@ export class UnoRoom extends DurableObject {
     this.markPressure(state, seat, victim, got.length);
     state.unoPending = null;
     state.lastAction = `${a.name} 抓到 ${this.seatName(state, victim)} 没喊 UNO，罚摸 2 张`;
+    this.recordEvent(state, { t: "catch", actor: seat, victim, cards: got });
+    this.broadcast({ type: "caught", actor: seat, victim });
     await this.setState(state);
     await this.broadcastState(state);
+  }
+
+  // ===== 座位 / 房主 / 观战看牌 =====
+  async handleSit(ws, a, state, data) {
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，不能换座位");
+    const want = Number(data && data.seat);
+    const current = this.seatedSeats(state).find((n) => state.seats[String(n)].pid === a.pid);
+    let target = SEATS.includes(want) ? want : 0;
+    if (target && state.seats[String(target)] && state.seats[String(target)].pid !== a.pid) {
+      return this.err(ws, "这个座位已经有人了");
+    }
+    if (!target) {
+      target = SEATS.find((n) => !state.seats[String(n)] || state.seats[String(n)].pid === a.pid) || 0;
+    }
+    if (!target) return this.err(ws, "座位已满，只能观战");
+
+    if (current && current !== target) {
+      state.seats[String(current)] = null;
+      if (state.hands) delete state.hands[String(current)];
+    }
+    const seat = state.seats[String(target)];
+    if (!seat || seat.pid !== a.pid) {
+      state.seats[String(target)] = {
+        pid: a.pid, uid: a.uid || "", name: a.name,
+        connected: true, disconnectedAt: 0, joinedAt: Date.now()
+      };
+    } else {
+      seat.connected = true;
+      seat.disconnectedAt = 0;
+    }
+    await this.setState(state);
+    ws.serializeAttachment({ ...a, player: target });
+    ws.send(JSON.stringify({ type: "seat", player: target }));
+    await this.broadcastState(state);
+    this.broadcast({ type: "seatChanged", player: target, name: a.name });
+    this.broadcast({ type: "system", text: `${a.name} 入座 ${target} 号位` });
+  }
+
+  async handleStand(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "你已经在观战席");
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，不能退出座位");
+    if (state.seats[String(a.player)] && state.seats[String(a.player)].pid === a.pid) {
+      state.seats[String(a.player)] = null;
+      if (state.hands) delete state.hands[String(a.player)];
+    }
+    await this.setState(state);
+    ws.serializeAttachment({ ...a, player: 0 });
+    ws.send(JSON.stringify({ type: "seat", player: 0 }));
+    await this.broadcastState(state);
+    this.broadcast({ type: "seatChanged", player: 0, name: a.name });
+    this.broadcast({ type: "system", text: `${a.name} 转入观战` });
+  }
+
+  async handleLeave(ws, a, state, data) {
+    if (this._dissolving) return;
+    const players = this.playerEntries(state);
+    if (state.hostPid === a.pid) {
+      const requested = players.find((p) => p.pid !== a.pid && p.uid && p.uid === (data && data.nextHostUid));
+      const next = requested || pickEarliest(players, a.pid);
+      if (!next) {
+        await dissolveRoom(this, state, "房主已离开，房间已解散");
+        return;
+      }
+      setHost(state, next);
+      await this.setState(state);
+      await saveHost(this.env, state.roomId, state);
+      this.broadcast({ type: "hostChanged", ...hostInfo(state) });
+      this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
+    }
+
+    if (a.player !== 0 && state.phase === PHASE.PLAYING) {
+      this.abortGame(state, `${a.name} 离开了，本局作废`);
+    }
+    this.releaseSeat(state, a);
+    await this.setState(state);
+    await this.broadcastState(state);
+    try { ws.send(JSON.stringify({ type: "left" })); } catch (e) { /* 已断 */ }
+    try { ws.close(1000, "leave"); } catch (e) { /* 已关 */ }
+  }
+
+  // 观战者可以看某个玩家的手牌，但牌堆与下一张牌始终不可见
+  async handlePeek(ws, a, state, data) {
+    if (a.player !== 0) return this.err(ws, "只有观战者可以查看手牌");
+    if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局开始后才能查看手牌");
+    const seat = Number(data && data.seat);
+    const s = state.seats[String(seat)];
+    if (!s || !s.pid) return this.err(ws, "这个座位没有玩家");
+    const now = Date.now();
+    if (now - (a.lastPeekAt || 0) < 400) return;
+    ws.serializeAttachment({ ...a, lastPeekAt: now });
+    ws.send(JSON.stringify({
+      type: "peek",
+      seat,
+      name: s.name,
+      hand: state.hands[String(seat)] || []
+    }));
+  }
+
+  async hostVacancy(state) {
+    if (this._dissolving || !state.hostPid) return false;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a && a.pid === state.hostPid && !a.kicked) return false;
+    }
+    const next = pickEarliest(this.playerEntries(state), state.hostPid);
+    if (!next) {
+      await dissolveRoom(this, state, "房主已离开，房间已解散");
+      return true;
+    }
+    setHost(state, next);
+    await this.setState(state);
+    await saveHost(this.env, state.roomId, state);
+    this.broadcast({ type: "hostChanged", ...hostInfo(state) });
+    this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
+    return false;
+  }
+
+  playerEntries(state) {
+    return this.seatedSeats(state).map((n) => ({ seat: n, ...state.seats[String(n)] }));
+  }
+
+  releaseSeat(state, a) {
+    const seat = state.seats[String(a.player)];
+    if (a.player !== 0 && seat && seat.pid === a.pid) {
+      state.seats[String(a.player)] = null;
+      if (state.hands) delete state.hands[String(a.player)];
+    }
+  }
+
+  abortGame(state, text) {
+    state.phase = PHASE.WAITING;
+    state.hands = {};
+    state.deck = [];
+    state.discard = [];
+    state.currentColor = "r";
+    state.direction = 1;
+    state.turn = 1;
+    state.hasDrawn = 0;
+    state.unoPending = null;
+    state.winner = 0;
+    state.perf = {};
+    state.scoreboard = [];
+    state.replay = null;
+    state.lastAction = text;
   }
 
   // ===== 局内快捷发言 =====
@@ -519,8 +741,8 @@ export class UnoRoom extends DurableObject {
       db.prepare(
         `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
                             black_name, white_name, winner, reason,
-                            move_count, duration_ms, moves, players_json, score_json, played_at)
-         VALUES (?, ?, 'uno', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                            move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
+         VALUES (?, ?, 'uno', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         `${state.roomId}-${now}`,
         state.roomId,
@@ -535,6 +757,7 @@ export class UnoRoom extends DurableObject {
         JSON.stringify(state.history || []),
         JSON.stringify(participants),
         JSON.stringify(scoreboard),
+        state.replay ? JSON.stringify(state.replay) : "",
         now
       )
     );
@@ -576,6 +799,7 @@ export class UnoRoom extends DurableObject {
       await this.setState(state);
       await this.broadcastState(state);
     }
+    if (await this.hostVacancy(state)) return;
     if (this.ctx.getWebSockets().length > 0) return;
 
     const roomId = state.roomId || "";
@@ -590,6 +814,11 @@ export class UnoRoom extends DurableObject {
 
   // ===== 工具方法 =====
   err(ws, text) { ws.send(JSON.stringify({ type: "error", text })); }
+
+  // 回放事件：只记录"发生了什么"，前端按顺序重放即可还原任意一步
+  recordEvent(state, event) {
+    if (state.replay && Array.isArray(state.replay.events)) state.replay.events.push(event);
+  }
 
   // 当局表现采集（服务端权威，前端无法伪造）
   emptyPerf() {
@@ -645,7 +874,11 @@ export class UnoRoom extends DurableObject {
       startedAt: 0,
       finishedAt: 0,
       perf: {},
-      scoreboard: []
+      scoreboard: [],
+      replay: null,
+      hostPid: "",
+      hostUid: "",
+      hostName: ""
     };
   }
 
@@ -702,10 +935,12 @@ export class UnoRoom extends DurableObject {
     shuffle(state.deck);
     state.discard = top ? [top] : [];
     state.lastAction = "牌堆用完，弃牌堆洗回牌堆";
+    this.recordEvent(state, { t: "shuffle", deck: state.deck.map((c) => ({ ...c })) });
+    this.broadcast({ type: "shuffled" });
   }
 
-  // 座位分配：优先认领旧座位 > 空位 > 观战
-  assignSeat(state, pid, name, uid) {
+  // 座位分配：优先认领旧座位 > 空位 > 观战；spectate=true 时不入座
+  assignSeat(state, pid, name, uid, spectate = false) {
     for (const n of SEATS) {
       const s = state.seats[String(n)];
       if (s && s.pid === pid) {
@@ -716,9 +951,12 @@ export class UnoRoom extends DurableObject {
         return n;
       }
     }
+    if (spectate) return 0;
     for (const n of SEATS) {
       if (!state.seats[String(n)]) {
-        state.seats[String(n)] = { pid, uid: uid || "", name, connected: true, disconnectedAt: 0 };
+        state.seats[String(n)] = {
+          pid, uid: uid || "", name, connected: true, disconnectedAt: 0, joinedAt: Date.now()
+        };
         return n;
       }
     }
@@ -738,15 +976,7 @@ export class UnoRoom extends DurableObject {
       }
     }
     if (removed && state.phase === PHASE.PLAYING) {
-      state.phase = PHASE.WAITING;
-      state.hands = {};
-      state.deck = [];
-      state.discard = [];
-      state.unoPending = null;
-      state.winner = 0;
-      state.perf = {};
-      state.scoreboard = [];
-      state.lastAction = "有人离开，本局作废";
+      this.abortGame(state, "有人离开，本局作废");
     }
     return removed;
   }
@@ -762,7 +992,9 @@ export class UnoRoom extends DurableObject {
         name: s.name,
         uid: s.uid || "",
         connected: s.connected,
-        cards: Array.isArray(hand) ? hand.length : 0
+        cards: Array.isArray(hand) ? hand.length : 0,
+        isHost: s.pid === state.hostPid,
+        joinedAt: s.joinedAt || 0
       });
     }
     const spectators = new Map();
@@ -771,12 +1003,18 @@ export class UnoRoom extends DurableObject {
       if (!a || a.player !== 0) continue;
       const key = a.pid || a.name;
       const prev = spectators.get(key);
-      if (!prev) spectators.set(key, { name: a.name, uid: a.uid || "", silent: !!a.silent });
+      if (!prev) spectators.set(key, {
+        name: a.name, uid: a.uid || "", silent: !!a.silent,
+        isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
+      });
       else prev.silent = prev.silent || !!a.silent;
     }
     for (const info of spectators.values()) {
       if (info.silent) continue;
-      list.push({ player: 0, name: info.name, uid: info.uid, connected: true, cards: 0 });
+      list.push({
+        player: 0, name: info.name, uid: info.uid, connected: true, cards: 0,
+        isHost: info.isHost, joinedAt: info.joinedAt
+      });
     }
     return list;
   }
@@ -808,6 +1046,7 @@ export class UnoRoom extends DurableObject {
       canStart: state.phase !== PHASE.PLAYING && this.seatedSeats(state).length >= 2,
       maxSeats: MAX_SEATS,
       scoreboard: state.scoreboard || [],
+      ...hostInfo(state),
       roomId: state.roomId
     };
   }

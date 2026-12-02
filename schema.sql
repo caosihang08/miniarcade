@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS games (
   game TEXT NOT NULL DEFAULT 'gomoku',   -- gomoku / uno
   players_json TEXT NOT NULL DEFAULT '', -- 多玩家对局的参与者列表
   score_json TEXT NOT NULL DEFAULT '',  -- UNO 综合评分结算明细（JSON 数组）
+  replay_json TEXT NOT NULL DEFAULT '', -- 完整回放：初始牌局 + 操作事件（JSON）
   played_at INTEGER NOT NULL
 );
 

@@ -456,7 +456,13 @@ function recentRow(g) {
       btn.className = "btn btn-ghost btn-small";
       btn.textContent = "结算";
       btn.addEventListener("click", () => openScorePanel(rows, mine));
-      row.append(badge, info, tag, btn);
+      const replayBtn = document.createElement("button");
+      replayBtn.className = "btn btn-ghost btn-small";
+      replayBtn.textContent = "回放";
+      replayBtn.addEventListener("click", () => {
+        location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+      });
+      row.append(badge, info, tag, replayBtn, btn);
     } else {
       row.append(badge, info, tag);
     }
@@ -470,8 +476,10 @@ function recentRow(g) {
 
   const btn = document.createElement("button");
   btn.className = "btn btn-ghost btn-small";
-  btn.textContent = "复盘";
-  btn.addEventListener("click", () => openReplay(g.game_id));
+  btn.textContent = "回放";
+  btn.addEventListener("click", () => {
+    location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+  });
 
   row.append(badge, info, btn);
   return row;
@@ -487,86 +495,6 @@ function openScorePanel(rows, mine) {
   el("scorePanel").classList.remove("hidden");
 }
 el("closeScoreBtn").addEventListener("click", () => el("scorePanel").classList.add("hidden"));
-
-// ===== 复盘 =====
-const RSIZE = 15;
-const replay = { moves: [], step: 0, timer: null, game: null };
-
-async function openReplay(gameId) {
-  try {
-    const res = await fetch("/api/game/" + encodeURIComponent(gameId));
-    if (!res.ok) throw new Error("bad");
-    const g = await res.json();
-    replay.game = g;
-    replay.moves = Array.isArray(g.moves) ? g.moves : [];
-    replay.step = replay.moves.length;
-    const isBlack = g.black_user_id === (profile && profile.userId);
-    const draw = g.winner === 3;
-    const iWon = !draw && g.winner === (isBlack ? 1 : 2);
-    el("replayMeta").textContent = `${draw ? "平局" : iWon ? "你赢了" : "你输了"} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || ""}`;
-    el("replayPanel").classList.remove("hidden");
-    renderReplay();
-  } catch (e) {
-    el("recentHint").textContent = "这局棋谱加载失败";
-  }
-}
-
-function renderReplay() {
-  const boardEl = el("replayBoard");
-  boardEl.innerHTML = "";
-  const total = replay.moves.length;
-  const shown = Math.min(replay.step, total);
-  const grid = Array.from({ length: RSIZE }, () => new Array(RSIZE).fill(0));
-  for (let i = 0; i < shown; i++) {
-    const [r, c, p] = replay.moves[i];
-    grid[r][c] = p;
-  }
-  const lastMove = shown > 0 ? replay.moves[shown - 1] : null;
-
-  for (let r = 0; r < RSIZE; r++) {
-    for (let c = 0; c < RSIZE; c++) {
-      const cell = document.createElement("div");
-      cell.className = "cell";
-      if (lastMove && lastMove[0] === r && lastMove[1] === c) cell.classList.add("last-move");
-      if (grid[r][c] !== 0) {
-        const piece = document.createElement("div");
-        piece.className = "piece " + (grid[r][c] === 1 ? "black" : "white");
-        cell.appendChild(piece);
-      }
-      boardEl.appendChild(cell);
-    }
-  }
-  el("stepLabel").textContent = `${shown} / ${total}`;
-  el("prevBtn").disabled = shown <= 0;
-  el("firstBtn").disabled = shown <= 0;
-  el("nextBtn").disabled = shown >= total;
-  el("lastBtn").disabled = shown >= total;
-}
-
-function setStep(n) {
-  replay.step = Math.max(0, Math.min(n, replay.moves.length));
-  renderReplay();
-}
-
-function stopAuto() {
-  if (replay.timer) { clearInterval(replay.timer); replay.timer = null; }
-  el("autoBtn").textContent = "自动播放";
-}
-
-el("closeReplayBtn").addEventListener("click", () => { stopAuto(); el("replayPanel").classList.add("hidden"); });
-el("firstBtn").addEventListener("click", () => setStep(0));
-el("prevBtn").addEventListener("click", () => setStep(replay.step - 1));
-el("nextBtn").addEventListener("click", () => setStep(replay.step + 1));
-el("lastBtn").addEventListener("click", () => setStep(replay.moves.length));
-el("autoBtn").addEventListener("click", () => {
-  if (replay.timer) { stopAuto(); return; }
-  if (replay.step >= replay.moves.length) setStep(0);
-  el("autoBtn").textContent = "停止";
-  replay.timer = setInterval(() => {
-    if (replay.step >= replay.moves.length) { stopAuto(); return; }
-    setStep(replay.step + 1);
-  }, 550);
-});
 
 // 返回按钮：从站内其他页面进来时回上一页，直接打开则回首页
 // 注意排除 auth.html —— 登录页在已登录时会自动跳回来，回退会形成死循环

@@ -148,7 +148,9 @@ async function handleRequest(request, env) {
     }
     const moves = parseJsonArray(row.moves);
     const scoreboard = parseJsonArray(row.score_json);
-    return json({ ...row, moves, scoreboard });
+    let replay = null;
+    try { replay = JSON.parse(row.replay_json || "null"); } catch (e) { replay = null; }
+    return json({ ...row, moves, scoreboard, replay });
   }
 
   // 站点聚合数据：只暴露总量，不含任何个人信息
@@ -176,7 +178,7 @@ async function handleRequest(request, env) {
       return new Response("房间号格式无效", { status: 400 });
     }
     const exists = await env.DB.prepare(
-      "SELECT room_id, game FROM rooms WHERE room_id = ?"
+      "SELECT room_id, game, host_user_id, host_name FROM rooms WHERE room_id = ?"
     ).bind(roomId).first();
     if (!exists) {
       return new Response("房间不存在，请检查房间号", { status: 404 });
@@ -192,6 +194,8 @@ async function handleRequest(request, env) {
     headers.set("X-Display-Name", encodeURIComponent(user.displayName));
     headers.set("X-Room-Id", roomId);
     headers.set("X-Game", roomGame);
+    headers.set("X-Host-Id", exists.host_user_id || "");
+    headers.set("X-Host-Name", encodeURIComponent(exists.host_name || ""));
     const stub = roomGame === "uno"
       ? env.UNO_ROOM.getByName(roomId)
       : env.GAME_ROOM.getByName(roomId);

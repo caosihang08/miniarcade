@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 联机 UNO</title>
-  <link rel="stylesheet" href="style.css?v=20261203e">
-  <script src="settings.js?v=20261203e"></script>
+  <link rel="stylesheet" href="style.css?v=20261203f">
+  <script src="settings.js?v=20261203f"></script>
 </head>
 <body>
   <div class="app uno-app">
@@ -24,6 +24,10 @@
       <div class="lobby-card">
         <label class="field-label">当前账号（昵称来自账号设置）</label>
         <input id="nameInput" class="field-input" type="text" placeholder="加载中…" disabled>
+        <div class="role-choice" id="roleChoice" role="group" aria-label="加入身份">
+          <button type="button" class="role-btn active" data-role="play">加入对局</button>
+          <button type="button" class="role-btn" data-role="spectate">仅观战</button>
+        </div>
         <label class="check-row">
           <input id="publicRoom" type="checkbox" checked>
           <span>公开房间（显示在首页房间列表；取消后只能凭房间号或邀请链接进入）</span>
@@ -45,6 +49,7 @@
         <span>房间号 <b id="roomLabel">----</b></span>
         <button id="copyRoomBtn" class="btn btn-small">复制房间号</button>
         <button id="copyLinkBtn" class="btn btn-small">复制邀请链接</button>
+        <button id="seatBtn" class="btn btn-small">座位</button>
       </div>
 
       <p id="status" class="status">连接中…</p>
@@ -130,6 +135,44 @@
       </div>
     </div>
 
+    <!-- 座位与观战 -->
+    <div id="seatPanel" class="edit-panel hidden">
+      <div class="seat-card">
+        <div class="replay-head">
+          <h2>座位与观战</h2>
+          <button id="closeSeatBtn" class="link-btn">关闭</button>
+        </div>
+        <p id="seatHint" class="seat-hint">入座参与对局；观战席不限人数，可随时切换。</p>
+        <div id="seatGrid" class="seat-grid"></div>
+        <button id="spectateBtn" class="btn btn-ghost">转为观战</button>
+      </div>
+    </div>
+
+    <!-- 房主离开 -->
+    <div id="hostLeavePanel" class="edit-panel hidden">
+      <div class="seat-card">
+        <div class="replay-head">
+          <h2>房主离开</h2>
+          <button id="cancelHostLeaveBtn" class="link-btn">取消</button>
+        </div>
+        <p id="hostLeaveHint" class="seat-hint"></p>
+        <div id="hostCandidates" class="host-candidates"></div>
+        <button id="confirmHostLeaveBtn" class="btn btn-danger">确认离开</button>
+      </div>
+    </div>
+
+    <!-- 观战看手牌 -->
+    <div id="peekPanel" class="edit-panel hidden">
+      <div class="peek-card">
+        <div class="replay-head">
+          <h2 id="peekTitle">手牌</h2>
+          <button id="closePeekBtn" class="link-btn">关闭</button>
+        </div>
+        <p class="seat-hint">仅观战者可查看手牌；牌堆与下一张牌仍然不可见。</p>
+        <div id="peekHand" class="peek-hand"></div>
+      </div>
+    </div>
+
     <!-- 综合评分结算 -->
     <div id="scorePanel" class="edit-panel hidden">
       <div class="score-card">
@@ -144,10 +187,11 @@
     </div>
   </div>
 
-  <script src="boot-check.js?v=20261203e"></script>
-  <script src="scoreboard.js?v=20261203e"></script>
-  <script src="guide.js?v=20261203e"></script>
-  <script src="sound.js?v=20261203e"></script>
-  <script src="uno.js?v=20261203e"></script>
+  <script src="boot-check.js?v=20261203f"></script>
+  <script src="scoreboard.js?v=20261203f"></script>
+  <script src="guide.js?v=20261203f"></script>
+  <script src="sound.js?v=20261203f"></script>
+  <script src="room-ui.js?v=20261203f"></script>
+  <script src="uno.js?v=20261203f"></script>
 </body>
 </html>

@@ -50,6 +50,18 @@ const chatPanel = document.getElementById("chatPanel");
 const chatGrid = document.getElementById("chatGrid");
 const closeChatBtn = document.getElementById("closeChatBtn");
 const bubbleLayer = document.getElementById("bubbleLayer");
+const seatBtn = document.getElementById("seatBtn");
+const seatPanel = document.getElementById("seatPanel");
+const seatGrid = document.getElementById("seatGrid");
+const seatHint = document.getElementById("seatHint");
+const spectateBtn = document.getElementById("spectateBtn");
+const closeSeatBtn = document.getElementById("closeSeatBtn");
+const hostLeavePanel = document.getElementById("hostLeavePanel");
+const hostCandidates = document.getElementById("hostCandidates");
+const hostLeaveHint = document.getElementById("hostLeaveHint");
+const confirmHostLeaveBtn = document.getElementById("confirmHostLeaveBtn");
+const cancelHostLeaveBtn = document.getElementById("cancelHostLeaveBtn");
+const roleChoice = document.getElementById("roleChoice");
 
 // ===== 身份：由服务端会话 Cookie 决定，不再使用浏览器本地 ID =====
 // 进页面先检查登录，未登录直接跳登录页（强制登录）
@@ -103,13 +115,17 @@ let sayCooldownUntil = 0;
 // 连接上下文（重连要用）
 let currentRoom = "";
 let currentName = "";
+let hostUid = "";
+let intentMode = "play";     // 用户想以"入座"还是"仅观战"进入
+let seatAutoShown = false;
+let pendingLeave = false;
 let manualLeave = false;
 let wasKicked = false;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 
 // ===== 连接房间 =====
-function connect(roomId, name) {
+function connect(roomId, name, mode) {
   currentRoom = roomId;
   currentName = name;
   manualLeave = false;
@@ -118,7 +134,7 @@ function connect(roomId, name) {
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   // 身份由 Cookie 携带，URL 只带房间号
-  const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}`;
+  const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
 
   ws = new WebSocket(url);
   let openedOnce = false; // 区分"进不去"与"进去后掉线"
@@ -144,7 +160,7 @@ function connect(roomId, name) {
   };
 
   ws.onclose = () => {
-    if (manualLeave || wasKicked) return;
+    if (manualLeave || wasKicked || pendingLeave) return;
     if (!openedOnce) {
       // 握手就没成功：房间号不存在或已被回收，重连也没用
       gameRoom.classList.add("hidden");
@@ -173,7 +189,7 @@ function scheduleReconnect() {
   reconnectAttempts++;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    connect(currentRoom, currentName);
+    connect(currentRoom, currentName, intentMode);
   }, delay);
 }
 
@@ -182,19 +198,69 @@ function handleMessage(data) {
   switch (data.type) {
     case "welcome":
       myPlayer = data.player;
+      hostUid = data.hostUid || "";
       applySnapshot(data);
+      // 想入座但房间满了：自动打开座位面板，让玩家选择等位或观战
+      if (data.player === 0 && intentMode === "play" && !seatAutoShown) {
+        seatAutoShown = true;
+        openSeatPanel();
+      }
       break;
     case "state":
+      if (data.hostUid !== undefined) hostUid = data.hostUid;
       applySnapshot(data);
       break;
     case "seat":
-      // 观战者入座成功：服务端下发新座位号
       myPlayer = data.player;
-      showNotice(`你已入座，执${data.player === 1 ? "黑" : "白"}`, "info");
+      intentMode = data.player > 0 ? "play" : "spectate";
+      if (data.player > 0) {
+        showNotice(`你已入座，执${data.player === 1 ? "黑" : "白"}`, "info");
+        closeSeatPanel();
+      }
+      MiniArcadeSound.seat();
       updateStatus();
       drawBoard();
       updateSpectatorUI();
       updateControlsUI();
+      break;
+    case "seatChanged":
+      MiniArcadeSound.seat();
+      break;
+    case "started":
+      MiniArcadeSound.start();
+      break;
+    case "presence":
+      if (data.name && data.name !== currentName) {
+        if (data.action === "join") MiniArcadeSound.join();
+        else MiniArcadeSound.leave();
+      }
+      break;
+    case "hostChanged":
+      hostUid = data.hostUid || "";
+      MiniArcadeSound.host();
+      showNotice(`房主已转交给 ${data.hostName || "新玩家"}`, "info");
+      break;
+    case "roomClosed":
+      manualLeave = true;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      try { if (ws) ws.close(); } catch (e) { /* 已关 */ }
+      gameRoom.classList.add("hidden");
+      lobby.classList.remove("hidden");
+      lobbyMsg.textContent = data.text || "房间已解散";
+      MiniArcadeSound.leave();
+      break;
+    case "left":
+      manualLeave = true;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      try { if (ws) ws.close(); } catch (e) { /* 已关 */ }
+      gameRoom.classList.add("hidden");
+      lobby.classList.remove("hidden");
+      lobbyMsg.textContent = "已离开房间";
+      break;
+    case "undoDone":
+      MiniArcadeSound.undo();
       break;
     case "move":
       board = data.board;
@@ -216,8 +282,11 @@ function handleMessage(data) {
       updateStatus();
       drawBoard();
       showResultBanner();
-      if (winner === 3 || data.reason === "resign") MiniArcadeSound.resign();
-      else MiniArcadeSound.win();
+      if (myPlayer !== 0) {
+        if (winner === 3) MiniArcadeSound.resign();
+        else if (winner === myPlayer) MiniArcadeSound.win();
+        else MiniArcadeSound.lose();
+      }
       updateRequestUI();
       updateControlsUI();
       updateSpectatorUI();
@@ -274,6 +343,7 @@ function handleMessage(data) {
 
 // 应用服务器下发的完整状态快照
 function applySnapshot(data) {
+  if (data.hostUid !== undefined) hostUid = data.hostUid || "";
   board = data.board;
   phase = data.phase;
   currentPlayer = data.currentPlayer;
@@ -292,6 +362,7 @@ function applySnapshot(data) {
   updateControlsUI();
   updateSpectatorUI();
   updateResultVisibility();
+  if (seatPanel && !seatPanel.classList.contains("hidden")) renderSeatPanel();
 }
 
 // ===== 计时 =====
@@ -346,6 +417,7 @@ function updatePlayers(players) {
 
   renderPeopleList();
   updateSpectatorUI();
+  if (seatPanel && !seatPanel.classList.contains("hidden")) renderSeatPanel();
 }
 
 // 生成一个可点击的身份块
@@ -360,6 +432,12 @@ function chipFor(p) {
   nm.className = "chip-name";
   nm.textContent = p.name + (p.connected === false ? "（掉线）" : "");
   el.append(role, nm);
+  if (p.isHost) {
+    const host = document.createElement("i");
+    host.className = "chip-host";
+    host.textContent = "房主";
+    el.appendChild(host);
+  }
   if (p.uid) {
     el.title = "查看 " + p.name + " 的主页";
     el.addEventListener("click", () => goProfile(p.uid));
@@ -631,7 +709,7 @@ createBtn.addEventListener("click", async () => {
     const data = await res.json();
     if (!data.room) throw new Error(data.error || "分配失败");
     lobbyMsg.textContent = "";
-    connect(data.room, name);
+    connect(data.room, name, intentMode);
     if (!isPublic) setTimeout(() => showNotice("私密房间：不会出现在首页列表，把房间号或链接发给朋友", "info"), 900);
   } catch (e) {
     lobbyMsg.textContent = "创建房间失败：" + e.message;
@@ -743,7 +821,8 @@ declineRequestBtn.addEventListener("click", () => {
 // 观战者入座
 takeSeatBtn.addEventListener("click", () => {
   if (takeSeatBtn.disabled) return;
-  send({ type: "takeSeat" });
+  intentMode = "play";
+  send({ type: "sit" });
 });
 
 function syncSoundBtn() {
@@ -763,14 +842,98 @@ if (window.MiniArcadeSettings) {
 }
 syncSoundBtn();
 
+// ===== 座位 / 房主面板 =====
+function isHost() {
+  return !!hostUid && !!currentUser && String(hostUid) === String(currentUser.uid);
+}
+
+function renderSeatPanel() {
+  if (!seatGrid) return;
+  MiniArcadeRoomUI.seatGrid(seatGrid, {
+    maxSeats: 2,
+    players: playersList,
+    mySeat: myPlayer,
+    locked: phase === "playing",
+    onSit: (seat) => { intentMode = "play"; send({ type: "sit", seat }); },
+    onSpectate: () => { if (phase !== "playing") { intentMode = "spectate"; send({ type: "stand" }); } },
+    onProfile: goProfile
+  });
+  if (seatHint) {
+    seatHint.textContent = phase === "playing"
+      ? "对局进行中，暂时不能换座位；可以留在观战席看完这局。"
+      : "入座参与对局；观战席不限人数，可随时切换。";
+  }
+  if (spectateBtn) {
+    spectateBtn.textContent = myPlayer === 0 ? "留在观战席" : "转为观战";
+    spectateBtn.disabled = myPlayer === 0 || phase === "playing";
+  }
+  if (seatBtn) seatBtn.textContent = myPlayer === 0 ? "观战中" : `座位 ${myPlayer}`;
+}
+
+function openSeatPanel() {
+  renderSeatPanel();
+  seatPanel.classList.remove("hidden");
+}
+function closeSeatPanel() {
+  seatPanel.classList.add("hidden");
+}
+
+function requestLeave(nextHostUid) {
+  pendingLeave = true;
+  send({ type: "leave", nextHostUid: nextHostUid || "" });
+  // 服务端会回 left / roomClosed 并关闭连接；超时再兜底
+  setTimeout(() => {
+    if (manualLeave) return;
+    manualLeave = true;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    try { if (ws) ws.close(); } catch (e) { /* 已关 */ }
+    gameRoom.classList.add("hidden");
+    lobby.classList.remove("hidden");
+    lobbyMsg.textContent = "已离开房间";
+  }, 900);
+}
+
+function openHostLeave() {
+  const count = MiniArcadeRoomUI.candidateList(hostCandidates, playersList, currentUser && currentUser.uid);
+  hostLeaveHint.textContent = count
+    ? "你可以指定一位新房主；不选则由系统转交给最早加入的玩家。"
+    : "没有其他玩家，离开后房间会立即解散。";
+  hostCandidates.classList.toggle("hidden", count === 0);
+  hostLeavePanel.classList.remove("hidden");
+}
+
+seatBtn.addEventListener("click", openSeatPanel);
+closeSeatBtn.addEventListener("click", closeSeatPanel);
+seatPanel.addEventListener("click", (e) => { if (e.target === seatPanel) closeSeatPanel(); });
+spectateBtn.addEventListener("click", () => {
+  if (myPlayer !== 0 && phase !== "playing") {
+    intentMode = "spectate";
+    send({ type: "stand" });
+  } else {
+    closeSeatPanel();
+  }
+});
+cancelHostLeaveBtn.addEventListener("click", () => hostLeavePanel.classList.add("hidden"));
+hostLeavePanel.addEventListener("click", (e) => { if (e.target === hostLeavePanel) hostLeavePanel.classList.add("hidden"); });
+confirmHostLeaveBtn.addEventListener("click", () => {
+  hostLeavePanel.classList.add("hidden");
+  requestLeave(MiniArcadeRoomUI.selectedCandidate(hostCandidates));
+});
+
 leaveBtn.addEventListener("click", () => {
-  manualLeave = true;
-  clearTimeout(reconnectTimer);
-  reconnectTimer = null;
-  if (ws) ws.close();
-  gameRoom.classList.add("hidden");
-  lobby.classList.remove("hidden");
-  lobbyMsg.textContent = "已离开房间";
+  if (isHost()) { openHostLeave(); return; }
+  requestLeave("");
+});
+
+// 大厅里的身份选择
+document.querySelectorAll("#roleChoice .role-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    intentMode = btn.dataset.role === "spectate" ? "spectate" : "play";
+    document.querySelectorAll("#roleChoice .role-btn").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+  });
 });
 
 // ===== 观战列表弹层 =====

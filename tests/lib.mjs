@@ -79,9 +79,10 @@ export async function createRoom(cookie) {
   return r.data.room;
 }
 
-export function connect(cookie, room) {
+export function connect(cookie, room, opts = {}) {
+  const query = `room=${encodeURIComponent(room)}` + (opts.mode ? `&mode=${encodeURIComponent(opts.mode)}` : "");
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${WS_BASE}/ws?room=${room}`, { headers: { Cookie: cookie } });
+    const ws = new WebSocket(`${WS_BASE}/ws?${query}`, { headers: { Cookie: cookie } });
     ws.msgs = [];
     ws.on("message", (d) => {
       try { ws.msgs.push(JSON.parse(d.toString())); } catch (e) { /* 忽略坏消息 */ }

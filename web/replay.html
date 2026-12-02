@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 对局回放</title>
+  <link rel="stylesheet" href="style.css?v=20261203f">
+  <script src="settings.js?v=20261203f"></script>
+</head>
+<body>
+  <div class="app replay-app">
+    <nav class="top-nav">
+      <a href="profile.html" class="back-link">← 返回个人主页</a>
+      <div class="nav-right">
+        <button type="button" class="nav-tool" data-open-guide="site">指南</button>
+        <button type="button" class="nav-tool" data-open-settings>设置</button>
+      </div>
+    </nav>
+
+    <header class="replay-page-head">
+      <h1>对局回放</h1>
+      <p id="replaySub" class="home-tagline">加载中…</p>
+    </header>
+
+    <div id="replayLoading" class="replay-loading">正在读取对局…</div>
+    <div id="replayError" class="replay-loading hidden"></div>
+
+    <section id="unoReplay" class="uno-replay hidden">
+      <div class="replay-status">
+        <div id="replayTurn" class="replay-turn">—</div>
+        <div id="replayMeta" class="replay-meta"></div>
+      </div>
+
+      <div class="replay-center">
+        <div class="replay-pile">
+          <span class="replay-pile-label">弃牌堆</span>
+          <div id="replayDiscard" class="replay-discard"></div>
+        </div>
+        <div class="replay-pile">
+          <span class="replay-pile-label">牌堆下一张</span>
+          <div id="replayDeckNext" class="replay-discard"></div>
+        </div>
+        <div id="replayColor" class="replay-color"></div>
+      </div>
+
+      <div id="replayPlayers" class="replay-players"></div>
+    </section>
+
+    <section id="gomokuReplay" class="gomoku-replay hidden">
+      <p id="gomokuMeta" class="replay-meta"></p>
+      <div class="board-wrap">
+        <div id="replayBoard" class="board replay-board"></div>
+      </div>
+    </section>
+
+    <section id="replayTimeline" class="replay-timeline hidden">
+      <div class="timeline-head">
+        <span id="replayStepLabel">0 / 0</span>
+        <span id="replayAction" class="timeline-action"></span>
+      </div>
+      <input id="replaySlider" class="timeline-slider" type="range" min="0" max="0" value="0" step="1" aria-label="回放进度">
+      <div class="timeline-controls">
+        <button id="replayFirst" class="btn btn-ghost btn-small" title="回到开局">⏮</button>
+        <button id="replayPrevTurn" class="btn btn-ghost btn-small">上一回合</button>
+        <button id="replayPrev" class="btn btn-ghost btn-small">上一步</button>
+        <button id="replayPlay" class="btn btn-small">播放</button>
+        <button id="replayNext" class="btn btn-ghost btn-small">下一步</button>
+        <button id="replayNextTurn" class="btn btn-ghost btn-small">下一回合</button>
+        <button id="replayLast" class="btn btn-ghost btn-small" title="跳到终局">⏭</button>
+        <select id="replaySpeed" class="replay-speed" aria-label="播放速度">
+          <option value="1400">0.5×</option>
+          <option value="900" selected>1×</option>
+          <option value="550">1.5×</option>
+          <option value="320">2×</option>
+        </select>
+      </div>
+    </section>
+  </div>
+
+  <script src="guide.js?v=20261203f"></script>
+  <script src="sound.js?v=20261203f"></script>
+  <script src="room-ui.js?v=20261203f"></script>
+  <script src="replay.js?v=20261203f"></script>
+</body>
+</html>

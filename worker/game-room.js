@@ -5,6 +5,9 @@ import { DurableObject } from "cloudflare:workers";
 import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
 import { gomokuDeltas, gamesPlayed, clampRating } from "./rating.js";
 import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
+import {
+  initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom
+} from "./room-host.js";
 
 const SIZE = 15;
 const GRACE_MS = 60 * 1000; // 断线后座位保留 60 秒，期间可凭同一 pid 重连认领
@@ -35,8 +38,13 @@ export class GameRoom extends DurableObject {
     const silent = request.headers.get("X-Silent") === "1";
 
     const roomId = request.headers.get("X-Room-Id") || "";
+    const mode = new URL(request.url).searchParams.get("mode") || "auto";
+    let hostName = "";
+    try { hostName = decodeURIComponent(request.headers.get("X-Host-Name") || ""); } catch (e) { /* 忽略 */ }
     const state = await this.getState();
     state.roomId = roomId;
+    initHost(state, request.headers.get("X-Host-Id") || "", "", hostName);
+    if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; }
     this.expireSeats(state); // 清掉超过宽限期的断线座位
 
     // 有人进房 → 取消待触发的回收，并刷新活跃时间
@@ -70,17 +78,28 @@ export class GameRoom extends DurableObject {
     this.ctx.acceptWebSocket(server); // 关键：用这个才能休眠省钱
 
     // 分配座位：优先认领自己的旧座位，其次空位，都没有则观战
-    const player = this.assignSeat(state, pid, name, uid);
-    server.serializeAttachment({ pid, name, uid, silent, player });
+    const player = this.assignSeat(state, pid, name, uid, mode === "spectate");
+    server.serializeAttachment({ pid, name, uid, silent, player, joinedAt: Date.now() });
 
     // 两人到齐且处于等待阶段 → 开局
+    let justStarted = false;
     const seated = this.seatedCount(state);
     if (state.phase === PHASE.WAITING && seated === 2) {
       state.phase = PHASE.PLAYING;
       this.startClock(state);
+      justStarted = true;
+    }
+    // 兜底：老房间没有房主记录时，把第一个入座的玩家设为房主
+    if (!state.hostPid && player > 0) {
+      setHost(state, { pid, uid, name });
+      await saveHost(this.env, state.roomId, state);
     }
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
+    // 房主已离开且没有其他玩家：直接解散（包括只剩观战者的情况）
+    if (await this.hostVacancy(state)) {
+      return new Response("房间已解散", { status: 409 });
+    }
 
     // 欢迎消息：带完整快照，重连后能立刻恢复画面
     server.send(JSON.stringify({
@@ -98,10 +117,13 @@ export class GameRoom extends DurableObject {
       elapsed: state.elapsed || { "1": 0, "2": 0 },
       turnStartedAt: state.turnStartedAt || 0,
       serverNow: Date.now(),
-      players: this.getPlayerList(state)
+      players: this.getPlayerList(state),
+      ...hostInfo(state)
     }));
 
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
+    this.broadcast({ type: "presence", action: "join", player, name }, server);
+    if (justStarted) this.broadcast({ type: "started" });
     await this.broadcastState();
 
     return new Response(null, { status: 101, webSocket: client });
@@ -127,6 +149,7 @@ export class GameRoom extends DurableObject {
         this.broadcast({ type: "system", text: "对手已离开，本局作废，棋盘已清空" });
       }
     }
+    if (expired.removed && await this.hostVacancy(state)) return;
 
     switch (data.type) {
       case "move":
@@ -144,8 +167,15 @@ export class GameRoom extends DurableObject {
       case "undoDecline":
         await this.handleUndoDecline(ws, a, state);
         break;
+      case "sit":
       case "takeSeat":
-        await this.handleTakeSeat(ws, a, state);
+        await this.handleSit(ws, a, state, data);
+        break;
+      case "stand":
+        await this.handleStand(ws, a, state);
+        break;
+      case "leave":
+        await this.handleLeave(ws, a, state, data);
         break;
       case "say":
         await this.handleSay(ws, a, state, data);
@@ -263,6 +293,7 @@ export class GameRoom extends DurableObject {
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
     await this.broadcastState();
+    this.broadcast({ type: "started" });
     this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
   }
 
@@ -359,6 +390,7 @@ export class GameRoom extends DurableObject {
     await this.setState(state);
 
     await this.broadcastState();
+    this.broadcast({ type: "undoDone" });
     this.broadcast({ type: "system", text: "双方同意，撤回一步" });
   }
 
@@ -373,44 +405,136 @@ export class GameRoom extends DurableObject {
     this.broadcast({ type: "undoDeclined", text: "对方拒绝了悔棋请求" });
   }
 
-  // ===== 观战者入座：出现空位时可自己坐下，不用重新进房 =====
-  async handleTakeSeat(ws, a, state) {
-    if (a.player !== 0) return this.err(ws, "你已经有座位了");
-    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，请等本局结束");
-
-    // 同一账号不能占两个座位
-    for (const n of [1, 2]) {
-      const s = state.seats[String(n)];
-      if (s && s.pid === a.pid) return this.err(ws, "你的账号已在座位上");
+  // ===== 座位：观战者入座、玩家换座 / 转观战 =====
+  async handleSit(ws, a, state, data) {
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，不能换座位");
+    const want = Number(data && data.seat);
+    const current = [1, 2].find((n) => state.seats[String(n)] && state.seats[String(n)].pid === a.pid);
+    let target = (want === 1 || want === 2) ? want : 0;
+    if (target && state.seats[String(target)] && state.seats[String(target)].pid !== a.pid) {
+      return this.err(ws, "这个座位已经有人了");
     }
-    const free = [1, 2].find(n => !state.seats[String(n)]);
-    if (!free) return this.err(ws, "座位已满，暂时无法入座");
+    if (!target) {
+      target = [1, 2].find((n) => !state.seats[String(n)] || state.seats[String(n)].pid === a.pid) || 0;
+    }
+    if (!target) return this.err(ws, "座位已满，只能观战");
 
-    state.seats[String(free)] = { pid: a.pid, uid: a.uid || "", name: a.name, connected: true, disconnectedAt: 0 };
+    if (current && current !== target) state.seats[String(current)] = null;
+    const seat = state.seats[String(target)];
+    if (!seat || seat.pid !== a.pid) {
+      state.seats[String(target)] = {
+        pid: a.pid, uid: a.uid || "", name: a.name,
+        connected: true, disconnectedAt: 0, joinedAt: Date.now()
+      };
+    } else {
+      seat.connected = true;
+      seat.disconnectedAt = 0;
+    }
+
+    let justStarted = false;
     if (this.seatedCount(state) === 2 && state.phase === PHASE.WAITING) {
       state.phase = PHASE.PLAYING;
       this.startClock(state);
+      justStarted = true;
     }
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
 
-    // 只更新这一条连接的座位身份，并单独告知它自己的新座位号
-    ws.serializeAttachment({ ...a, player: free });
-    ws.send(JSON.stringify({ type: "seat", player: free }));
+    ws.serializeAttachment({ ...a, player: target });
+    ws.send(JSON.stringify({ type: "seat", player: target }));
     await this.broadcastState();
-    this.broadcast({ type: "system", text: `${a.name} 入座${state.phase === PHASE.PLAYING ? "，对局开始" : ""}` });
+    this.broadcast({ type: "seatChanged", player: target, name: a.name });
+    this.broadcast({ type: "system", text: `${a.name} 入座 ${target} 号位${justStarted ? "，对局开始" : ""}` });
+    if (justStarted) this.broadcast({ type: "started" });
+  }
+
+  async handleStand(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "你已经在观战席");
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，不能退出座位");
+    const seat = state.seats[String(a.player)];
+    if (!seat || seat.pid !== a.pid) return this.err(ws, "座位已失效");
+    state.seats[String(a.player)] = null;
+    await this.setState(state);
+    ws.serializeAttachment({ ...a, player: 0 });
+    ws.send(JSON.stringify({ type: "seat", player: 0 }));
+    await this.broadcastState();
+    this.broadcast({ type: "seatChanged", player: 0, name: a.name });
+    this.broadcast({ type: "system", text: `${a.name} 转入观战` });
+  }
+
+  // 房主退出：可指定继任；没有其他玩家则解散
+  async handleLeave(ws, a, state, data) {
+    if (this._dissolving) return;
+    const players = this.playerEntries(state);
+    if (state.hostPid === a.pid) {
+      const requested = players.find((p) => p.pid !== a.pid && p.uid && p.uid === (data && data.nextHostUid));
+      const next = requested || pickEarliest(players, a.pid);
+      if (!next) {
+        await dissolveRoom(this, state, "房主已离开，房间已解散");
+        return;
+      }
+      setHost(state, next);
+      await this.setState(state);
+      await saveHost(this.env, state.roomId, state);
+      this.broadcast({ type: "hostChanged", ...hostInfo(state) });
+      this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
+    }
+
+    // 对局中主动离开视为认输，避免把残局留给对手
+    if (a.player !== 0 && state.phase === PHASE.PLAYING) {
+      await this.handleResign(ws, a, state);
+    }
+    this.releaseSeat(state, a);
+    await this.setState(state);
+    await this.broadcastState();
+    try { ws.send(JSON.stringify({ type: "left" })); } catch (e) { /* 已断 */ }
+    try { ws.close(1000, "leave"); } catch (e) { /* 已关 */ }
+  }
+
+  // ===== 房主离开检测：没有连接且没有可继任的座位玩家 → 解散 =====
+  async hostVacancy(state) {
+    if (this._dissolving || !state.hostPid) return false;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a && a.pid === state.hostPid && !a.kicked) return false;
+    }
+    const next = pickEarliest(this.playerEntries(state), state.hostPid);
+    if (!next) {
+      await dissolveRoom(this, state, "房主已离开，房间已解散");
+      return true;
+    }
+    setHost(state, next);
+    await this.setState(state);
+    await saveHost(this.env, state.roomId, state);
+    this.broadcast({ type: "hostChanged", ...hostInfo(state) });
+    this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
+    return false;
+  }
+
+  playerEntries(state) {
+    return [1, 2]
+      .filter((n) => state.seats[String(n)] && state.seats[String(n)].pid)
+      .map((n) => ({ seat: n, ...state.seats[String(n)] }));
+  }
+
+  releaseSeat(state, a) {
+    const seat = state.seats[String(a.player)];
+    if (a.player !== 0 && seat && seat.pid === a.pid) state.seats[String(a.player)] = null;
   }
 
   // ===== 断线处理：座位不立即释放，保留宽限期 =====
   async webSocketClose(ws) {
+    if (this._dissolving) return;
     const a = ws.deserializeAttachment();
     try { ws.close(); } catch (e) { /* 已关闭 */ }
     // 被新窗口顶掉的旧连接：不动座位，新窗口已认领
     if (a && a.kicked) return;
     if (!a || a.player === 0) {
-      await this.broadcastState();
-      // 观众离开：只有房间已无座位时才需要安排回收，避免无谓唤醒
+      this.broadcast({ type: "presence", action: "leave", player: 0, name: a ? a.name : "" }, ws);
       const st = await this.getState();
+      // 观战者没有宽限期：房主若以观战身份离开，立即转交或解散
+      if (await this.hostVacancy(st)) return;
+      await this.broadcastState(st);
       if (this.seatedCount(st) === 0) await this.scheduleReclaimIfEmpty();
       return;
     }
@@ -422,6 +546,7 @@ export class GameRoom extends DurableObject {
       seat.connected = false;
       seat.disconnectedAt = Date.now();
       await this.setState(state);
+      this.broadcast({ type: "presence", action: "leave", player: a.player, name: a.name }, ws);
       this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回到原座位` });
     }
     if (alreadyMarked) return;
@@ -460,6 +585,9 @@ export class GameRoom extends DurableObject {
         });
       }
     }
+
+    // 房主座位已被清理且没有其他玩家 → 解散
+    if (await this.hostVacancy(state)) return;
 
     // 还有人连着 → 不回收房间号
     if (this.ctx.getWebSockets().length > 0) return;
@@ -651,8 +779,8 @@ export class GameRoom extends DurableObject {
     return { removed: true, aborted: wasActive };
   }
 
-  // 分配座位：认领旧座位 > 空位 > 观众
-  assignSeat(state, pid, name, uid) {
+  // 分配座位：认领旧座位 > 空位 > 观众；spectate=true 时不入座
+  assignSeat(state, pid, name, uid, spectate = false) {
     for (const num of [1, 2]) {
       const s = state.seats[String(num)];
       if (s && s.pid === pid) {
@@ -663,9 +791,12 @@ export class GameRoom extends DurableObject {
         return num;
       }
     }
+    if (spectate) return 0;
     for (const num of [1, 2]) {
       if (!state.seats[String(num)]) {
-        state.seats[String(num)] = { pid, uid: uid || "", name, connected: true, disconnectedAt: 0 };
+        state.seats[String(num)] = {
+          pid, uid: uid || "", name, connected: true, disconnectedAt: 0, joinedAt: Date.now()
+        };
         return num;
       }
     }
@@ -687,7 +818,12 @@ export class GameRoom extends DurableObject {
     const list = [];
     for (const num of [1, 2]) {
       const s = state.seats[String(num)];
-      if (s) list.push({ player: num, name: s.name, uid: s.uid || "", connected: s.connected });
+      if (s) {
+        list.push({
+          player: num, name: s.name, uid: s.uid || "", connected: s.connected,
+          isHost: s.pid === state.hostPid, joinedAt: s.joinedAt || 0
+        });
+      }
     }
     // 同一账号可能有新旧两条连接（顶号瞬间），按账号聚合：任一连接静默即整体隐藏
     const spectators = new Map();
@@ -697,14 +833,20 @@ export class GameRoom extends DurableObject {
       const key = a.pid || a.name;
       const prev = spectators.get(key);
       if (!prev) {
-        spectators.set(key, { name: a.name, uid: a.uid || "", silent: !!a.silent });
+        spectators.set(key, {
+          name: a.name, uid: a.uid || "", silent: !!a.silent,
+          isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
+        });
       } else {
         prev.silent = prev.silent || !!a.silent;
       }
     }
     for (const info of spectators.values()) {
       if (info.silent) continue; // 静默行动
-      list.push({ player: 0, name: info.name, uid: info.uid, connected: true });
+      list.push({
+        player: 0, name: info.name, uid: info.uid, connected: true,
+        isHost: info.isHost, joinedAt: info.joinedAt
+      });
     }
     return list;
   }
@@ -771,7 +913,8 @@ export class GameRoom extends DurableObject {
       elapsed: state.elapsed || { "1": 0, "2": 0 },
       turnStartedAt: state.turnStartedAt || 0,
       serverNow: Date.now(),
-      players: this.getPlayerList(state)
+      players: this.getPlayerList(state),
+      ...hostInfo(state)
     });
     await this.syncRoomRow(state);
   }
@@ -797,6 +940,9 @@ export class GameRoom extends DurableObject {
       restartRequestedBy: null,
       undoRequestedBy: null,
       resultReason: "",     // five | draw | resign，重连后仍能显示正确的结束语
+      hostPid: "",
+      hostUid: "",
+      hostName: "",
       seats: { "1": null, "2": null }
     };
   }

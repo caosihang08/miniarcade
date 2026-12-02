@@ -31,6 +31,7 @@ export default async function run() {
     "multiplayer.html": { guide: true, script: "multiplayer.js" },
     "uno.html": { guide: true, script: "uno.js" },
     "profile.html": { guide: true, script: "profile.js" },
+    "replay.html": { guide: true, script: "replay.js" },
     "auth.html": { guide: true, script: "auth.js" }
   };
 
@@ -110,9 +111,9 @@ export default async function run() {
   const home = read("web/index.html");
   check("首页有设置与新手入口",
     home.includes("data-open-settings") && home.includes('data-open-guide="site"'));
-  const entryGuides = ["gomoku.html", "multiplayer.html", "uno.html", "profile.html", "auth.html"]
+  const entryGuides = ["gomoku.html", "multiplayer.html", "uno.html", "profile.html", "replay.html", "auth.html"]
     .filter((f) => read(path.join("web", f)).includes("data-open-guide"));
-  check("每个游戏入口都能打开说明书", entryGuides.length === 5, entryGuides.join(","));
+  check("每个游戏入口都能打开说明书", entryGuides.length === 6, entryGuides.join(","));
 
   // 6) 新手指引子目录包含承诺的选项
   const settingsSrc = read("web/settings.js");
@@ -157,4 +158,13 @@ export default async function run() {
   const dupAudio = fs.readdirSync("web").filter((f) => f.endsWith(".js") && f !== "sound.js")
     .filter((f) => read(path.join("web", f)).includes("createOscillator"));
   check("音效实现没有重复拷贝", dupAudio.length === 0, dupAudio.join(","));
+
+  // 12) 座位 / 看牌 / 回放的结构接入
+  const seatPages = ["multiplayer.html", "uno.html", "replay.html"];
+  check("房间与回放页加载 room-ui.js",
+    seatPages.every((f) => read(path.join("web", f)).includes("room-ui.js")), seatPages.join(","));
+  check("数据库包含完整回放字段", schema.includes("replay_json"));
+  const profileJs = read("web/profile.js");
+  check("个人主页回放统一跳到 replay.html",
+    profileJs.includes('replay.html?id=') && !profileJs.includes("openReplay("));
 }
