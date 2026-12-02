@@ -432,20 +432,41 @@ function recentRow(g) {
   info.className = "recent-info";
   const l1 = document.createElement("div");
   l1.className = "recent-opp";
-  l1.textContent = (isBlack ? "执黑 对 " : "执白 对 ") + (oppName || "对手");
   const l2 = document.createElement("div");
   l2.className = "recent-sub";
-  l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || "结束"}`;
-  info.append(l1, l2);
 
-  // 五子棋有棋盘可以复盘；UNO 目前只记录结果，不提供棋盘回放
+  // UNO 是多人局：胜负、名次、积分变动都以服务端结算表为准
   if (g.game === "uno") {
+    const rows = MiniArcadeScoreboard.parse(g.score_json);
+    const mine = MiniArcadeScoreboard.findMine(rows, viewer && viewer.uid);
+    const total = rows.length || MiniArcadeScoreboard.parse(g.players_json).length;
+    const won = !!mine && mine.rank === 1;
+    badge.className = "recent-result " + (rows.length ? (won ? "win" : "lose") : "draw");
+    badge.textContent = rows.length ? (won ? "胜" : "负") : "局";
+    l1.textContent = `UNO · ${total || "?"} 人局` + (mine ? ` · 第 ${mine.rank} 名` : "");
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 步 · ${fmtDur(g.duration_ms)}`
+      + (mine ? ` · 积分 ${MiniArcadeScoreboard.signed(mine.delta)} · 淘汰 ${mine.outlasted} 人` : "");
+    info.append(l1, l2);
+
     const tag = document.createElement("span");
     tag.className = "recent-tag";
     tag.textContent = "UNO";
-    row.append(badge, info, tag);
+    if (rows.length) {
+      const btn = document.createElement("button");
+      btn.className = "btn btn-ghost btn-small";
+      btn.textContent = "结算";
+      btn.addEventListener("click", () => openScorePanel(rows, mine));
+      row.append(badge, info, tag, btn);
+    } else {
+      row.append(badge, info, tag);
+    }
     return row;
   }
+
+  // 五子棋：保留棋盘复盘
+  l1.textContent = (isBlack ? "执黑 对 " : "执白 对 ") + (oppName || "对手");
+  l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || "结束"}`;
+  info.append(l1, l2);
 
   const btn = document.createElement("button");
   btn.className = "btn btn-ghost btn-small";
@@ -455,6 +476,17 @@ function recentRow(g) {
   row.append(badge, info, btn);
   return row;
 }
+
+// ===== UNO 综合评分结算明细 =====
+function openScorePanel(rows, mine) {
+  MiniArcadeScoreboard.render(el("scoreRows"), el("scoreSummary"), rows, {
+    mySeat: mine ? mine.seat : 0,
+    myUid: viewer && viewer.uid,
+    title: "UNO 对局"
+  });
+  el("scorePanel").classList.remove("hidden");
+}
+el("closeScoreBtn").addEventListener("click", () => el("scorePanel").classList.add("hidden"));
 
 // ===== 复盘 =====
 const RSIZE = 15;

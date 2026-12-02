@@ -136,7 +136,7 @@ async function handleRequest(request, env) {
     const limit = Math.min(20, Math.max(1, Number.isNaN(raw) ? 10 : raw));
     const { results } = await env.DB.prepare(
       `SELECT game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
-              winner, reason, move_count, duration_ms, players_json, played_at
+              winner, reason, move_count, duration_ms, players_json, score_json, played_at
        FROM games
        WHERE black_user_id = ? OR white_user_id = ? OR instr(players_json, ?) > 0
        ORDER BY played_at DESC LIMIT ?`
@@ -151,12 +151,20 @@ async function handleRequest(request, env) {
     const gameId = decodeURIComponent(pathname.slice("/api/game/".length));
     const row = await env.DB.prepare("SELECT * FROM games WHERE game_id = ?").bind(gameId).first();
     if (!row) return json({ error: "对局不存在" }, 404);
-    if (row.black_user_id !== user.userId && row.white_user_id !== user.userId) {
+    // UNO 是多人局，3 号位以后不在 black/white 两列里，用 players_json 判定当事人
+    let participants = [];
+    try { participants = JSON.parse(row.players_json || "[]"); } catch (e) { participants = []; }
+    const isParticipant = row.black_user_id === user.userId
+      || row.white_user_id === user.userId
+      || (Array.isArray(participants) && participants.includes(user.userId));
+    if (!isParticipant) {
       return json({ error: "只能查看自己的对局" }, 403);
     }
     let moves = [];
+    let scoreboard = [];
     try { moves = JSON.parse(row.moves || "[]"); } catch (e) { moves = []; }
-    return json({ ...row, moves });
+    try { scoreboard = JSON.parse(row.score_json || "[]"); } catch (e) { scoreboard = []; }
+    return json({ ...row, moves, scoreboard });
   }
 
   // 站点聚合数据：只暴露总量，不含任何个人信息

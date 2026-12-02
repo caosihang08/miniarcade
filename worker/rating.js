@@ -7,13 +7,20 @@
 //  - 每局严格零和（有下限截断时除外，见 clampRating 注释）
 //
 // 五子棋（1v1）
-//  - 胜 1 分、平 0.5 分、负 0 分
-//  - 赢了至少 +1、输了至少 -1，避免强手赢弱手时"白赢不加分"
+//  - 胜 1 分、平 0.5 分、负 0 分；赢了至少 +1、输了至少 -1
 //
-// UNO（多人 2-12）
-//  - 只有胜者与每个败者两两结算，求和后作为各自变动
-//  - 人越多，胜者要战胜的对手越多，总分涨得越多（符合"12 人局更难赢"）
-//  - 不按名次细分，因为游戏只记录胜负，没有第 2、第 3 名
+// UNO（多人 2-12）综合评分：名次分 + 表现分
+//  - 终局名次：出完手牌者第 1；其余按「剩余张数 → 经典 UNO 手牌分 → 座位号」排序。
+//    这相当于把"出局顺序"倒过来：剩得越多越早出局，名次高于几个人就是"淘汰"几人。
+//  - 名次分（多人 Elo）：任意两人 i、j 按 s = 0.5 + (place_i - place_j)/2 计算对局得分，
+//    减去 Elo 期望后乘 K 累加，最后乘 1/√(N-1) 抑制人数膨胀。
+//    每对玩家贡献大小相等、方向相反，因此严格零和；2 人局退化成普通 Elo。
+//    4 人局典型为 +21/+7/-7/-21，实现"多人加分、多人减分"。
+//  - 表现分（零和再分配）：压制（功能牌/抓 UNO 命中的不同对手数与罚摸张数）、
+//    效率（出牌占 出牌+主动摸牌 的比例）、纪律（被抓 UNO）加权成 merit，
+//    在当局内减均值并归一，按 0.9 × 平均 K / 2 的预算分配，最大约 ±16。
+//    名次靠后但打得主动、不犯错的玩家也能拿到加分。
+//  - 保底：胜者至少 +1、末位至少 -1；取整用最大余数法，保证总和仍为 0。
 
 export const BASE_RATING = 1000;
 export const RATING_FLOOR = 100;
@@ -50,27 +57,183 @@ export function gomokuDeltas({ rating1, rating2, score1, games1, games2 }) {
   return [d1, -d1];
 }
 
-/**
- * UNO：返回与 ratings 同长度的变动数组，零和
- * @param {number[]} ratings 各座位当前积分（按座位顺序）
- * @param {number[]} games   各座位已对局数
- * @param {number} winnerIndex 胜者在数组中的下标
- */
-export function unoDeltas({ ratings, games, winnerIndex }) {
-  const n = ratings.length;
-  const out = new Array(n).fill(0);
-  if (n < 2 || winnerIndex < 0 || winnerIndex >= n) return out;
+// ===== UNO =====
 
-  for (let i = 0; i < n; i++) {
-    if (i === winnerIndex) continue;
-    const d = Math.round(pairDelta(
-      ratings[winnerIndex], ratings[i], 1,
-      games[winnerIndex], games[i]
-    ));
-    out[winnerIndex] += d;
-    out[i] -= d;
+/** 经典 UNO 手牌分：数字牌按面值、功能牌 20、万能牌 50 */
+export function unoCardPoints(card) {
+  if (!card) return 0;
+  if (card.v === "wild" || card.v === "w4") return 50;
+  if (card.v === "skip" || card.v === "rev" || card.v === "d2") return 20;
+  const num = Number(card.v);
+  return Number.isFinite(num) ? Math.max(0, Math.min(9, num)) : 0;
+}
+
+const r2 = (x) => Math.round(x * 100) / 100;
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+/**
+ * 由服务端采集的表现数据算出终局名次与各项归一化表现。
+ * 输入数组顺序 = 座位顺序；返回数组与输入下标一一对应。
+ * @param {object[]} players 每人：{ seat, pid, name, uid, isWinner, cardsLeft,
+ *   handValue, plays, voluntaryDraws, pressuredSeats, pressureCards, unoCalls, caught }
+ */
+export function unoStandings(players) {
+  const n = players.length;
+  if (!n) return [];
+  const denom = Math.max(1, n - 1);
+
+  // 胜者恒为第 1；其余按剩余张数、手牌分、座位号依次比较（结果唯一，无并列）
+  const order = players.map((_, i) => i).sort((a, b) => {
+    const A = players[a], B = players[b];
+    if (!!A.isWinner !== !!B.isWinner) return A.isWinner ? -1 : 1;
+    if ((A.cardsLeft || 0) !== (B.cardsLeft || 0)) return (A.cardsLeft || 0) - (B.cardsLeft || 0);
+    if ((A.handValue || 0) !== (B.handValue || 0)) return (A.handValue || 0) - (B.handValue || 0);
+    return (A.seat ?? a) - (B.seat ?? b);
+  });
+
+  const out = new Array(n);
+  order.forEach((idx, pos) => {
+    const p = players[idx];
+    const rank = pos + 1;
+    const place = n === 1 ? 1 : (n - rank) / denom;
+
+    // 压制：命中过多少不同对手（主）+ 一共让人多摸了多少张（辅）
+    const pressure = 0.7 * clamp01((p.pressuredSeats || 0) / denom)
+      + 0.3 * clamp01((p.pressureCards || 0) / 10);
+    // 效率：被迫摸牌不算失误，只看自己主动摸牌的比例
+    const plays = Math.max(0, p.plays || 0);
+    const draws = Math.max(0, p.voluntaryDraws || 0);
+    const efficiency = plays + draws > 0 ? plays / (plays + draws) : 0.5;
+    // 纪律：不犯错就满分，被抓 UNO 每次扣 0.35
+    const discipline = clamp01(1 - 0.35 * (p.caught || 0));
+    const merit = 0.5 * pressure + 0.3 * efficiency + 0.2 * discipline;
+
+    out[idx] = {
+      ...p,
+      rank,
+      place: r2(place),
+      outlasted: n - rank,                 // "淘汰"人数 = 名次高于的对手数
+      pressure: r2(pressure),
+      efficiency: r2(efficiency),
+      discipline: r2(discipline),
+      merit: r2(merit)
+    };
+  });
+  return out;
+}
+
+// 只给出胜者时的退路（老调用 / 单元测试）：其他人表现完全相同，表现分不参与
+function plainMetrics(n, winnerIndex) {
+  return Array.from({ length: n }, (_, i) => ({
+    seat: i + 1,
+    isWinner: i === winnerIndex,
+    cardsLeft: i === winnerIndex ? 0 : 1,
+    handValue: 0,
+    plays: 1,
+    voluntaryDraws: 1,
+    pressuredSeats: 0,
+    pressureCards: 0,
+    unoCalls: 0,
+    caught: 0
+  }));
+}
+
+// 最大余数法取整：严格保持总和为 0，再补胜者/末位保底
+function finishDeltas(floats, winnerIndex, lastIndex) {
+  const n = floats.length;
+  if (n < 2) return new Array(n).fill(0);
+  if (n === 2) {
+    const d = Math.max(1, Math.round(Math.max(floats[winnerIndex], -floats[lastIndex])));
+    const out = new Array(2).fill(0);
+    out[winnerIndex] = d;
+    out[lastIndex] = -d;
+    return out;
+  }
+
+  const floors = floats.map(Math.floor);
+  const parts = floats.map((v, i) => ({ i, frac: v - floors[i] }))
+    .sort((a, b) => b.frac - a.frac);
+  const need = Math.max(0, Math.min(n, Math.round(-floors.reduce((a, b) => a + b, 0))));
+  const out = floors.slice();
+  for (let k = 0; k < need; k++) out[parts[k].i] += 1;
+
+  // 从一组下标各扣 1，加给另一组下标，保持零和
+  const moveUnits = (amount, take, give) => {
+    for (let k = 0; k < amount; k++) {
+      out[take[k % take.length]] -= 1;
+      out[give[k % give.length]] += 1;
+    }
+  };
+  const mid = out.map((_, i) => i).filter((i) => i !== winnerIndex && i !== lastIndex);
+  if (out[winnerIndex] < 1) moveUnits(1 - out[winnerIndex], mid, [winnerIndex]);
+  if (out[lastIndex] > -1) moveUnits(out[lastIndex] + 1, [lastIndex], mid);
+
+  // 名次的两端不能被表现分反超：冠军加分最多、末位扣分最多。
+  // 中间名次仍可因表现分互相反超，这正是"综合评分"的用武之地。
+  const othersW = out.map((_, i) => i).filter((i) => i !== winnerIndex);
+  const othersL = out.map((_, i) => i).filter((i) => i !== lastIndex);
+  for (let pass = 0; pass < 16; pass++) {
+    let changed = false;
+    let hi = othersW[0];
+    for (const i of othersW) if (out[i] > out[hi]) hi = i;
+    if (out[winnerIndex] < out[hi]) {
+      const need = Math.ceil((out[hi] - out[winnerIndex]) / 2);
+      out[winnerIndex] += need;
+      out[hi] -= need;
+      changed = true;
+    }
+    let lo = othersL[0];
+    for (const i of othersL) if (out[i] < out[lo]) lo = i;
+    if (out[lastIndex] > out[lo]) {
+      const need = Math.ceil((out[lastIndex] - out[lo]) / 2);
+      out[lastIndex] -= need;
+      out[lo] += need;
+      changed = true;
+    }
+    if (!changed) break;
   }
   return out;
+}
+
+/**
+ * UNO 综合评分：返回与 ratings 同长度的积分变动数组，严格零和。
+ * @param {number[]} ratings 各座位当前积分
+ * @param {number[]} games   各座位已对局数
+ * @param {object[]} standings unoStandings() 的结果（推荐）
+ * @param {number} winnerIndex 未提供 standings 时用：胜者下标
+ */
+export function unoDeltas({ ratings = [], games = [], standings = null, winnerIndex = -1 } = {}) {
+  const n = ratings.length;
+  if (n < 2) return new Array(n).fill(0);
+  const st = standings || unoStandings(plainMetrics(n, winnerIndex));
+  if (st.length !== n) return new Array(n).fill(0);
+
+  // 1) 名次分：多人 Elo，按对累加，每对严格互为相反数
+  const raw = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const k = (kFactor(games[i] || 0) + kFactor(games[j] || 0)) / 2;
+      const score = 0.5 + (st[i].place - st[j].place) / 2;
+      const expected = 1 / (1 + Math.pow(10, (ratings[j] - ratings[i]) / 400));
+      const d = k * (score - expected);
+      raw[i] += d;
+      raw[j] -= d;
+    }
+  }
+  const scale = 1 / Math.sqrt(n - 1);
+
+  // 2) 表现分：局内零和再分配
+  const merits = st.map((s) => s.merit || 0);
+  const mean = merits.reduce((a, b) => a + b, 0) / n;
+  const centered = merits.map((m) => m - mean);
+  const maxAbs = Math.max(0, ...centered.map(Math.abs));
+  const kAvg = games.reduce((a, g) => a + kFactor(g || 0), 0) / n;
+  const budget = kAvg * 0.9 / 2;
+
+  const floats = raw.map((v, i) => v * scale + (maxAbs > 1e-9 ? budget * centered[i] / maxAbs : 0));
+  const w = st.findIndex((s) => s.rank === 1);
+  const l = st.findIndex((s) => s.rank === n);
+  return finishDeltas(floats, w >= 0 ? w : 0, l >= 0 ? l : n - 1);
 }
 
 // 下限截断：极端情况下会破坏零和（一侧截断、另一侧没截断），

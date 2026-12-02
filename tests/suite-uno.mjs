@@ -9,6 +9,36 @@ function playable(card, top, color) {
   return false;
 }
 
+// 通用机器对局：支持 2-12 人，每个人只按自己收到的手牌决策
+async function playToEnd(conns, maxActions = 420) {
+  const wsOf = (seat) => (conns.find((x) => x.seat === seat) || {}).ws;
+  let actions = 0;
+  while (actions < maxActions) {
+    const s = last(conns[0].ws, "state");
+    if (!s) { await wait(80); actions++; continue; }
+    if (s.phase !== "playing") break;
+    const ws = wsOf(s.turn);
+    if (!ws) break;
+    const my = last(ws, "state");
+    const h = my?.hand || [];
+    const pick = h.find((c) => {
+      if (!playable(c, s.top, s.currentColor)) return false;
+      if (c.v === "w4" && h.some((x) => x.c === s.currentColor)) return false;
+      return true;
+    });
+    if (pick) {
+      ws.send(JSON.stringify({ type: "play", cardId: pick.i, color: pick.c === "w" ? "b" : undefined }));
+    } else if (my?.hasDrawn) {
+      ws.send(JSON.stringify({ type: "pass" }));
+    } else {
+      ws.send(JSON.stringify({ type: "draw" }));
+    }
+    actions++;
+    await wait(75);
+  }
+  return actions;
+}
+
 export default async function run() {
   console.log("\n[UNO 规则]");
 
@@ -86,6 +116,23 @@ export default async function run() {
   const finishMsg = last(a, "finished") || last(b, "finished");
   check("结束广播带胜者", !!finishMsg && [1, 2].includes(finishMsg.winner), JSON.stringify(finishMsg));
 
+  // 综合评分结算表：名次、淘汰人数、表现分、积分变动
+  const board = Array.isArray(finishMsg?.scoreboard) ? finishMsg.scoreboard : [];
+  check("结束广播带综合评分结算表", board.length === 2 && board[0].rank === 1 && board[1].rank === 2,
+    JSON.stringify(board.map((r) => ({ rank: r.rank, delta: r.delta }))));
+  check("结算表积分变动零和", board.reduce((s, r) => s + (r.delta || 0), 0) === 0,
+    board.map((r) => r.delta).join(","));
+  check("胜者加分、败者扣分", board[0]?.delta > 0 && board[1]?.delta < 0,
+    board.map((r) => r.delta).join(","));
+  check("结算表带淘汰人数与表现维度",
+    board[0]?.outlasted === 1 && board[1]?.outlasted === 0
+    && typeof board[0]?.pressure === "number" && typeof board[0]?.efficiency === "number"
+    && typeof board[0]?.discipline === "number",
+    JSON.stringify(board[0] || {}).slice(0, 160));
+  check("重连 / 新加入者也能拿到结算表",
+    (last(a, "state")?.scoreboard || []).length === 2,
+    String((last(a, "state")?.scoreboard || []).length));
+
   // 积分与战绩
   const pa = await get("/api/profile", { cookie: A.cookie });
   const pb = await get("/api/profile", { cookie: B.cookie });
@@ -113,6 +160,10 @@ export default async function run() {
   const recent = await get("/api/games/recent", { cookie: A.cookie });
   const unoGame = (recent.data || []).find((g) => g.game === "uno");
   check("UNO 对局进入最近对局", !!unoGame && unoGame.move_count > 0, JSON.stringify(unoGame || {}).slice(0, 80));
+  let savedBoard = [];
+  try { savedBoard = JSON.parse(unoGame?.score_json || "[]"); } catch (e) { savedBoard = []; }
+  check("结算明细写入对局记录", savedBoard.length === 2 && savedBoard[0].rank === 1,
+    JSON.stringify(savedBoard.map((r) => r.rank)));
 
   // 观战者：座位满前第三人会坐 3 号位
   const C = await register(unique("unC"), "UNO丙");
@@ -120,6 +171,38 @@ export default async function run() {
   await wait(400);
   check("第三人坐 3 号位", last(c, "state")?.you === 3, String(last(c, "state")?.you));
   check("对局结束后新加入者没有手牌", (last(c, "state")?.hand || []).length === 0);
+
+  // ===== 3 人局：多人加分 / 多人减分 与结算明细 =====
+  a.send(JSON.stringify({ type: "start" }));
+  await wait(400);
+  check("终局后可以直接开下一局（3 人）", last(a, "state")?.phase === "playing",
+    last(a, "state")?.phase);
+  const actions3 = await playToEnd([{ seat: 1, ws: a }, { seat: 2, ws: b }, { seat: 3, ws: c }]);
+  check("3 人局能跑完", last(a, "state")?.phase === "finished", `步数=${actions3}`);
+
+  const fin3 = last(a, "finished");
+  const board3 = Array.isArray(fin3?.scoreboard) ? fin3.scoreboard : [];
+  check("3 人局结算表覆盖 3 个座位且名次连续",
+    board3.length === 3 && board3.map((r) => r.rank).join(",") === "1,2,3",
+    board3.map((r) => r.rank).join(","));
+  check("3 人局积分变动零和",
+    board3.reduce((s, r) => s + (r.delta || 0), 0) === 0,
+    board3.map((r) => r.delta).join(","));
+  check("3 人局冠军加分、末位扣分", board3[0]?.delta > 0 && board3[2]?.delta < 0,
+    board3.map((r) => r.delta).join(","));
+  check("3 人局淘汰人数依次递减",
+    board3[0]?.outlasted === 2 && board3[1]?.outlasted === 1 && board3[2]?.outlasted === 0,
+    board3.map((r) => r.outlasted).join(","));
+
+  const recentC = await get("/api/games/recent", { cookie: C.cookie });
+  const g3 = (recentC.data || []).find((x) => x.game === "uno");
+  check("3 号位的最近对局里有这局 UNO", !!g3 && !!g3.game_id, JSON.stringify(g3 || {}).slice(0, 80));
+  if (g3) {
+    const detail = await get("/api/game/" + encodeURIComponent(g3.game_id), { cookie: C.cookie });
+    check("3 号位也能打开自己的对局详情（不再被 403）",
+      detail.status === 200 && Array.isArray(detail.data?.scoreboard) && detail.data.scoreboard.length === 3,
+      `status=${detail.status} rows=${detail.data?.scoreboard?.length}`);
+  }
 
   closeAll([a, b, c]);
   await wait(100);

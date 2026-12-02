@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 联机 UNO</title>
-  <link rel="stylesheet" href="style.css?v=20261203b">
+  <link rel="stylesheet" href="style.css?v=20261203c">
 </head>
 <body>
   <div class="app uno-app">
@@ -16,7 +16,7 @@
     <!-- 大厅 -->
     <div id="lobby" class="lobby">
       <h1>联机 UNO</h1>
-      <p class="home-tagline">2-4 人 · 出完手牌者胜</p>
+      <p class="home-tagline">2-12 人 · 出完手牌者胜 · 按名次与表现综合计分</p>
       <div class="lobby-card">
         <label class="field-label">当前账号（昵称来自账号设置）</label>
         <input id="nameInput" class="field-input" type="text" placeholder="加载中…" disabled>
@@ -84,6 +84,7 @@
         <button id="passBtn" class="btn btn-ghost hidden">过牌</button>
         <button id="unoBtn" class="btn uno-call hidden">喊 UNO</button>
         <button id="catchBtn" class="btn btn-danger hidden">抓 UNO</button>
+        <button id="scoreBtn" class="btn btn-ghost hidden">本局结算</button>
         <button id="leaveBtn" class="btn btn-ghost">离开房间</button>
       </div>
     </div>
@@ -124,9 +125,23 @@
         <div id="peopleList" class="people-list"></div>
       </div>
     </div>
+
+    <!-- 综合评分结算 -->
+    <div id="scorePanel" class="edit-panel hidden">
+      <div class="score-card">
+        <div class="replay-head">
+          <h2>本局结算</h2>
+          <button id="closeScoreBtn" class="link-btn">关闭</button>
+        </div>
+        <p id="scoreSummary" class="score-summary"></p>
+        <div id="scoreRows" class="score-rows"></div>
+        <p class="score-hint">名次按剩余张数排出（同张数比经典 UNO 手牌分），名次越高名次分越多；压制、效率、纪律再做一次零和加分。全体加减守恒，冠军至少 +1、末位至少 -1。</p>
+      </div>
+    </div>
   </div>
 
-  <script src="boot-check.js?v=20261203b"></script>
-  <script src="uno.js?v=20261203b"></script>
+  <script src="boot-check.js?v=20261203c"></script>
+  <script src="scoreboard.js?v=20261203c"></script>
+  <script src="uno.js?v=20261203c"></script>
 </body>
 </html>

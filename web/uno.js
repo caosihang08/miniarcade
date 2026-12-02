@@ -43,6 +43,11 @@ const spectatorsLabel = el("spectatorsLabel");
 const peoplePanel = el("peoplePanel");
 const peopleList = el("peopleList");
 const closePeopleBtn = el("closePeopleBtn");
+const scorePanel = el("scorePanel");
+const scoreRows = el("scoreRows");
+const scoreSummary = el("scoreSummary");
+const closeScoreBtn = el("closeScoreBtn");
+const scoreBtn = el("scoreBtn");
 const colorPanel = el("colorPanel");
 const cancelColorBtn = el("cancelColorBtn");
 const chatBtn = el("chatBtn");
@@ -77,6 +82,8 @@ let pendingWildCard = null;
 let chatOptions = null;
 let chatTab = "text";
 let sayCooldownUntil = 0;
+let scoreboard = [];
+let maxSeats = 12;
 
 // ===== 登录检查 =====
 async function requireLogin() {
@@ -169,6 +176,12 @@ function handleMessage(data) {
       break;
     case "finished":
       showNotice(`${data.winnerName} 出完了手牌，本局结束`, "info");
+      scoreboard = Array.isArray(data.scoreboard) ? data.scoreboard : [];
+      if (scoreboard.length) {
+        renderScoreboard();
+        scoreBtn.classList.remove("hidden");
+        scorePanel.classList.remove("hidden");
+      }
       break;
     case "kicked":
       wasKicked = true;
@@ -206,6 +219,12 @@ function applyState(s) {
   unoPending = s.unoPending;
   hasDrawn = !!s.hasDrawn;
   canStart = !!s.canStart;
+  maxSeats = s.maxSeats || 12;
+  scoreboard = Array.isArray(s.scoreboard) ? s.scoreboard : [];
+  // 重连 / 后进来的人也能在终局后查看上一局的结算
+  scoreBtn.classList.toggle("hidden", !(phase === "finished" && scoreboard.length));
+  if (phase === "playing") scorePanel.classList.add("hidden");
+  if (phase === "finished" && scoreboard.length) renderScoreboard();
   render();
 }
 
@@ -382,7 +401,7 @@ function renderStatus() {
   } else if (phase === "finished") {
     statusEl.textContent = "本局已结束";
   } else {
-    statusEl.textContent = `等待玩家加入（${playersList.filter((p) => p.player !== 0).length}/4）`;
+    statusEl.textContent = `等待玩家加入（${playersList.filter((p) => p.player !== 0).length}/${maxSeats}）`;
   }
 }
 
@@ -446,6 +465,8 @@ leaveBtn.addEventListener("click", () => {
   if (ws) ws.close();
   gameRoom.classList.add("hidden");
   lobby.classList.remove("hidden");
+  scorePanel.classList.add("hidden");
+  scoreboard = [];
   lobbyMsg.textContent = "已离开房间";
 });
 
@@ -518,6 +539,18 @@ spectatorsBtn.addEventListener("click", () => {
   peoplePanel.classList.remove("hidden");
 });
 closePeopleBtn.addEventListener("click", () => peoplePanel.classList.add("hidden"));
+
+// ===== 综合评分结算 =====
+function renderScoreboard() {
+  MiniArcadeScoreboard.render(scoreRows, scoreSummary, scoreboard, {
+    mySeat, myUid: currentUser && currentUser.uid, title: "本局"
+  });
+}
+scoreBtn.addEventListener("click", () => {
+  renderScoreboard();
+  scorePanel.classList.remove("hidden");
+});
+closeScoreBtn.addEventListener("click", () => scorePanel.classList.add("hidden"));
 
 // ===== 提示条 =====
 let noticeTimer = null;

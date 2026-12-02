@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 个人主页</title>
-  <link rel="stylesheet" href="style.css?v=20261203b">
+  <link rel="stylesheet" href="style.css?v=20261203c">
 </head>
 <body>
   <div class="app profile-app">
@@ -160,7 +160,20 @@
         </div>
       </div>
     </div>
+    <!-- UNO 综合评分结算 -->
+    <div id="scorePanel" class="edit-panel hidden">
+      <div class="score-card">
+        <div class="replay-head">
+          <h2>UNO 对局结算</h2>
+          <button id="closeScoreBtn" class="link-btn">关闭</button>
+        </div>
+        <p id="scoreSummary" class="score-summary"></p>
+        <div id="scoreRows" class="score-rows"></div>
+        <p class="score-hint">名次按剩余张数排出（同张数比经典 UNO 手牌分），名次越高名次分越多；压制、效率、纪律再做一次零和加分。全体加减守恒，冠军至少 +1、末位至少 -1。</p>
+      </div>
+    </div>
   </div>
-  <script src="profile.js?v=20261203b"></script>
+  <script src="scoreboard.js?v=20261203c"></script>
+  <script src="profile.js?v=20261203c"></script>
 </body>
 </html>

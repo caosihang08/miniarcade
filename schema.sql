@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS games (
   moves TEXT NOT NULL DEFAULT '[]',      -- JSON: [[row,col,player], ...]
   game TEXT NOT NULL DEFAULT 'gomoku',   -- gomoku / uno
   players_json TEXT NOT NULL DEFAULT '', -- 多玩家对局的参与者列表
+  score_json TEXT NOT NULL DEFAULT '',  -- UNO 综合评分结算明细（JSON 数组）
   played_at INTEGER NOT NULL
 );
 

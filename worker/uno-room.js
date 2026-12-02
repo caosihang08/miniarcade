@@ -3,7 +3,10 @@
 // 万能牌指定颜色、跳过/反转/+2/+4、剩 1 张要喊 UNO（可被抓）、先出完者胜
 import { DurableObject } from "cloudflare:workers";
 import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
-import { unoDeltas, gamesPlayed, clampRating } from "./rating.js";
+import {
+  unoDeltas, unoStandings, unoCardPoints, gamesPlayed, clampRating,
+  BASE_RATING, RATING_FLOOR
+} from "./rating.js";
 
 const MAX_SEATS = 12;                       // 兼容聚会场景：最多 12 人同房
 const SEATS = Array.from({ length: MAX_SEATS }, (_, i) => i + 1);
@@ -142,8 +145,11 @@ export class UnoRoom extends DurableObject {
     const deck = buildDeck();
     shuffle(deck);
     state.hands = {};
+    state.perf = {};
+    state.scoreboard = [];
     for (const seat of this.seatedSeats(state)) {
       state.hands[String(seat)] = deck.splice(0, HAND_SIZE);
+      state.perf[String(seat)] = this.emptyPerf();
     }
     // 翻开第一张：按常见做法，遇到万能牌就塞回牌堆重抽
     let top = null;
@@ -179,7 +185,8 @@ export class UnoRoom extends DurableObject {
         : this.nextSeat(state, first, 1);
       state.lastAction += "，方向反转";
     } else if (top && top.v === "d2") {
-      this.drawCards(state, first, 2);
+      // 起始牌造成的罚摸属于规则本身，不计入任何人的压制
+      this.perfOf(state, first).forcedCards += this.drawCards(state, first, 2).length;
       state.turn = this.nextSeat(state, first, 1);
       state.lastAction += `，首位玩家摸 2 张并跳过`;
     }
@@ -216,6 +223,7 @@ export class UnoRoom extends DurableObject {
 
     // 出牌
     hand.splice(idx, 1);
+    this.perfOf(state, seat).plays += 1;
     state.discard.push(card);
     state.history.push({ seat, card: { c: card.c, v: card.v }, color: state.currentColor });
     state.hasDrawn = 0;
@@ -240,26 +248,28 @@ export class UnoRoom extends DurableObject {
     await this.broadcastState(state);
   }
 
-  // 功能牌效果 + 轮转
+  // 功能牌效果 + 轮转；同时记录谁压制了谁，供终局表现分使用
   applyEffect(state, card, seat) {
     const seated = this.seatedSeats(state);
     if (card.v === "skip") {
+      const victim = this.nextSeat(state, seat, 1);
+      this.markPressure(state, seat, victim, 0);
       state.turn = this.nextSeat(state, seat, 2);
-      state.lastAction += "，下家被跳过";
+      state.lastAction += `，${this.seatName(state, victim)} 被跳过`;
     } else if (card.v === "rev") {
+      const two = seated.length === 2;
+      const victim = two ? this.nextSeat(state, seat, 1) : 0;
       state.direction *= -1;
-      state.turn = this.nextSeat(state, seat, seated.length === 2 ? 2 : 1);
-      state.lastAction += seated.length === 2 ? "，两人局中反转视为跳过" : "，方向反转";
-    } else if (card.v === "d2") {
+      state.turn = this.nextSeat(state, seat, two ? 2 : 1);
+      if (two) this.markPressure(state, seat, victim, 0);
+      state.lastAction += two ? "，两人局中反转视为跳过" : "，方向反转";
+    } else if (card.v === "d2" || card.v === "w4") {
       const victim = this.nextSeat(state, seat, 1);
-      this.drawCards(state, victim, 2);
+      const got = this.drawCards(state, victim, card.v === "w4" ? 4 : 2);
+      this.perfOf(state, victim).forcedCards += got.length;
+      this.markPressure(state, seat, victim, got.length);
       state.turn = this.nextSeat(state, seat, 2);
-      state.lastAction += `，${this.seatName(state, victim)} 摸 2 张并跳过`;
-    } else if (card.v === "w4") {
-      const victim = this.nextSeat(state, seat, 1);
-      this.drawCards(state, victim, 4);
-      state.turn = this.nextSeat(state, seat, 2);
-      state.lastAction += `，${this.seatName(state, victim)} 摸 4 张并跳过`;
+      state.lastAction += `，${this.seatName(state, victim)} 摸 ${got.length} 张并跳过`;
     } else {
       state.turn = this.nextSeat(state, seat, 1);
     }
@@ -274,6 +284,7 @@ export class UnoRoom extends DurableObject {
     if (state.hasDrawn === seat) return this.err(ws, "这一轮已经摸过了");
 
     const card = this.drawCards(state, seat, 1)[0];
+    this.perfOf(state, seat).draws += 1;   // 主动摸牌；被罚摸不算失误
     const top = state.discard[state.discard.length - 1];
     const playable = card && isPlayable(card, top, state.currentColor)
       && !(card.v === "w4" && (state.hands[String(seat)] || []).some((c) => c.c === state.currentColor));
@@ -311,6 +322,7 @@ export class UnoRoom extends DurableObject {
     const seat = a.player;
     if (seat === 0 || !state.unoPending || state.unoPending.seat !== seat) return;
     state.unoPending.called = true;
+    this.perfOf(state, seat).unoCalls += 1;
     state.lastAction = `${a.name} 喊了 UNO！`;
     await this.setState(state);
     await this.broadcastState(state);
@@ -323,7 +335,10 @@ export class UnoRoom extends DurableObject {
     if (state.unoPending.called) return this.err(ws, "对方已经喊过 UNO 了");
 
     const victim = state.unoPending.seat;
-    this.drawCards(state, victim, 2);
+    const got = this.drawCards(state, victim, 2);
+    this.perfOf(state, victim).forcedCards += got.length;
+    this.perfOf(state, victim).caught += 1;
+    this.markPressure(state, seat, victim, got.length);
     state.unoPending = null;
     state.lastAction = `${a.name} 抓到 ${this.seatName(state, victim)} 没喊 UNO，罚摸 2 张`;
     await this.setState(state);
@@ -356,17 +371,100 @@ export class UnoRoom extends DurableObject {
     state.unoPending = null;
     state.resultReason = "empty";
     state.finishedAt = Date.now();
+
+    // 先算综合评分（名次分 + 表现分），随结束广播一起下发
+    state.scoreboard = await this.buildScoreboard(state, winnerSeat);
     await this.setState(state);
 
     this.broadcast({
       type: "finished",
       winner: winnerSeat,
-      winnerName: this.seatName(state, winnerSeat)
+      winnerName: this.seatName(state, winnerSeat),
+      scoreboard: state.scoreboard
     });
     this.broadcast({ type: "system", text: `${this.seatName(state, winnerSeat)} 出完手牌，本局结束` });
 
     await this.recordResult(state, winnerSeat);
     await this.broadcastState(state);
+  }
+
+  // 汇总当局表现 → 名次 → 积分变动，产出可展示的结算表
+  async buildScoreboard(state, winnerSeat) {
+    const seats = this.seatedSeats(state);
+    if (seats.length < 2) return [];
+
+    const players = seats.map((n) => {
+      const s = state.seats[String(n)] || {};
+      const hand = state.hands[String(n)] || [];
+      const p = (state.perf && state.perf[String(n)]) || this.emptyPerf();
+      return {
+        seat: n,
+        pid: s.pid || "",
+        name: s.name || "玩家",
+        uid: s.uid || "",
+        isWinner: n === winnerSeat,
+        cardsLeft: hand.length,
+        handValue: hand.reduce((sum, c) => sum + unoCardPoints(c), 0), // 经典 UNO 手牌分
+        plays: p.plays || 0,
+        voluntaryDraws: p.draws || 0,
+        forcedCards: p.forcedCards || 0,
+        pressuredSeats: (p.pressured || []).length,
+        pressureCards: p.pressureCards || 0,
+        unoCalls: p.unoCalls || 0,
+        caught: p.caught || 0
+      };
+    });
+    const standings = unoStandings(players);
+
+    // 读各座位当前积分与已赛局数（新手期分变动更大）
+    const ratingMap = new Map();
+    const gamesMap = new Map();
+    const db = this.env.DB;
+    if (db) {
+      try {
+        const ids = players.map((p) => p.pid);
+        const ph = ids.map(() => "?").join(",");
+        const { results } = await db.prepare(
+          `SELECT user_id, rating, wins, losses, draws FROM game_stats
+            WHERE game = 'uno' AND user_id IN (${ph})`
+        ).bind(...ids).all();
+        for (const r of results || []) {
+          ratingMap.set(r.user_id, r.rating ?? BASE_RATING);
+          gamesMap.set(r.user_id, gamesPlayed(r));
+        }
+      } catch (e) { /* 按初始分算 */ }
+    }
+
+    const ratings = players.map((p) => ratingMap.get(p.pid) ?? BASE_RATING);
+    const gameCounts = players.map((p) => gamesMap.get(p.pid) ?? 0);
+    const deltas = unoDeltas({ ratings, games: gameCounts, standings });
+
+    // 按名次排序后下发；uid 用于前端在最近对局里找到自己
+    return standings
+      .map((s, i) => ({
+        seat: s.seat,
+        name: s.name,
+        uid: s.uid,
+        rank: s.rank,
+        outlasted: s.outlasted,
+        cardsLeft: s.cardsLeft,
+        handValue: s.handValue,
+        plays: s.plays,
+        draws: s.voluntaryDraws,
+        forcedCards: s.forcedCards,
+        pressured: s.pressuredSeats,
+        pressureCards: s.pressureCards,
+        unoCalls: s.unoCalls,
+        caught: s.caught,
+        pressure: s.pressure,
+        efficiency: s.efficiency,
+        discipline: s.discipline,
+        merit: s.merit,
+        ratingBefore: ratings[i],
+        delta: deltas[i],
+        ratingAfter: Math.max(RATING_FLOOR, ratings[i] + deltas[i])
+      }))
+      .sort((a, b) => a.rank - b.rank);
   }
 
   async recordResult(state, winnerSeat) {
@@ -377,38 +475,14 @@ export class UnoRoom extends DurableObject {
 
     await this.clearLive(state);
     const now = Date.now();
-
-    // 读各座位当前积分与已赛局数（新手期分变动更大）
-    const ids = seats.map((n) => state.seats[String(n)].pid);
-    const ph = ids.map(() => "?").join(",");
-    const ratingMap = new Map();
-    const gamesMap = new Map();
-    try {
-      const { results } = await db.prepare(
-        `SELECT user_id, rating, wins, losses, draws FROM game_stats
-          WHERE game = 'uno' AND user_id IN (${ph})`
-      ).bind(...ids).all();
-      for (const r of results || []) {
-        ratingMap.set(r.user_id, r.rating ?? 1000);
-        gamesMap.set(r.user_id, gamesPlayed(r));
-      }
-    } catch (e) { /* 按初始分算 */ }
-
-    // 按座位顺序组装积分数组，交给统一的多人规则计算
-    const seatOrder = seats;
-    const ratingList = seatOrder.map((n) => ratingMap.get(state.seats[String(n)].pid) ?? 1000);
-    const gamesList = seatOrder.map((n) => gamesMap.get(state.seats[String(n)].pid) ?? 0);
-    const winnerIndex = seatOrder.indexOf(winnerSeat);
-    const deltaList = unoDeltas({ ratings: ratingList, games: gamesList, winnerIndex });
-
-    const deltas = new Map();
-    seatOrder.forEach((n, idx) => deltas.set(state.seats[String(n)].pid, deltaList[idx]));
+    const scoreboard = Array.isArray(state.scoreboard) ? state.scoreboard : [];
+    const deltaBySeat = new Map(scoreboard.map((r) => [r.seat, r.delta || 0]));
 
     const statements = [];
     for (const n of seats) {
       const seat = state.seats[String(n)];
       if (!seat || !seat.pid) continue;
-      const d = deltas.get(seat.pid) || 0;
+      const d = deltaBySeat.get(n) || 0;
       const win = n === winnerSeat ? 1 : 0;
       const loss = n === winnerSeat ? 0 : 1;
       statements.push(
@@ -421,18 +495,18 @@ export class UnoRoom extends DurableObject {
              losses = losses + excluded.losses,
              rating = MAX(100, rating + ?),
              updated_at = excluded.updated_at`
-        ).bind(seat.pid, seat.name, win, loss, clampRating(1000 + d), now, d)
+        ).bind(seat.pid, seat.name, win, loss, clampRating(BASE_RATING + d), now, d)
       );
     }
 
-    // 对局记录（UNO 存出牌序列，供统计）
+    // 对局记录（UNO 存出牌序列 + 结算明细，供复盘与统计）
     const participants = seats.map((n) => state.seats[String(n)].pid).filter(Boolean);
     statements.push(
       db.prepare(
         `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
                             black_name, white_name, winner, reason,
-                            move_count, duration_ms, moves, players_json, played_at)
-         VALUES (?, ?, 'uno', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                            move_count, duration_ms, moves, players_json, score_json, played_at)
+         VALUES (?, ?, 'uno', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         `${state.roomId}-${now}`,
         state.roomId,
@@ -446,6 +520,7 @@ export class UnoRoom extends DurableObject {
         Math.max(0, now - (state.startedAt || now)),
         JSON.stringify(state.history || []),
         JSON.stringify(participants),
+        JSON.stringify(scoreboard),
         now
       )
     );
@@ -523,6 +598,33 @@ export class UnoRoom extends DurableObject {
   // ===== 工具方法 =====
   err(ws, text) { ws.send(JSON.stringify({ type: "error", text })); }
 
+  // 当局表现采集（服务端权威，前端无法伪造）
+  emptyPerf() {
+    return {
+      plays: 0,          // 成功出牌张数
+      draws: 0,          // 主动摸牌次数
+      forcedCards: 0,    // 被功能牌 / 抓 UNO 罚摸的张数
+      pressureCards: 0,  // 让对手多摸的张数
+      pressured: [],     // 被自己压制过的不同座位
+      unoCalls: 0,       // 成功喊 UNO
+      caught: 0          // 被抓 UNO 次数
+    };
+  }
+
+  perfOf(state, seat) {
+    if (!state.perf) state.perf = {};
+    const key = String(seat);
+    if (!state.perf[key]) state.perf[key] = this.emptyPerf();
+    return state.perf[key];
+  }
+
+  markPressure(state, from, to, cards) {
+    if (!to || to === from) return;
+    const p = this.perfOf(state, from);
+    if (!p.pressured.includes(to)) p.pressured.push(to);
+    p.pressureCards += cards || 0;
+  }
+
   async getState() {
     return (await this.ctx.storage.get("state")) || this.defaultState();
   }
@@ -550,7 +652,9 @@ export class UnoRoom extends DurableObject {
       lastAction: "",
       resultReason: "",
       startedAt: 0,
-      finishedAt: 0
+      finishedAt: 0,
+      perf: {},
+      scoreboard: []
     };
   }
 
@@ -649,6 +753,8 @@ export class UnoRoom extends DurableObject {
       state.discard = [];
       state.unoPending = null;
       state.winner = 0;
+      state.perf = {};
+      state.scoreboard = [];
       state.lastAction = "有人离开，本局作废";
     }
     return removed;
@@ -709,6 +815,8 @@ export class UnoRoom extends DurableObject {
       lastAction: state.lastAction || "",
       seatedCount: this.seatedSeats(state).length,
       canStart: state.phase !== PHASE.PLAYING && this.seatedSeats(state).length >= 2,
+      maxSeats: MAX_SEATS,
+      scoreboard: state.scoreboard || [],
       roomId: state.roomId
     };
   }
