@@ -3287,3 +3287,19 @@ html[data-motion="reduced"] *::after {
   .hand .uno-card { width: 38px; height: 60px; }
   .hand .card-value { font-size: 17px; }
 }
+
+/* 设置面板：账号同步状态点 */
+.sync-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: #3fb950;
+  box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.14);
+}
+.sync-dot.off { background: #6e7681; box-shadow: 0 0 0 3px rgba(110, 118, 129, 0.14); }
+.sync-dot.warn { background: #d29922; box-shadow: 0 0 0 3px rgba(210, 153, 34, 0.16); }
+.sync-dot.busy { background: #58a6ff; box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.16); animation: syncPulse 1.1s ease-in-out infinite; }
+@keyframes syncPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }

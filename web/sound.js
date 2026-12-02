@@ -4,14 +4,56 @@
 // 三款游戏 + 回放共用同一份实现，避免每个页面各抄一遍振荡器代码。
 const MiniArcadeSound = (() => {
   let audioCtx = null;
+  let unlocked = false;
 
   function audio() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     if (!audioCtx) audioCtx = new AC();
-    if (audioCtx.state === "suspended") audioCtx.resume();
     return audioCtx;
   }
+
+  // iOS / 安卓浏览器要求音频在用户手势里解锁；解锁时播一段 1 帧静音，
+  // 之后即使 AudioContext 曾被挂起，也能恢复播放。
+  function unlock() {
+    const ctx = audio();
+    if (!ctx) return;
+    const mark = () => {
+      if (unlocked) return;
+      unlocked = true;
+      try {
+        const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+      } catch (e) { /* 忽略 */ }
+    };
+    if (ctx.state === "suspended") {
+      const p = ctx.resume();
+      if (p && typeof p.then === "function") p.then(mark).catch(() => {});
+      else mark();
+    } else {
+      mark();
+    }
+  }
+
+  // 播放前确保上下文是 running；挂起时等 resume 完成再排程，避免声音被吞掉
+  function withCtx(run) {
+    const ctx = audio();
+    if (!ctx) return;
+    if (ctx.state === "running") { run(ctx); return; }
+    const p = ctx.resume();
+    if (p && typeof p.then === "function") {
+      p.then(() => run(ctx)).catch(() => {});
+    } else {
+      run(ctx);
+    }
+  }
+
+  ["pointerdown", "touchstart", "keydown"].forEach((ev) => {
+    try { window.addEventListener(ev, unlock, { passive: true }); } catch (e) { /* 老浏览器 */ }
+  });
 
   function scale() {
     return window.MiniArcadeSettings ? MiniArcadeSettings.soundScale() : 1;
@@ -20,29 +62,28 @@ const MiniArcadeSound = (() => {
   function tone(freq, dur, type, gain, delay, slideTo) {
     const vol = scale();
     if (!vol) return;
-    const ctx = audio();
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    const start = ctx.currentTime + (delay || 0);
-    osc.type = type || "sine";
-    osc.frequency.setValueAtTime(freq, start);
-    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start + dur * 0.65);
-    g.gain.setValueAtTime(0, start);
-    g.gain.linearRampToValueAtTime(gain * vol, start + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.001, start + dur);
-    osc.connect(g);
-    g.connect(ctx.destination);
-    osc.start(start);
-    osc.stop(start + dur + 0.02);
+    withCtx((ctx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const start = ctx.currentTime + (delay || 0);
+      osc.type = type || "sine";
+      osc.frequency.setValueAtTime(freq, start);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start + dur * 0.65);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(gain * vol, start + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    });
   }
 
   // 纸牌摩擦声：短噪声 + 带通滤波，比纯正弦更像翻牌
   function noise(dur, freq, q, gain, delay) {
     const vol = scale();
     if (!vol) return;
-    const ctx = audio();
-    if (!ctx) return;
+    withCtx((ctx) => {
     const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
     const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -65,6 +106,7 @@ const MiniArcadeSound = (() => {
     g.connect(ctx.destination);
     src.start(start);
     src.stop(start + dur + 0.02);
+    });
   }
 
   function arpeggio(notes, type, gain, step, dur) {
@@ -72,6 +114,7 @@ const MiniArcadeSound = (() => {
   }
 
   return {
+    unlock,
     // 五子棋：黑子低沉、白子清脆
     stone(player) {
       const base = player === 1 ? 190 : 280;

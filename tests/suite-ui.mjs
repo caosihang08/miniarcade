@@ -158,6 +158,12 @@ export default async function run() {
   check("设置模块包含账号同步逻辑",
     settingsSrc.includes("/api/prefs") && settingsSrc.includes("syncPrefs")
     && settingsSrc.includes("pushPrefs"));
+  check("未登录时的本地改动会被记住并补传",
+    settingsSrc.includes("miniarcade_prefs_dirty") && settingsSrc.includes("markDirty")
+    && settingsSrc.includes("登录后会把本机设置"));
+  check("设置面板显示账号同步状态",
+    settingsSrc.includes("已登录 · 跟随账号") && settingsSrc.includes("未登录 · 仅保存在本机")
+    && settingsSrc.includes("syncInfo"));
   const authSrc = read("worker/auth-routes.js");
   check("服务端提供 /api/prefs 读写",
     authSrc.includes('pathname === "/api/prefs"') && authSrc.includes('request.method === "PUT"'));
@@ -172,6 +178,10 @@ export default async function run() {
   const dupAudio = fs.readdirSync("web").filter((f) => f.endsWith(".js") && f !== "sound.js")
     .filter((f) => read(path.join("web", f)).includes("createOscillator"));
   check("音效实现没有重复拷贝", dupAudio.length === 0, dupAudio.join(","));
+  const soundSrc = read("web/sound.js");
+  check("音效在首次手势时解锁并等待上下文恢复",
+    soundSrc.includes("function unlock") && soundSrc.includes("pointerdown")
+    && soundSrc.includes("function withCtx") && soundSrc.includes("ctx.resume()"));
 
   // 12) 座位 / 看牌 / 回放的结构接入
   const seatPages = ["multiplayer.html", "uno.html", "replay.html"];

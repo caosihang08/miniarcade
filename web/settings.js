@@ -6,6 +6,10 @@
 const MiniArcadeSettings = (() => {
   const KEY = "miniarcade_settings_v1";
   const PENDING_KEY = "miniarcade_prefs_pending";
+  // dirty 与 pending 的区别：
+  //   dirty   = 本机有尚未上传的改动（哪怕还没登录也记着，登录后补传）
+  //   pending = 已经发出过请求但没收到成功响应（下次先用本地覆盖服务器）
+  const DIRTY_KEY = "miniarcade_prefs_dirty";
 
   const prefersReduced = (() => {
     try { return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches; }
@@ -123,6 +127,18 @@ const MiniArcadeSettings = (() => {
   let accountId = null;
   let localDirty = false;
   let pushTimer = null;
+  const sync = { loggedIn: false, busy: true, lastSyncAt: 0, error: "" };
+
+  function markDirty(on) {
+    try {
+      if (on) localStorage.setItem(DIRTY_KEY, "1");
+      else localStorage.removeItem(DIRTY_KEY);
+    } catch (e) { /* 隐私模式忽略 */ }
+  }
+
+  function isDirty() {
+    try { return localStorage.getItem(DIRTY_KEY) === "1"; } catch (e) { return false; }
+  }
 
   function buildPayload() {
     const payload = { settings: state };
@@ -133,10 +149,15 @@ const MiniArcadeSettings = (() => {
   }
 
   function pushPrefs() {
-    if (!accountId) return;
     localDirty = true;
+    markDirty(true);          // 未登录也记下来，登录后第一次同步会补传
+    if (!accountId) {
+      sync.loggedIn = false;
+      rerenderIfOpen();
+      return;
+    }
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(() => { flushPrefs(); }, 700);
+    pushTimer = setTimeout(() => { flushPrefs(); }, 600);
   }
 
   // 立即上传；页面关闭时用 keepalive 尽最大努力送达
@@ -153,28 +174,52 @@ const MiniArcadeSettings = (() => {
       keepalive: true
     }).then((res) => {
       if (!res.ok) throw new Error("save failed");
+      localDirty = false;
+      markDirty(false);
       try { localStorage.removeItem(PENDING_KEY); } catch (e) { /* 忽略 */ }
+      sync.error = "";
+      sync.lastSyncAt = Date.now();
+      rerenderIfOpen();
     }).catch(() => {
       localDirty = true;
+      markDirty(true);
+      sync.error = "网络异常，改动已暂存，联网后自动重试";
+      rerenderIfOpen();
     });
   }
 
   async function syncPrefs() {
+    sync.busy = true;
+    rerenderIfOpen();
     try {
       const res = await fetch("/api/prefs", { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("bad status " + res.status);
       const d = await res.json();
-      if (!d || !d.loggedIn) { accountId = null; return; }
+      if (!d || !d.loggedIn) {
+        // 未登录：设置只留在本机，但保留 dirty 标记，登录后自动补传
+        accountId = null;
+        sync.loggedIn = false;
+        sync.busy = false;
+        rerenderIfOpen();
+        return;
+      }
       accountId = d.userId;
+      sync.loggedIn = true;
       let pending = false;
       try { pending = localStorage.getItem(PENDING_KEY) === "1"; } catch (e) { /* 忽略 */ }
-      // 本地有改动、或服务器还没有记录：以本地为准上传
-      if (localDirty || pending || !d.updatedAt) { pushPrefs(); return; }
-      // 否则以服务器为准（换设备时就是靠这一步恢复）
+      // 本机有改动 / 上次没传成功 / 服务器还没有记录：以本机为准上传
+      if (localDirty || pending || isDirty() || !d.updatedAt) {
+        sync.busy = false;
+        pushPrefs();
+        rerenderIfOpen();
+        return;
+      }
+      // 否则以服务器为准（换设备时靠这一步恢复）
       if (d.settings) {
         state = sanitize(d.settings);
         save();
         apply();
+        markDirty(false);
       }
       // 先落地设置再导入引导，横幅渲染时就能拿到正确的开关
       if (d.guide && window.MiniArcadeGuide && MiniArcadeGuide.importProgress) {
@@ -182,8 +227,15 @@ const MiniArcadeSettings = (() => {
       }
       emit("*");
       localDirty = false;
+      sync.busy = false;
+      sync.lastSyncAt = Date.now();
+      sync.error = "";
+      rerenderIfOpen();
     } catch (e) {
       // 离线：继续用本地缓存，下次再同步
+      sync.busy = false;
+      sync.error = "暂时无法连接服务器，设置会在联网后同步";
+      rerenderIfOpen();
     }
   }
 
@@ -294,20 +346,82 @@ const MiniArcadeSettings = (() => {
     return p && p.seen ? "已看过" : "未看过";
   }
 
+  function syncRow() {
+    const row = h("div", "settings-row");
+    const text = h("div", "settings-text");
+    const label = h("span", "settings-label");
+    const desc = h("span", "settings-desc");
+    const dot = h("span", "sync-dot");
+    label.appendChild(dot);
+
+    if (sync.busy) {
+      label.appendChild(document.createTextNode("正在同步…"));
+      desc.textContent = "正在读取账号里的设置与指引进度";
+      dot.className = "sync-dot busy";
+    } else if (!sync.loggedIn) {
+      label.appendChild(document.createTextNode("未登录 · 仅保存在本机"));
+      desc.textContent = "登录后会把本机设置和指引进度上传到账号，换设备也能恢复。";
+      dot.className = "sync-dot off";
+    } else if (sync.error) {
+      label.appendChild(document.createTextNode("已登录 · 等待同步"));
+      desc.textContent = sync.error;
+      dot.className = "sync-dot warn";
+    } else {
+      label.appendChild(document.createTextNode("已登录 · 跟随账号"));
+      desc.textContent = "修改会自动保存到账号，换设备登录后自动恢复。";
+      dot.className = "sync-dot on";
+    }
+    text.append(label, desc);
+
+    const actions = h("div", "settings-actions");
+    if (!sync.loggedIn) {
+      const go = h("button", "link-btn", "去登录");
+      go.type = "button";
+      go.addEventListener("click", () => { location.href = "auth.html"; });
+      actions.appendChild(go);
+    } else if (sync.error) {
+      const retry = h("button", "link-btn", "重试");
+      retry.type = "button";
+      retry.addEventListener("click", () => syncPrefs());
+      actions.appendChild(retry);
+    }
+    row.append(text, actions);
+    return row;
+  }
+
+  function rerenderIfOpen() {
+    if (overlay && !overlay.classList.contains("hidden")) render();
+  }
+
   function render() {
     if (!bodyEl) return;
     const keepScroll = bodyEl.scrollTop;
     bodyEl.textContent = "";
     const guide = state.guide;
 
+    // 账号同步状态：让“设置到底跟不跟账号”一眼可见
+    const g0 = group("账号", "设置与指引进度会存到账号，换设备登录后自动恢复");
+    g0.appendChild(syncRow());
+    bodyEl.appendChild(g0);
+
     // 通用
     const g1 = group("通用", "音效、动效与操作手感");
     g1.append(
-      switchRow("sound", "游戏音效", "落子、出牌与胜负提示音"),
+      switchRow("sound", "游戏音效", "落子、出牌与胜负提示音；手机静音或震动模式可能屏蔽网页声音"),
       rangeRow("volume", "音量", "70% 为默认音量", !state.sound),
       segmentRow("motion", "动画效果", "减弱后关闭大部分过渡与胜利动画", [["full", "完整"], ["reduced", "减弱"]]),
       switchRow("tapConfirm", "触屏二次确认", "手机上同一格点两次才落子，防止误触；桌面鼠标不受影响")
     );
+    g1.append(actionRow("试听音效", "播放一次落子声，用来确认手机没有静音", [
+      {
+        text: "播放",
+        onClick: () => {
+          if (!window.MiniArcadeSound) return;
+          MiniArcadeSound.unlock();
+          MiniArcadeSound.stone(1);
+        }
+      }
+    ]));
     bodyEl.appendChild(g1);
 
     // 游戏
@@ -387,7 +501,10 @@ const MiniArcadeSettings = (() => {
 
     const head = h("header", "settings-head");
     const titleBox = h("div", "settings-title");
-    titleBox.append(h("h2", null, "设置"), h("p", null, "偏好保存在本机浏览器，换设备不会同步"));
+    titleBox.append(
+      h("h2", null, "设置"),
+      h("p", null, "登录后自动跟随账号；未登录时只保存在本机")
+    );
     const closeBtn = h("button", "sheet-close", "✕");
     closeBtn.type = "button";
     closeBtn.setAttribute("aria-label", "关闭设置");
@@ -457,12 +574,21 @@ const MiniArcadeSettings = (() => {
     syncPrefs();
   });
 
+  // 切回标签页时补一次同步：在另一台设备改过设置，回来就能看到
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (localDirty || isDirty()) return;          // 本机有未上传改动时不覆盖
+    if (Date.now() - sync.lastSyncAt < 30000) return;
+    syncPrefs();
+  });
+
   // 关页面前把没发出去的改动尽量送达
   window.addEventListener("pagehide", flushPrefs);
 
   return {
     DEFAULTS, get, set, reset, subscribe, apply,
-    soundScale, tapConfirm, open, close, pushPrefs,
+    soundScale, tapConfirm, open, close, pushPrefs, syncPrefs,
+    syncInfo: () => ({ loggedIn: sync.loggedIn, busy: sync.busy, error: sync.error, dirty: isDirty() }),
     isOpen: () => !!overlay && !overlay.classList.contains("hidden")
   };
 })();
