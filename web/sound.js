@@ -1,89 +1,79 @@
 // ===== 统一音效 =====
 // 用 Web Audio 现场合成，不依赖外部音频文件。
-// 音量与开关统一由 settings.js 的 soundScale() 控制（返回 0 即静音），
-// 三款游戏 + 回放共用同一份实现，避免每个页面各抄一遍振荡器代码。
+// 音量与开关统一由 settings.js 的 soundScale() 控制（返回 0 即静音）。
+//
+// 移动端要点（踩过的坑）：
+//  1. AudioContext 的创建 / resume / 首次发声必须在用户手势的“同步调用栈”里，
+//     中间不能 await，也不能放进 .then() 里，否则 iOS 会直接忽略。
+//  2. iOS 17+ 可用 navigator.audioSession.type = "playback" 绕过侧边静音拨片。
+//  3. 如果 Web Audio 仍被挂起（部分 App 内置浏览器），降级到 <audio> 播放
+//     运行时生成的 WAV，保证至少能听到声音。
 const MiniArcadeSound = (() => {
   let audioCtx = null;
   let unlocked = false;
+  let fbEl = null;
+  const FB = {};          // 兼容模式 WAV 缓存：kind -> dataURI
+  let lastState = "none";
+
+  function setAudioSession() {
+    try {
+      // iOS 17+ Safari：让网页音频走播放通道，不被静音拨片掐断
+      if (navigator.audioSession) navigator.audioSession.type = "playback";
+    } catch (e) { /* 不支持就算了 */ }
+  }
 
   function audio() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    if (!audioCtx) audioCtx = new AC();
+    if (!audioCtx) {
+      try { audioCtx = new AC(); } catch (e) { audioCtx = null; }
+    }
     return audioCtx;
   }
 
-  // iOS / 安卓浏览器要求音频在用户手势里解锁；解锁时播一段 1 帧静音，
-  // 之后即使 AudioContext 曾被挂起，也能恢复播放。
+  // 必须在手势里同步调用：创建/恢复上下文 + 同步播一帧静音完成解锁
   function unlock() {
     const ctx = audio();
-    if (!ctx) return;
-    const mark = () => {
-      if (unlocked) return;
-      unlocked = true;
-      try {
-        const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.connect(ctx.destination);
-        src.start(0);
-      } catch (e) { /* 忽略 */ }
-    };
+    if (!ctx) return false;
+    setAudioSession();
+    try {
+      const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch (e) { /* 忽略 */ }
     if (ctx.state === "suspended") {
-      const p = ctx.resume();
-      if (p && typeof p.then === "function") p.then(mark).catch(() => {});
-      else mark();
-    } else {
-      mark();
+      try { ctx.resume(); } catch (e) { /* 忽略 */ }
     }
+    unlocked = ctx.state === "running";
+    lastState = ctx.state;
+    return unlocked;
   }
-
-  // 播放前确保上下文是 running；挂起时等 resume 完成再排程，避免声音被吞掉
-  function withCtx(run) {
-    const ctx = audio();
-    if (!ctx) return;
-    if (ctx.state === "running") { run(ctx); return; }
-    const p = ctx.resume();
-    if (p && typeof p.then === "function") {
-      p.then(() => run(ctx)).catch(() => {});
-    } else {
-      run(ctx);
-    }
-  }
-
-  ["pointerdown", "touchstart", "keydown"].forEach((ev) => {
-    try { window.addEventListener(ev, unlock, { passive: true }); } catch (e) { /* 老浏览器 */ }
-  });
 
   function scale() {
     return window.MiniArcadeSettings ? MiniArcadeSettings.soundScale() : 1;
   }
 
-  function tone(freq, dur, type, gain, delay, slideTo) {
-    const vol = scale();
-    if (!vol) return;
-    withCtx((ctx) => {
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      const start = ctx.currentTime + (delay || 0);
-      osc.type = type || "sine";
-      osc.frequency.setValueAtTime(freq, start);
-      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start + dur * 0.65);
-      g.gain.setValueAtTime(0, start);
-      g.gain.linearRampToValueAtTime(gain * vol, start + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.001, start + dur);
-      osc.connect(g);
-      g.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + dur + 0.02);
-    });
+  // ===== Web Audio 合成 =====
+  function tone(ctx, freq, dur, type, gain, delay, slideTo, vol) {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    const start = ctx.currentTime + (delay || 0);
+    osc.type = type || "sine";
+    osc.frequency.setValueAtTime(freq, start);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start + dur * 0.65);
+    g.gain.setValueAtTime(0, start);
+    g.gain.linearRampToValueAtTime(gain * vol, start + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
   }
 
   // 纸牌摩擦声：短噪声 + 带通滤波，比纯正弦更像翻牌
-  function noise(dur, freq, q, gain, delay) {
-    const vol = scale();
-    if (!vol) return;
-    withCtx((ctx) => {
+  function noise(ctx, dur, freq, q, gain, delay, vol) {
     const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
     const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -106,65 +96,213 @@ const MiniArcadeSound = (() => {
     g.connect(ctx.destination);
     src.start(start);
     src.stop(start + dur + 0.02);
-    });
   }
 
-  function arpeggio(notes, type, gain, step, dur) {
-    notes.forEach((freq, i) => tone(freq, dur, type, gain, i * step));
+  function arp(ctx, notes, type, gain, step, dur, vol) {
+    notes.forEach((freq, i) => tone(ctx, freq, dur, type, gain, i * step, 0, vol));
   }
+
+  // ===== 兼容模式：运行时生成 WAV，用 <audio> 播放 =====
+  function wavData(notes, sr) {
+    const rate = sr || 22050;
+    const total = notes.reduce((n, x) => n + Math.max(1, Math.floor(rate * x.d)), 0);
+    const buf = new ArrayBuffer(44 + total * 2);
+    const view = new DataView(buf);
+    const str = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+    str(0, "RIFF");
+    view.setUint32(4, 36 + total * 2, true);
+    str(8, "WAVE");
+    str(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    str(36, "data");
+    view.setUint32(40, total * 2, true);
+    let off = 44;
+    for (const n of notes) {
+      const len = Math.max(1, Math.floor(rate * n.d));
+      for (let i = 0; i < len; i++) {
+        const t = i / rate;
+        const attack = Math.min(1, i / (rate * 0.004));
+        const env = attack * Math.exp(-t * (n.decay || 7));
+        const v = Math.sin(2 * Math.PI * n.f * t) * env * (n.vol || 0.6);
+        view.setInt16(off, Math.max(-1, Math.min(1, v)) * 32767, true);
+        off += 2;
+      }
+    }
+    const bytes = new Uint8Array(buf);
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    try { return "data:audio/wav;base64," + btoa(s); } catch (e) { return ""; }
+  }
+
+  const FB_NOTES = {
+    test: [{ f: 660, d: 0.28 }, { f: 880, d: 0.34 }],
+    stone: [{ f: 520, d: 0.09, decay: 11 }],
+    stone2: [{ f: 640, d: 0.085, decay: 11 }],
+    click: [{ f: 1300, d: 0.045, decay: 14 }],
+    card: [{ f: 1300, d: 0.045, decay: 14 }],
+    deal: [{ f: 1200, d: 0.05, decay: 12 }],
+    draw: [{ f: 900, d: 0.09, decay: 9 }],
+    shuffle: [{ f: 1100, d: 0.1, decay: 8 }],
+    skip: [{ f: 300, d: 0.12, decay: 6 }],
+    reverse: [{ f: 620, d: 0.09 }, { f: 880, d: 0.1 }],
+    penalty: [{ f: 320, d: 0.1 }, { f: 240, d: 0.14 }],
+    uno: [{ f: 880, d: 0.1 }, { f: 1120, d: 0.12 }],
+    catch: [{ f: 700, d: 0.06 }, { f: 560, d: 0.07 }],
+    join: [{ f: 520, d: 0.1 }],
+    leave: [{ f: 420, d: 0.1 }],
+    seat: [{ f: 900, d: 0.05, decay: 12 }],
+    host: [{ f: 660, d: 0.1 }, { f: 880, d: 0.12 }],
+    start: [{ f: 520, d: 0.1 }, { f: 660, d: 0.1 }, { f: 784, d: 0.14 }],
+    undo: [{ f: 500, d: 0.1 }],
+    win: [{ f: 523, d: 0.12 }, { f: 659, d: 0.12 }, { f: 784, d: 0.12 }, { f: 1046, d: 0.2 }],
+    lose: [{ f: 392, d: 0.14 }, { f: 311, d: 0.16 }],
+    resign: [{ f: 392, d: 0.14 }, { f: 311, d: 0.16 }]
+  };
+
+  function fallback(kind, vol) {
+    const key = FB_NOTES[kind] ? kind : "click";
+    if (!FB[key]) FB[key] = wavData(FB_NOTES[key]);
+    if (!FB[key]) return false;
+    try {
+      if (!fbEl) {
+        fbEl = new Audio();
+        fbEl.preload = "auto";
+        fbEl.setAttribute("playsinline", "");
+      }
+      if (fbEl.src !== FB[key]) fbEl.src = FB[key];
+      fbEl.volume = Math.min(1, Math.max(0.05, vol));
+      fbEl.currentTime = 0;
+      const p = fbEl.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 统一出口：优先 Web Audio；本次不可用就同步降级到 <audio>，保证“点了有反应”
+  function play(kind, fn) {
+    const vol = scale();
+    if (!vol) return;
+    const ctx = audio();
+    if (ctx) {
+      if (ctx.state === "suspended") {
+        try { ctx.resume(); } catch (e) { /* 忽略 */ }
+      }
+      lastState = ctx.state;
+      if (ctx.state === "running") {
+        try { fn(ctx, vol); return; } catch (e) { /* 落到兼容模式 */ }
+      }
+    }
+    fallback(kind, Math.min(1, vol));
+  }
+
+  // 首次手势解锁：pointerdown/touchstart/click 都在同步栈里
+  ["pointerdown", "touchstart", "touchend", "click", "keydown"].forEach((ev) => {
+    try { window.addEventListener(ev, unlock, { passive: true }); } catch (e) { /* 老浏览器 */ }
+  });
 
   return {
     unlock,
+
+    // 自检：返回真实状态；Web Audio 不可用时用兼容模式发声
+    test() {
+      unlock();
+      const ctx = audio();
+      const state = ctx ? ctx.state : "none";
+      lastState = state;
+      let viaFallback = false;
+      if (ctx && state === "running") {
+        try {
+          tone(ctx, 660, 0.32, "sine", 0.5, 0, 0, 1);
+          tone(ctx, 880, 0.4, "sine", 0.42, 0.2, 0, 1);
+        } catch (e) { /* 忽略 */ }
+      } else {
+        viaFallback = fallback("test", 0.9);
+      }
+      return {
+        supported: !!ctx,
+        state,
+        unlocked: !!unlocked,
+        fallback: viaFallback,
+        hasSession: !!navigator.audioSession
+      };
+    },
+
+    state() {
+      const ctx = audioCtx;
+      return {
+        supported: !!(window.AudioContext || window.webkitAudioContext),
+        state: ctx ? ctx.state : lastState,
+        unlocked,
+        hasSession: !!navigator.audioSession
+      };
+    },
+
     // 五子棋：黑子低沉、白子清脆
     stone(player) {
-      const base = player === 1 ? 190 : 280;
-      tone(base, 0.14, "sine", 0.28, 0, base * 0.55);
+      play(player === 2 ? "stone2" : "stone", (ctx, vol) => {
+        const base = player === 1 ? 190 : 280;
+        tone(ctx, base, 0.14, "sine", 0.28, 0, base * 0.55, vol);
+      });
     },
-    // 纸牌：翻牌 / 出牌
     flip() {
-      noise(0.055, 1800, 1.2, 0.16);
-      tone(620, 0.05, "triangle", 0.07, 0.015);
+      play("card", (ctx, vol) => {
+        noise(ctx, 0.055, 1800, 1.2, 0.16, 0, vol);
+        tone(ctx, 620, 0.05, "triangle", 0.07, 0.015, 0, vol);
+      });
     },
     card() { this.flip(); },
-    // 发牌：三下连续的牌面摩擦
     deal() {
-      noise(0.05, 1700, 1.2, 0.13, 0);
-      noise(0.05, 1900, 1.2, 0.12, 0.09);
-      noise(0.05, 1500, 1.2, 0.11, 0.18);
+      play("deal", (ctx, vol) => {
+        noise(ctx, 0.05, 1700, 1.2, 0.13, 0, vol);
+        noise(ctx, 0.05, 1900, 1.2, 0.12, 0.09, vol);
+        noise(ctx, 0.05, 1500, 1.2, 0.11, 0.18, vol);
+      });
     },
-    // 摸牌：牌从牌堆抽出的滑动声
     draw() {
-      noise(0.12, 900, 0.8, 0.12);
-      tone(300, 0.07, "sine", 0.06, 0.02);
+      play("draw", (ctx, vol) => {
+        noise(ctx, 0.12, 900, 0.8, 0.12, 0, vol);
+        tone(ctx, 300, 0.07, "sine", 0.06, 0.02, 0, vol);
+      });
     },
-    // 洗牌：几段更长的摩擦
     shuffle() {
-      noise(0.22, 1200, 0.6, 0.1, 0);
-      noise(0.2, 1500, 0.6, 0.09, 0.12);
-      noise(0.18, 1000, 0.6, 0.08, 0.24);
+      play("shuffle", (ctx, vol) => {
+        noise(ctx, 0.22, 1200, 0.6, 0.1, 0, vol);
+        noise(ctx, 0.2, 1500, 0.6, 0.09, 0.12, vol);
+        noise(ctx, 0.18, 1000, 0.6, 0.08, 0.24, vol);
+      });
     },
-    skip() { tone(180, 0.13, "sine", 0.2, 0, 120); },
+    skip() { play("skip", (ctx, vol) => tone(ctx, 180, 0.13, "sine", 0.2, 0, 120, vol)); },
     reverse() {
-      tone(420, 0.1, "triangle", 0.13, 0, 700);
-      tone(700, 0.1, "triangle", 0.11, 0.07, 420);
+      play("reverse", (ctx, vol) => {
+        tone(ctx, 420, 0.1, "triangle", 0.13, 0, 700, vol);
+        tone(ctx, 700, 0.1, "triangle", 0.11, 0.07, 420, vol);
+      });
     },
-    penalty() { arpeggio([330, 262, 196], "sine", 0.16, 0.09, 0.13); },
-    uno() { arpeggio([784, 1046], "triangle", 0.16, 0.09, 0.12); },
+    penalty() { play("penalty", (ctx, vol) => arp(ctx, [330, 262, 196], "sine", 0.16, 0.09, 0.13, vol)); },
+    uno() { play("uno", (ctx, vol) => arp(ctx, [784, 1046], "triangle", 0.16, 0.09, 0.12, vol)); },
     catch() {
-      tone(520, 0.05, "square", 0.1);
-      tone(410, 0.06, "square", 0.09, 0.07);
+      play("catch", (ctx, vol) => {
+        tone(ctx, 520, 0.05, "square", 0.1, 0, 0, vol);
+        tone(ctx, 410, 0.06, "square", 0.09, 0.07, 0, vol);
+      });
     },
-    // 房间与座位
-    join() { tone(440, 0.09, "sine", 0.1, 0, 540); },
-    leave() { tone(440, 0.11, "sine", 0.1, 0, 300); },
-    seat() { tone(620, 0.045, "triangle", 0.08); },
-    host() { arpeggio([659, 880], "triangle", 0.14, 0.1, 0.14); },
-    start() { arpeggio([392, 523, 659], "triangle", 0.15, 0.1, 0.16); },
-    undo() { tone(520, 0.13, "sine", 0.11, 0, 300); },
-    // 胜负
-    win() { arpeggio([523.25, 659.25, 783.99, 1046.5], "triangle", 0.18, 0.13, 0.28); },
-    resign() { arpeggio([392, 311, 262], "sine", 0.16, 0.14, 0.3); },
-    lose() { arpeggio([392, 311, 262], "sine", 0.12, 0.13, 0.2); }
+    join() { play("join", (ctx, vol) => tone(ctx, 440, 0.09, "sine", 0.1, 0, 540, vol)); },
+    leave() { play("leave", (ctx, vol) => tone(ctx, 440, 0.11, "sine", 0.1, 0, 300, vol)); },
+    seat() { play("seat", (ctx, vol) => tone(ctx, 620, 0.045, "triangle", 0.08, 0, 0, vol)); },
+    host() { play("host", (ctx, vol) => arp(ctx, [659, 880], "triangle", 0.14, 0.1, 0.14, vol)); },
+    start() { play("start", (ctx, vol) => arp(ctx, [392, 523, 659], "triangle", 0.15, 0.1, 0.16, vol)); },
+    undo() { play("undo", (ctx, vol) => tone(ctx, 520, 0.13, "sine", 0.11, 0, 300, vol)); },
+    win() { play("win", (ctx, vol) => arp(ctx, [523.25, 659.25, 783.99, 1046.5], "triangle", 0.18, 0.13, 0.28, vol)); },
+    resign() { play("resign", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.16, 0.14, 0.3, vol)); },
+    lose() { play("lose", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.12, 0.13, 0.2, vol)); }
   };
 })();
 

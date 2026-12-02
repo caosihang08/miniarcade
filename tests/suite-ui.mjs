@@ -179,9 +179,14 @@ export default async function run() {
     .filter((f) => read(path.join("web", f)).includes("createOscillator"));
   check("音效实现没有重复拷贝", dupAudio.length === 0, dupAudio.join(","));
   const soundSrc = read("web/sound.js");
-  check("音效在首次手势时解锁并等待上下文恢复",
+  check("音效在首次手势里同步解锁（不 await）",
     soundSrc.includes("function unlock") && soundSrc.includes("pointerdown")
-    && soundSrc.includes("function withCtx") && soundSrc.includes("ctx.resume()"));
+    && soundSrc.includes("src.start(0)") && soundSrc.includes("ctx.resume()")
+    && !soundSrc.includes("await ctx.resume()") && !soundSrc.includes("resume().then(() => run"));
+  check("音效设置 iOS 播放通道并带 <audio> 兜底",
+    soundSrc.includes("navigator.audioSession") && soundSrc.includes("\"playback\"")
+    && soundSrc.includes("function wavData") && soundSrc.includes("new Audio()"));
+  check("设置面板提供音效自检", settingsSrc.includes("播放测试音") && settingsSrc.includes("MiniArcadeSound.test()"));
 
   // 12) 座位 / 看牌 / 回放的结构接入
   const seatPages = ["multiplayer.html", "uno.html", "replay.html"];

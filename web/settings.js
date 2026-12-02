@@ -389,6 +389,48 @@ const MiniArcadeSettings = (() => {
     return row;
   }
 
+  // 音效自检：显示真实 AudioContext 状态，并用兼容模式兜底发声
+  function audioTestRow() {
+    const row = h("div", "settings-row settings-row-stack");
+    const head = h("div", "settings-row-head");
+    const text = h("div", "settings-text");
+    text.append(
+      h("span", "settings-label", "音效自检"),
+      h("span", "settings-desc", "播放一段测试音，确认手机没有静音或浏览器拦截")
+    );
+    const btn = h("button", "btn btn-ghost btn-small", "播放测试音");
+    btn.type = "button";
+    const status = h("p", "audio-status");
+
+    const describe = (r) => {
+      if (!r) return "音效模块未加载";
+      if (r.state === "running") {
+        return "Web Audio 正常（running）。若仍听不到，请检查侧边静音键与媒体音量。";
+      }
+      if (r.state === "suspended") {
+        return "浏览器把音频挂起了，已用兼容模式播放；请再点一次，或检查静音键。";
+      }
+      if (r.state === "none") return "当前浏览器不支持 Web Audio，已用兼容模式播放。";
+      return "音频状态：" + r.state;
+    };
+
+    const cur = window.MiniArcadeSound ? MiniArcadeSound.state() : null;
+    const label = { running: "running（正常）", suspended: "suspended（被挂起）", closed: "closed", none: "未初始化" };
+    status.textContent = cur
+      ? `当前状态：${label[cur.state] || cur.state}${cur.unlocked ? " · 已解锁" : ""}`
+      : "当前状态：音效模块未加载";
+
+    btn.addEventListener("click", () => {
+      if (!window.MiniArcadeSound) { status.textContent = "音效模块未加载"; return; }
+      const r = MiniArcadeSound.test();
+      status.textContent = describe(r);
+    });
+
+    head.append(text, btn);
+    row.append(head, status);
+    return row;
+  }
+
   function rerenderIfOpen() {
     if (overlay && !overlay.classList.contains("hidden")) render();
   }
@@ -412,16 +454,7 @@ const MiniArcadeSettings = (() => {
       segmentRow("motion", "动画效果", "减弱后关闭大部分过渡与胜利动画", [["full", "完整"], ["reduced", "减弱"]]),
       switchRow("tapConfirm", "触屏二次确认", "手机上同一格点两次才落子，防止误触；桌面鼠标不受影响")
     );
-    g1.append(actionRow("试听音效", "播放一次落子声，用来确认手机没有静音", [
-      {
-        text: "播放",
-        onClick: () => {
-          if (!window.MiniArcadeSound) return;
-          MiniArcadeSound.unlock();
-          MiniArcadeSound.stone(1);
-        }
-      }
-    ]));
+    g1.append(audioTestRow());
     bodyEl.appendChild(g1);
 
     // 游戏
