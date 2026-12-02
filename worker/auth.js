@@ -1,0 +1,113 @@
+// 账号认证工具：全部基于 Web Crypto（Cloudflare Workers 环境）
+// 密码绝不明文存储：PBKDF2 + 随机盐，只存哈希
+const PBKDF2_ITERATIONS = 100000; // 兼顾安全性与 Workers 免费层 CPU 限额
+const SESSION_DAYS = 30;
+const COOKIE_NAME = "ma_session";
+
+function toHex(buf) {
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function fromHex(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
+}
+function randomHex(byteLen) {
+  const bytes = new Uint8Array(byteLen);
+  crypto.getRandomValues(bytes);
+  return toHex(bytes.buffer);
+}
+
+// SHA-256 摘要（用于 token、恢复码的哈希）
+async function sha256(text) {
+  const data = new TextEncoder().encode(text);
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return toHex(hash);
+}
+
+// PBKDF2 派生：相同密码 + 相同盐 → 相同哈希
+async function derive(password, saltHex) {
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: fromHex(saltHex), iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
+    key, 256
+  );
+  return toHex(bits);
+}
+
+// 常数时间比较，避免时序攻击（这里两个串等长）
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function hashPassword(password, saltHex) { return derive(password, saltHex); }
+async function hashRecovery(code) { return sha256("recovery:" + code); }
+async function hashToken(token) { return sha256("session:" + token); }
+
+// 校验注册/登录输入
+function validateUsername(u) {
+  return typeof u === "string" && /^[a-zA-Z0-9_]{3,20}$/.test(u);
+}
+function validatePassword(p) {
+  return typeof p === "string" && p.length >= 6 && p.length <= 64;
+}
+function validateDisplayName(n) {
+  return typeof n === "string" && n.trim().length >= 1 && n.trim().length <= 12;
+}
+
+// 从 Cookie 头里取会话 token
+function getSessionToken(request) {
+  const raw = request.headers.get("Cookie") || "";
+  for (const part of raw.split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === COOKIE_NAME) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
+// 生成会话 Cookie（HttpOnly 防 XSS 读取，SameSite=Lax 防 CSRF）
+function sessionCookie(token, maxAgeSeconds) {
+  return `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+}
+function clearCookie() {
+  return `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
+}
+
+// 解析当前登录用户；无有效会话返回 null
+async function getCurrentUser(request, env) {
+  const token = getSessionToken(request);
+  if (!token) return null;
+  const row = await env.DB.prepare(
+    "SELECT s.user_id, s.expires_at, u.username, u.display_name FROM sessions s JOIN users u ON u.user_id = s.user_id WHERE s.token_hash = ?"
+  ).bind(await hashToken(token)).first();
+  if (!row || row.expires_at < Date.now()) return null;
+  return { userId: row.user_id, username: row.username, displayName: row.display_name };
+}
+
+// 创建会话并写入 D1
+async function createSession(env, userId) {
+  const token = randomHex(32);
+  const expiresAt = Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000;
+  await env.DB.prepare(
+    "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)"
+  ).bind(await hashToken(token), userId, expiresAt).run();
+  return { token, maxAge: SESSION_DAYS * 24 * 60 * 60 };
+}
+
+// 清理过期会话（登录/注册时顺带做，避免表无限增长）
+async function cleanExpiredSessions(env) {
+  await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(Date.now()).run();
+}
+
+export {
+  randomHex, sha256, derive, safeEqual,
+  hashPassword, hashRecovery, hashToken,
+  validateUsername, validatePassword, validateDisplayName,
+  getSessionToken, sessionCookie, clearCookie,
+  getCurrentUser, createSession, cleanExpiredSessions
+};

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 登录</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app auth-app">
+    <nav class="top-nav">
+      <a href="index.html" class="back-link">← 返回首页</a>
+      <span class="nav-brand">MiniArcade</span>
+    </nav>
+
+    <h1 class="auth-title">账号</h1>
+    <p class="auth-sub">登录后战绩归到你的账号，换浏览器也不会丢</p>
+
+    <div class="auth-card">
+      <!-- 三个页签 -->
+      <div class="auth-tabs">
+        <button class="auth-tab active" data-tab="login">登录</button>
+        <button class="auth-tab" data-tab="register">注册</button>
+        <button class="auth-tab" data-tab="recover">忘记密码</button>
+      </div>
+
+      <!-- 登录 -->
+      <form id="loginForm" class="auth-form">
+        <label class="field-label">账号</label>
+        <input id="loginUsername" class="field-input" type="text" autocomplete="username" placeholder="3-20 位字母数字下划线" required>
+        <label class="field-label">密码</label>
+        <input id="loginPassword" class="field-input" type="password" autocomplete="current-password" placeholder="密码" required>
+        <button type="submit" class="btn auth-submit">登录</button>
+      </form>
+
+      <!-- 注册 -->
+      <form id="registerForm" class="auth-form hidden">
+        <label class="field-label">账号（用于登录，不可重复）</label>
+        <input id="regUsername" class="field-input" type="text" autocomplete="username" placeholder="字母、数字、下划线" required>
+        <label class="field-label">昵称（游戏里显示）</label>
+        <input id="regDisplayName" class="field-input" type="text" placeholder="最多 12 字" required>
+        <label class="field-label">密码</label>
+        <input id="regPassword" class="field-input" type="password" autocomplete="new-password" placeholder="至少 6 位" required>
+        <button type="submit" class="btn auth-submit">注册并登录</button>
+      </form>
+
+      <!-- 忘记密码 -->
+      <form id="recoverForm" class="auth-form hidden">
+        <label class="field-label">账号</label>
+        <input id="recUsername" class="field-input" type="text" placeholder="你的账号" required>
+        <label class="field-label">恢复码</label>
+        <input id="recCode" class="field-input" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" required>
+        <label class="field-label">新密码</label>
+        <input id="recPassword" class="field-input" type="password" autocomplete="new-password" placeholder="至少 6 位" required>
+        <button type="submit" class="btn auth-submit">重置密码</button>
+      </form>
+
+      <p id="authMsg" class="auth-msg"></p>
+    </div>
+
+    <!-- 恢复码展示（注册/重置后） -->
+    <div id="recoveryBox" class="recovery-box hidden">
+      <h2>请保存你的恢复码</h2>
+      <p class="recovery-warn">它只显示这一次。忘记密码时靠它重置，服务器不保存原文，之后无法再次查看。</p>
+      <div id="recoveryCode" class="recovery-code"></div>
+      <button id="copyRecoveryBtn" class="btn btn-ghost">复制恢复码</button>
+      <p id="recoverySaved" class="recovery-hint">抄下来或存到备忘录后，再继续。</p>
+      <button id="continueBtn" class="btn auth-submit">我已保存，进入网站</button>
+    </div>
+  </div>
+  <script src="auth.js"></script>
+</body>
+</html>

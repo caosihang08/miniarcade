@@ -1,0 +1,108 @@
+// ===== 登录 / 注册 / 找回密码 =====
+const tabs = document.querySelectorAll(".auth-tab");
+const forms = {
+  login: document.getElementById("loginForm"),
+  register: document.getElementById("registerForm"),
+  recover: document.getElementById("recoverForm")
+};
+const authMsg = document.getElementById("authMsg");
+const authCard = document.querySelector(".auth-card");
+const recoveryBox = document.getElementById("recoveryBox");
+const recoveryCodeEl = document.getElementById("recoveryCode");
+const copyRecoveryBtn = document.getElementById("copyRecoveryBtn");
+const continueBtn = document.getElementById("continueBtn");
+
+// 支持 ?next=xxx 指定登录后去哪
+const nextUrl = new URLSearchParams(location.search).get("next") || "index.html";
+
+// 已登录则直接进入
+(async function checkAlreadyLoggedIn() {
+  try {
+    const res = await fetch("/api/me");
+    const data = await res.json();
+    if (data.user) location.replace(nextUrl);
+  } catch (e) { /* 忽略 */ }
+})();
+
+// 页签切换
+tabs.forEach(tab => {
+  tab.addEventListener("click", () => {
+    tabs.forEach(t => t.classList.toggle("active", t === tab));
+    Object.entries(forms).forEach(([k, f]) => f.classList.toggle("hidden", k !== tab.dataset.tab));
+    authMsg.textContent = "";
+  });
+});
+
+function showError(text) {
+  authMsg.textContent = text;
+  authMsg.className = "auth-msg auth-msg-error";
+}
+function showOk(text) {
+  authMsg.textContent = text;
+  authMsg.className = "auth-msg auth-msg-ok";
+}
+
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, data };
+}
+
+// 展示恢复码（只显示一次）
+function showRecovery(code) {
+  authCard.classList.add("hidden");
+  recoveryBox.classList.remove("hidden");
+  recoveryCodeEl.textContent = code;
+  copyRecoveryBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      copyRecoveryBtn.textContent = "已复制 ✓";
+      setTimeout(() => { copyRecoveryBtn.textContent = "复制恢复码"; }, 1500);
+    } catch (e) {
+      showError("复制失败，请手动抄写");
+    }
+  };
+  continueBtn.onclick = () => location.href = nextUrl;
+}
+
+// 登录
+forms.login.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showOk("正在登录…");
+  const { ok, data } = await post("/api/login", {
+    username: document.getElementById("loginUsername").value.trim(),
+    password: document.getElementById("loginPassword").value
+  });
+  if (!ok) return showError(data.error || "登录失败");
+  location.href = nextUrl;
+});
+
+// 注册
+forms.register.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showOk("正在创建账号…");
+  const { ok, data } = await post("/api/register", {
+    username: document.getElementById("regUsername").value.trim(),
+    displayName: document.getElementById("regDisplayName").value.trim(),
+    password: document.getElementById("regPassword").value
+  });
+  if (!ok) return showError(data.error || "注册失败");
+  showRecovery(data.recoveryCode);
+});
+
+// 找回密码
+forms.recover.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showOk("正在验证…");
+  const { ok, data } = await post("/api/recover", {
+    username: document.getElementById("recUsername").value.trim(),
+    recoveryCode: document.getElementById("recCode").value.trim(),
+    newPassword: document.getElementById("recPassword").value
+  });
+  if (!ok) return showError(data.error || "重置失败");
+  showRecovery(data.recoveryCode);
+});

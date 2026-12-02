@@ -16,6 +16,10 @@ const noticeEl = document.getElementById("notice");
 const playersBar = document.getElementById("playersBar");
 const boardEl = document.getElementById("board");
 const restartBtn = document.getElementById("restart");
+const restartBar = document.getElementById("restartBar");
+const restartText = document.getElementById("restartText");
+const acceptRestartBtn = document.getElementById("acceptRestartBtn");
+const declineRestartBtn = document.getElementById("declineRestartBtn");
 const soundToggleBtn = document.getElementById("soundToggle");
 const leaveBtn = document.getElementById("leaveBtn");
 const blackNameEl = document.getElementById("blackName");
@@ -25,17 +29,48 @@ const whiteMovesEl = document.getElementById("whiteMoves");
 const panelBlack = document.getElementById("panelBlack");
 const panelWhite = document.getElementById("panelWhite");
 
+// ===== 身份：由服务端会话 Cookie 决定，不再使用浏览器本地 ID =====
+// 进页面先检查登录，未登录直接跳登录页（强制登录）
+let currentUser = null;
+async function requireLogin() {
+  try {
+    const res = await fetch("/api/me");
+    const data = await res.json();
+    if (!data.user) {
+      location.replace("auth.html?next=" + encodeURIComponent("multiplayer.html" + location.search));
+      return false;
+    }
+    currentUser = data.user;
+    nameInput.value = data.user.displayName;
+    nameInput.disabled = true; // 昵称来自账号，不能在这里改
+    return true;
+  } catch (e) {
+    lobbyMsg.textContent = "无法确认登录状态，请刷新重试";
+    return false;
+  }
+}
+
 // 游戏状态
 let board = [];
-let myPlayer = 0;      // 我的身份：1黑 2白 0观众
+let myPlayer = 0;
+let phase = "waiting";
 let currentPlayer = 1;
 let winner = 0;
 let winLine = [];
 let lastMove = null;
+let restartRequestedBy = 0;
 let soundOn = true;
 let ws = null;
 
-// ===== 音效（与单机版相同）=====
+// 连接上下文（重连要用）
+let currentRoom = "";
+let currentName = "";
+let manualLeave = false;
+let wasKicked = false;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+
+// ===== 音效 =====
 let audioCtx = null;
 function getAudioCtx() {
   if (!audioCtx) {
@@ -76,99 +111,156 @@ function playWinSound() {
   });
 }
 
-// ===== 生成 4 位房间号 =====
-function randomRoom() {
-  return String(Math.floor(1000 + Math.random() * 9000));
-}
-
 // ===== 连接房间 =====
-function connect(roomId) {
-  const name = (nameInput.value || "玩家").trim().slice(0, 12);
+function connect(roomId, name) {
+  currentRoom = roomId;
+  currentName = name;
+  manualLeave = false;
+  wasKicked = false;
+  if (ws) { try { ws.close(); } catch (e) {} }
+
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&name=${encodeURIComponent(name)}`;
+  // 身份由 Cookie 携带，URL 只带房间号
+  const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}`;
 
   ws = new WebSocket(url);
 
   ws.onopen = () => {
+    reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
     roomLabel.textContent = roomId;
-    statusEl.textContent = "已连接，等待对手…";
+    statusEl.textContent = "已连接";
   };
 
   ws.onmessage = (event) => {
-    const data = JSON.parse(event.data);
+    let data;
+    try { data = JSON.parse(event.data); } catch (e) { return; }
     handleMessage(data);
   };
 
   ws.onclose = () => {
-    statusEl.textContent = "连接已断开";
+    if (manualLeave || wasKicked) return;
+    statusEl.textContent = "连接断开，正在重连…";
+    scheduleReconnect();
   };
 
   ws.onerror = () => {
+    if (!gameRoom.classList.contains("hidden")) return; // 已在房间内，交给 onclose 重连
     lobbyMsg.textContent = "连接失败，请重试";
-    lobby.classList.remove("hidden");
-    gameRoom.classList.add("hidden");
   };
+}
+
+// 断线自动重连（最多 10 次，指数退避，覆盖 60 秒座位宽限期）
+function scheduleReconnect() {
+  if (manualLeave || reconnectTimer) return;
+  if (reconnectAttempts >= 10) {
+    statusEl.textContent = "重连失败，请返回大厅重新加入";
+    return;
+  }
+  const delay = Math.min(1000 * Math.pow(1.4, reconnectAttempts), 6000);
+  reconnectAttempts++;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect(currentRoom, currentName);
+  }, delay);
 }
 
 // ===== 处理服务器消息 =====
 function handleMessage(data) {
-  if (data.type === "welcome") {
-    myPlayer = data.player;
-    board = data.board;
-    currentPlayer = data.currentPlayer;
-    winner = data.winner;
-    updateStatus();
-    updatePlayers(data.players);
-    drawBoard();
-    if (myPlayer === 0) {
-      statusEl.textContent = "房间已满，你在观战";
-    } else if (data.players.length < 2) {
-      statusEl.textContent = "等待对手加入…（把房间号发给朋友）";
-    }
-  } else if (data.type === "move") {
-    board = data.board;
-    currentPlayer = data.currentPlayer;
-    winner = data.winner;
-    winLine = data.winLine || [];
-    lastMove = { row: data.row, col: data.col };
-    playStoneSound(data.player);
-    updateStatus();
-    drawBoard();
-    if (winner) playWinSound();
-  } else if (data.type === "restart") {
-    board = data.board;
-    currentPlayer = data.currentPlayer;
-    winner = data.winner;
-    winLine = [];
-    lastMove = null;
-    updateStatus();
-    drawBoard();
-  } else if (data.type === "system") {
-    showNotice(data.text, "info");
-  } else if (data.type === "players") {
-    updatePlayers(data.players);
-  } else if (data.type === "error") {
-    showNotice(data.text, "error");
+  switch (data.type) {
+    case "welcome":
+      myPlayer = data.player;
+      applySnapshot(data);
+      break;
+    case "state":
+      applySnapshot(data);
+      break;
+    case "move":
+      board = data.board;
+      currentPlayer = data.currentPlayer;
+      lastMove = { row: data.row, col: data.col };
+      playStoneSound(data.player);
+      updateStatus();
+      drawBoard();
+      break;
+    case "result":
+      winner = data.winner;
+      winLine = data.winLine || [];
+      phase = "finished";
+      updateStatus();
+      drawBoard();
+      if (winner !== 3) playWinSound();
+      updateRestartUI();
+      break;
+    case "restartRequested":
+      restartRequestedBy = data.by;
+      showNotice(data.text, "info");
+      updateRestartUI();
+      break;
+    case "restartDeclined":
+      restartRequestedBy = 0;
+      showNotice(data.text, "info");
+      updateRestartUI();
+      break;
+    case "kicked":
+      // 被新窗口顶下线：禁止自动重连，避免两边互相顶
+      wasKicked = true;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      gameRoom.classList.add("hidden");
+      lobby.classList.remove("hidden");
+      lobbyMsg.textContent = data.text + "（如需继续，请重新加入房间）";
+      break;
+    case "opponentLeft":
+      showNotice(data.text, "info");
+      break;
+    case "system":
+      showNotice(data.text, "info");
+      break;
+    case "players":
+      updatePlayers(data.players);
+      break;
+    case "error":
+      showNotice(data.text, "error");
+      break;
   }
 }
 
-// 更新玩家名字显示
+// 应用服务器下发的完整状态快照
+function applySnapshot(data) {
+  board = data.board;
+  phase = data.phase;
+  currentPlayer = data.currentPlayer;
+  winner = data.winner;
+  winLine = data.winLine || [];
+  restartRequestedBy = data.restartRequestedBy || 0;
+  if (data.players) updatePlayers(data.players);
+  updateStatus();
+  drawBoard();
+  updateRestartUI();
+}
+
+// 更新玩家名字与在线状态
 function updatePlayers(players) {
   const black = players.find(p => p.player === 1);
   const white = players.find(p => p.player === 2);
-  blackNameEl.textContent = black ? black.name : "黑方（等待）";
-  whiteNameEl.textContent = white ? white.name : "白方（等待）";
+  blackNameEl.textContent = black ? black.name + (black.connected === false ? "（掉线）" : "") : "黑方（等待）";
+  whiteNameEl.textContent = white ? white.name + (white.connected === false ? "（掉线）" : "") : "白方（等待）";
   playersBar.textContent = players.map(p =>
-    `${p.player === 1 ? "黑" : p.player === 2 ? "白" : "观"}: ${p.name}`
+    `${p.player === 1 ? "黑" : p.player === 2 ? "白" : "观"}: ${p.name}${p.connected === false ? "（掉线）" : ""}`
   ).join("  ·  ");
 }
 
-// 更新状态栏
+// 状态栏：按阶段区分，长期提示不被报错覆盖
 function updateStatus() {
-  if (winner) {
-    statusEl.textContent = (winner === 1 ? "黑棋" : "白棋") + " 获胜！";
+  if (phase === "finished") {
+    if (winner === 3) statusEl.textContent = "本局平局";
+    else statusEl.textContent = (winner === 1 ? "黑棋" : "白棋") + " 获胜！";
+    return;
+  }
+  if (phase === "waiting") {
+    statusEl.textContent = "等待对手加入…（把房间号发给朋友）";
     return;
   }
   if (myPlayer === 0) {
@@ -178,6 +270,21 @@ function updateStatus() {
   } else {
     statusEl.textContent = "等待对手落子…";
   }
+}
+
+// 重开按钮与请求条
+function updateRestartUI() {
+  const finished = phase === "finished";
+  restartBtn.classList.toggle("hidden", !finished);
+  // 我发起的请求：等待对方；对方发起的请求：显示同意/拒绝
+  const pendingFromOther = finished && restartRequestedBy && restartRequestedBy !== myPlayer && myPlayer !== 0;
+  restartBar.classList.toggle("hidden", !pendingFromOther);
+  if (pendingFromOther) {
+    const names = playersBar.textContent;
+    restartText.textContent = "对方请求再来一局";
+  }
+  restartBtn.textContent = restartRequestedBy === myPlayer ? "已请求，等待对方…" : "请求再来一局";
+  restartBtn.disabled = !!restartRequestedBy;
 }
 
 // 画棋盘
@@ -202,45 +309,68 @@ function drawBoard() {
   }
   blackMovesEl.textContent = blackCount;
   whiteMovesEl.textContent = whiteCount;
-  panelBlack.classList.toggle("active", !winner && currentPlayer === 1);
-  panelWhite.classList.toggle("active", !winner && currentPlayer === 2);
+  panelBlack.classList.toggle("active", phase === "playing" && currentPlayer === 1);
+  panelWhite.classList.toggle("active", phase === "playing" && currentPlayer === 2);
 }
 
-// 落子：发给服务器（服务器权威判定，这里不自己判断）
+// 落子：发给服务器（服务器权威判定）
 function sendMove(row, col) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  if (winner) return;
-  if (myPlayer === 0) { showToast("观战模式下不能落子"); return; }
-  if (currentPlayer !== myPlayer) { showToast("还没轮到你"); return; }
+  if (phase !== "playing") return;
+  if (myPlayer === 0) { showNotice("观战模式下不能落子", "error"); return; }
+  if (currentPlayer !== myPlayer) { showNotice("还没轮到你", "error"); return; }
   if (board[row][col] !== 0) return;
   ws.send(JSON.stringify({ type: "move", row, col }));
 }
 
-// 独立提示条：不覆盖状态栏（状态栏长期显示"轮到你/等待对手"）
-// type: "error" 红色醒目 / "info" 蓝色中性
+// 独立提示条：不覆盖状态栏
 let noticeTimer = null;
 function showNotice(text, type = "error") {
   noticeEl.textContent = text;
   noticeEl.className = "notice " + (type === "error" ? "notice-error" : "notice-info");
   clearTimeout(noticeTimer);
-  // 报错显示更久（4秒），系统消息 3 秒
   noticeTimer = setTimeout(() => {
     noticeEl.classList.add("hidden");
   }, type === "error" ? 4000 : 3000);
 }
-// 保留 showToast 别名，兼容之前的调用
-function showToast(text) { showNotice(text, "error"); }
 
 // ===== 按钮事件 =====
-createBtn.addEventListener("click", () => {
-  const room = randomRoom();
-  connect(room);
+createBtn.addEventListener("click", async () => {
+  if (!currentUser) return;
+  const name = currentUser.displayName;
+  createBtn.disabled = true;
+  lobbyMsg.textContent = "正在分配房间号…";
+  try {
+    const res = await fetch("/api/room/new");
+    const data = await res.json();
+    if (!data.room) throw new Error(data.error || "分配失败");
+    lobbyMsg.textContent = "";
+    connect(data.room, name);
+  } catch (e) {
+    lobbyMsg.textContent = "创建房间失败：" + e.message;
+  } finally {
+    createBtn.disabled = false;
+  }
 });
 
-joinBtn.addEventListener("click", () => {
+joinBtn.addEventListener("click", async () => {
+  if (!currentUser) return;
   const room = roomInput.value.trim();
-  if (!room) { lobbyMsg.textContent = "请输入房间号"; return; }
-  connect(room);
+  const name = currentUser.displayName;
+  if (!/^\d{6}$/.test(room)) { lobbyMsg.textContent = "请输入 6 位房间号"; return; }
+  joinBtn.disabled = true;
+  lobbyMsg.textContent = "正在检查房间…";
+  try {
+    const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
+    const data = await res.json();
+    if (!data.exists) { lobbyMsg.textContent = "房间不存在，请检查房间号"; return; }
+    lobbyMsg.textContent = "";
+    connect(room, name);
+  } catch (e) {
+    lobbyMsg.textContent = "检查房间失败：" + e.message;
+  } finally {
+    joinBtn.disabled = false;
+  }
 });
 
 copyRoomBtn.addEventListener("click", async () => {
@@ -250,13 +380,23 @@ copyRoomBtn.addEventListener("click", async () => {
     copyRoomBtn.textContent = "已复制 ✓";
     setTimeout(() => { copyRoomBtn.textContent = "复制房间号"; }, 1500);
   } catch (e) {
-    showToast("房间号: " + room);
+    showNotice("房间号: " + room, "info");
   }
 });
 
 restartBtn.addEventListener("click", () => {
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: "restart" }));
+    ws.send(JSON.stringify({ type: "restartRequest" }));
+  }
+});
+acceptRestartBtn.addEventListener("click", () => {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "restartAccept" }));
+  }
+});
+declineRestartBtn.addEventListener("click", () => {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "restartDecline" }));
   }
 });
 
@@ -266,14 +406,20 @@ soundToggleBtn.addEventListener("click", () => {
 });
 
 leaveBtn.addEventListener("click", () => {
+  manualLeave = true;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
   if (ws) ws.close();
   gameRoom.classList.add("hidden");
   lobby.classList.remove("hidden");
   lobbyMsg.textContent = "已离开房间";
 });
 
-// URL 带 ?room=xxxx 时自动填入
+// URL 带 ?room=xxxxxx 时自动填入（邀请链接用）
 const params = new URLSearchParams(location.search);
 if (params.get("room")) {
   roomInput.value = params.get("room");
 }
+
+// 页面加载：先确认已登录
+requireLogin();

@@ -19,8 +19,8 @@
       <p class="home-tagline">和朋友在同一房间对弈</p>
 
       <div class="lobby-card">
-        <label class="field-label">你的昵称</label>
-        <input id="nameInput" class="field-input" type="text" maxlength="12" placeholder="输入昵称" value="玩家">
+        <label class="field-label">当前账号（昵称来自账号设置）</label>
+        <input id="nameInput" class="field-input" type="text" placeholder="加载中…" disabled>
 
         <div class="lobby-actions">
           <button id="createBtn" class="btn">创建房间</button>
@@ -69,8 +69,15 @@
         </aside>
       </div>
 
+      <!-- 重开请求条：仅在对方发起请求时显示 -->
+      <div id="restartBar" class="restart-bar hidden">
+        <span id="restartText">对方请求再来一局</span>
+        <button id="acceptRestartBtn" class="btn btn-small">同意</button>
+        <button id="declineRestartBtn" class="btn btn-small btn-ghost">拒绝</button>
+      </div>
+
       <div class="controls">
-        <button id="restart" class="btn">重新开始</button>
+        <button id="restart" class="btn">请求再来一局</button>
         <button id="soundToggle" class="btn btn-ghost">音效：开</button>
         <button id="leaveBtn" class="btn btn-ghost">离开房间</button>
       </div>

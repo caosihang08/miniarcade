@@ -1,209 +1,382 @@
 // Durable Object：一个实例 = 一个棋牌房间
-// 负责：玩家身份、棋盘状态、落子校验、胜负判定、消息广播
+// 负责：显式阶段状态机、座位（绑稳定 playerId）、断线重连、
+//       落子校验、胜负/平局判定、战绩写入、消息广播
 import { DurableObject } from "cloudflare:workers";
 
 const SIZE = 15;
+const GRACE_MS = 60 * 1000; // 断线后座位保留 60 秒，期间可凭同一 pid 重连认领
+
+// 房间阶段
+const PHASE = {
+  WAITING: "waiting",   // 等人
+  PLAYING: "playing",   // 对局中
+  FINISHED: "finished"  // 已结束（胜/平）
+};
 
 export class GameRoom extends DurableObject {
-  // 玩家连接进来
+  // ===== 连接入口 =====
   async fetch(request) {
-    const url = new URL(request.url);
-    const name = (url.searchParams.get("name") || "玩家").slice(0, 12);
-
-    // 校验必须是 WebSocket 升级请求
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected websocket", { status: 426 });
     }
+    // 身份由 Worker 从会话 Cookie 解析后注入，绝不信任前端参数
+    const pid = request.headers.get("X-User-Id") || "";
+    let name = "玩家";
+    try {
+      name = decodeURIComponent(request.headers.get("X-Display-Name") || "") || "玩家";
+    } catch (e) { /* 编码异常时用默认值 */ }
+    name = name.trim().slice(0, 12) || "玩家";
+    if (!pid) return new Response("请先登录", { status: 401 });
+
+    const state = await this.getState();
+    this.expireSeats(state); // 清掉超过宽限期的断线座位
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
-    // 关键：用 acceptWebSocket（不是 server.accept()），才能休眠省钱
-    this.ctx.acceptWebSocket(server);
-
-    // 分配身份：第一个连的是黑棋(1)，第二个是白棋(2)
-    const sockets = this.ctx.getWebSockets();
-    const player = sockets.length === 1 ? 1 : sockets.length === 2 ? 2 : 0; // 0=观众
-    server.serializeAttachment({ name, player });
-
-    // 如果是房间第一个人，初始化棋盘状态
-    const state = await this.getState();
-    if (sockets.length === 1 && !state.started) {
-      await this.setState({
-        board: Array.from({ length: SIZE }, () => new Array(SIZE).fill(0)),
-        currentPlayer: 1,
-        winner: 0,
-        started: true
-      });
+    // 同一账号在新窗口进入：先踢掉旧连接（后开的顶掉前一个）
+    // 打 kicked 标记，避免旧连接的关闭逻辑把新窗口座位误标为掉线
+    for (const old of this.ctx.getWebSockets()) {
+      const oa = old.deserializeAttachment();
+      if (oa && oa.pid === pid) {
+        old.serializeAttachment({ ...oa, kicked: true });
+        try {
+          old.send(JSON.stringify({
+            type: "kicked",
+            text: "该账号已在其他窗口进入房间，本窗口已下线"
+          }));
+        } catch (e) { /* 连接可能已断 */ }
+        try { old.close(1000, "kicked"); } catch (e) { /* 已关闭 */ }
+      }
     }
 
-    // 发欢迎消息给新玩家（带上他的身份和当前棋盘）
-    const fresh = await this.getState();
+    this.ctx.acceptWebSocket(server); // 关键：用这个才能休眠省钱
+
+    // 分配座位：优先认领自己的旧座位，其次空位，都没有则观战
+    const player = this.assignSeat(state, pid, name);
+    server.serializeAttachment({ pid, name, player });
+
+    // 两人到齐且处于等待阶段 → 开局
+    const seated = this.seatedCount(state);
+    if (state.phase === PHASE.WAITING && seated === 2) {
+      state.phase = PHASE.PLAYING;
+    }
+    await this.setState(state);
+
+    // 欢迎消息：带完整快照，重连后能立刻恢复画面
     server.send(JSON.stringify({
       type: "welcome",
       player,
-      board: fresh.board,
-      currentPlayer: fresh.currentPlayer,
-      winner: fresh.winner,
-      players: this.getPlayerList()
+      phase: state.phase,
+      board: state.board,
+      currentPlayer: state.currentPlayer,
+      winner: state.winner,
+      winLine: state.winLine,
+      restartRequestedBy: state.restartRequestedBy,
+      players: this.getPlayerList(state)
     }));
 
-    // 广播有人加入
-    this.broadcast({ type: "system", text: `${name} 加入了房间` }, server);
-    // 通知所有人最新玩家列表
-    this.broadcast({ type: "players", players: this.getPlayerList() });
+    this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
+    await this.broadcastState();
 
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  // 收到玩家消息（休眠唤醒后也会走这里）
+  // ===== 消息入口 =====
   async webSocketMessage(ws, message) {
     let data;
-    try {
-      data = JSON.parse(message);
-    } catch (e) {
-      return;
+    try { data = JSON.parse(message); } catch (e) { return; }
+    const a = ws.deserializeAttachment();
+    if (!a) return;
+    // 每次操作都从存储重新取状态，防止休眠恢复后用到旧内存
+    const state = await this.getState();
+
+    // 惰性清理过期座位：即使没有新连接，掉线超时后房间也会回到等待阶段
+    const seatsBefore = JSON.stringify(state.seats);
+    this.expireSeats(state);
+    if (JSON.stringify(state.seats) !== seatsBefore) {
+      await this.setState(state);
+      await this.broadcastState();
     }
 
-    const attachment = ws.deserializeAttachment();
-    if (!attachment) return;
-    const { name, player } = attachment;
-
-    if (data.type === "move") {
-      await this.handleMove(ws, data, player);
-    } else if (data.type === "restart") {
-      await this.handleRestart(ws, player);
+    switch (data.type) {
+      case "move":
+        await this.handleMove(ws, data, a, state);
+        break;
+      case "restartRequest":
+        await this.handleRestartRequest(ws, a, state);
+        break;
+      case "restartAccept":
+        await this.handleRestartAccept(ws, a, state);
+        break;
+      case "restartDecline":
+        await this.handleRestartDecline(ws, a, state);
+        break;
     }
   }
 
-  // 处理落子
-  async handleMove(ws, data, player) {
-    const state = await this.getState();
+  // ===== 阶段校验：所有对局操作的第一道门 =====
+  ensurePlaying(ws, state) {
+    if (state.phase !== PHASE.PLAYING) {
+      ws.send(JSON.stringify({
+        type: "error",
+        text: state.phase === PHASE.WAITING ? "等待对手加入后才能开始" : "本局已结束，请双方同意重开"
+      }));
+      return false;
+    }
+    return true;
+  }
 
-    // 观众不能落子
-    if (player === 0) {
-      ws.send(JSON.stringify({ type: "error", text: "房间已满，你只能观战" }));
-      return;
-    }
-    // 游戏已结束
-    if (state.winner) {
-      ws.send(JSON.stringify({ type: "error", text: "本局已结束，请等待重开" }));
-      return;
-    }
-    // 还没轮到他
-    if (state.currentPlayer !== player) {
-      ws.send(JSON.stringify({ type: "error", text: "还没轮到你" }));
-      return;
-    }
+  // ===== 落子 =====
+  async handleMove(ws, data, a, state) {
+    const { player, pid } = a;
+    if (player === 0) return this.err(ws, "观战模式下不能落子");
+    if (!this.ensurePlaying(ws, state)) return;
+    // 座位与连接解耦：必须仍是当前座位的持有者
+    if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "你的座位已失效，请重新加入");
+    if (state.currentPlayer !== player) return this.err(ws, "还没轮到你");
 
-    const row = data.row, col = data.col;
-    // 坐标校验
+    const { row, col } = data;
     if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || row >= SIZE || col < 0 || col >= SIZE) {
-      ws.send(JSON.stringify({ type: "error", text: "落子位置无效" }));
-      return;
+      return this.err(ws, "落子位置无效");
     }
-    // 不能覆盖已有棋子
-    if (state.board[row][col] !== 0) {
-      ws.send(JSON.stringify({ type: "error", text: "这里已经有棋子了" }));
-      return;
-    }
+    if (state.board[row][col] !== 0) return this.err(ws, "这里已经有棋子了");
 
-    // 落子
     state.board[row][col] = player;
+    state.moveCount = (state.moveCount || 0) + 1;
     const line = checkWinner(state.board, row, col, player);
+
     if (line) {
       state.winner = player;
+      state.winLine = line;
+      state.phase = PHASE.FINISHED;
+      state.restartRequestedBy = null;
       await this.setState(state);
-      this.broadcast({
-        type: "move",
-        row, col, player,
-        board: state.board,
-        winner: player,
-        winLine: line,
-        currentPlayer: player
-      });
+      this.broadcast({ type: "move", row, col, player, board: state.board, currentPlayer: player });
+      this.broadcast({ type: "result", winner: player, winLine: line, reason: "five" });
       this.broadcast({ type: "system", text: `${player === 1 ? "黑棋" : "白棋"}获胜！` });
-      // 写入战绩到 D1（胜者 +1 胜，败者 +1 负）
-      await this.recordResult(player);
+      await this.recordResult(state, player, 0);
+    } else if (state.moveCount >= SIZE * SIZE) {
+      // 棋盘下满无人五连 → 平局
+      state.winner = 3;
+      state.winLine = [];
+      state.phase = PHASE.FINISHED;
+      state.restartRequestedBy = null;
+      await this.setState(state);
+      this.broadcast({ type: "move", row, col, player, board: state.board, currentPlayer: player });
+      this.broadcast({ type: "result", winner: 3, winLine: [], reason: "draw" });
+      this.broadcast({ type: "system", text: "棋盘已满，本局平局" });
+      await this.recordResult(state, 0, 1);
     } else {
       state.currentPlayer = player === 1 ? 2 : 1;
       await this.setState(state);
       this.broadcast({
-        type: "move",
-        row, col, player,
-        board: state.board,
-        winner: 0,
-        currentPlayer: state.currentPlayer
+        type: "move", row, col, player,
+        board: state.board, currentPlayer: state.currentPlayer
       });
     }
   }
 
-  // 处理重开
-  async handleRestart(ws, player) {
-    if (player === 0) return;
-    const state = await this.getState();
-    state.board = Array.from({ length: SIZE }, () => new Array(SIZE).fill(0));
-    state.currentPlayer = 1;
-    state.winner = 0;
+  // ===== 重开：需双方同意 =====
+  async handleRestartRequest(ws, a, state) {
+    const { player, pid, name } = a;
+    if (player === 0) return this.err(ws, "观战者不能请求重开");
+    if (state.phase !== PHASE.FINISHED) return this.err(ws, "对局尚未结束，不能重开");
+    if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "座位已失效");
+
+    state.restartRequestedBy = player;
     await this.setState(state);
     this.broadcast({
-      type: "restart",
-      board: state.board,
-      currentPlayer: 1,
-      winner: 0
+      type: "restartRequested",
+      by: player,
+      byName: name,
+      text: `${name} 请求再来一局，等待对方同意`
     });
-    this.broadcast({ type: "system", text: "新的一局开始了" });
   }
 
-  // 玩家断开
-  async webSocketClose(ws, code, reason, wasClean) {
-    const attachment = ws.deserializeAttachment();
-    if (attachment) {
-      this.broadcast({ type: "system", text: `${attachment.name} 离开了房间` });
-    }
+  async handleRestartAccept(ws, a, state) {
+    const { player, pid } = a;
+    if (player === 0) return;
+    if (state.phase !== PHASE.FINISHED) return this.err(ws, "对局尚未结束");
+    if (!state.restartRequestedBy) return this.err(ws, "当前没有重开请求");
+    if (state.restartRequestedBy === player) return this.err(ws, "需要等对方同意");
+    if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "座位已失效");
+
+    this.resetBoard(state);
+    await this.setState(state);
+    await this.broadcastState();
+    this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
+  }
+
+  async handleRestartDecline(ws, a, state) {
+    const { player } = a;
+    if (player === 0) return;
+    if (!state.restartRequestedBy || state.restartRequestedBy === player) return;
+    state.restartRequestedBy = null;
+    await this.setState(state);
+    this.broadcast({ type: "restartDeclined", text: "对方拒绝了重开请求" });
+  }
+
+  // ===== 断线处理：座位不立即释放，保留宽限期 =====
+  async webSocketClose(ws) {
+    const a = ws.deserializeAttachment();
     try { ws.close(); } catch (e) { /* 已关闭 */ }
-    this.broadcast({ type: "players", players: this.getPlayerList() });
+    // 被新窗口顶掉的旧连接：不动座位，新窗口已认领
+    if (a && a.kicked) return;
+    if (!a || a.player === 0) {
+      await this.broadcastState();
+      return;
+    }
+    const state = await this.getState();
+    const seat = state.seats[String(a.player)];
+    if (seat && seat.pid === a.pid) {
+      seat.connected = false;
+      seat.disconnectedAt = Date.now();
+      await this.setState(state);
+      this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回到原座位` });
+    }
+    await this.broadcastState();
   }
 
-  // ===== 战绩写入 =====
+  async webSocketError(ws) {
+    // 异常断开走同样的保留逻辑
+    await this.webSocketClose(ws);
+  }
 
-  // 对局结束时把双方战绩写入 D1
-  // winner: 1=黑胜 2=白胜
-  async recordResult(winner) {
+  // ===== 战绩写入（按账号 user_id 归属）=====
+  async recordResult(state, winner, isDraw) {
     const db = this.env.DB;
-    if (!db) return; // 没有绑定数据库时跳过
-
-    // 找到黑方和白方的昵称（从连接的 attachment 恢复）
-    const players = this.getPlayerList();
-    const winnerInfo = players.find(p => p.player === winner);
-    const loserInfo = players.find(p => p.player === (winner === 1 ? 2 : 1));
-
-    // 胜者 +1 胜
-    if (winnerInfo && winnerInfo.name) {
-      await this.upsertPlayer(db, winnerInfo.name, 1, 0);
+    if (!db) return;
+    const seats = state.seats;
+    for (const num of [1, 2]) {
+      const s = seats[String(num)];
+      if (!s || !s.pid) continue;
+      const win = winner === num ? 1 : 0;
+      const loss = winner !== 0 && winner !== num ? 1 : 0;
+      const draw = isDraw ? 1 : 0;
+      await db.prepare(
+        `INSERT INTO players (user_id, name, wins, losses, draws, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           name = excluded.name,
+           wins = wins + excluded.wins,
+           losses = losses + excluded.losses,
+           draws = draws + excluded.draws,
+           updated_at = excluded.updated_at`
+      ).bind(s.pid, s.name, win, loss, draw, Date.now()).run();
     }
-    // 败者 +1 负
-    if (loserInfo && loserInfo.name) {
-      await this.upsertPlayer(db, loserInfo.name, 0, 1);
-    }
-
-    // 通知客户端排行榜可能已更新
     this.broadcast({ type: "leaderboardUpdated" });
   }
 
-  // 插入或更新玩家战绩（SQLite UPSERT）
-  async upsertPlayer(db, name, winDelta, lossDelta) {
-    await db.prepare(
-      `INSERT INTO players (name, wins, losses) VALUES (?, ?, ?)
-       ON CONFLICT(name) DO UPDATE SET
-         wins = wins + excluded.wins,
-         losses = losses + excluded.losses`
-    ).bind(name, winDelta, lossDelta).run();
+  // ===== 工具方法 =====
+  err(ws, text) { ws.send(JSON.stringify({ type: "error", text })); }
+
+  // 清理超过宽限期的断线座位（惰性执行，不需要 alarm）
+  expireSeats(state) {
+    const now = Date.now();
+    for (const num of [1, 2]) {
+      const s = state.seats[String(num)];
+      if (s && !s.connected && s.disconnectedAt && now - s.disconnectedAt > GRACE_MS) {
+        state.seats[String(num)] = null;
+        // 有人离席后，未结束的对局回到等待阶段
+        if (state.phase === PHASE.PLAYING) state.phase = PHASE.WAITING;
+      }
+    }
   }
 
-  // ===== 工具方法 =====
+  // 分配座位：认领旧座位 > 空位 > 观众
+  assignSeat(state, pid, name) {
+    for (const num of [1, 2]) {
+      const s = state.seats[String(num)];
+      if (s && s.pid === pid) {
+        s.connected = true;
+        s.disconnectedAt = 0;
+        s.name = name;
+        return num;
+      }
+    }
+    for (const num of [1, 2]) {
+      if (!state.seats[String(num)]) {
+        state.seats[String(num)] = { pid, name, connected: true, disconnectedAt: 0 };
+        return num;
+      }
+    }
+    return 0; // 观众
+  }
 
-  // 向房间内所有人广播（exclude 用于排除发送者）
+  isSeatOwner(state, player, pid) {
+    const s = state.seats[String(player)];
+    return !!s && s.pid === pid;
+  }
+
+  seatedCount(state) {
+    return [1, 2].filter(n => !!state.seats[String(n)]).length;
+  }
+
+  // 玩家列表（含在线状态）
+  getPlayerList(state) {
+    const list = [];
+    for (const num of [1, 2]) {
+      const s = state.seats[String(num)];
+      if (s) list.push({ player: num, name: s.name, connected: s.connected });
+    }
+    const specs = this.ctx.getWebSockets().filter(ws => {
+      const a = ws.deserializeAttachment();
+      return a && a.player === 0;
+    });
+    specs.forEach(ws => {
+      const a = ws.deserializeAttachment();
+      list.push({ player: 0, name: a.name, connected: true });
+    });
+    return list;
+  }
+
+  resetBoard(state) {
+    state.board = Array.from({ length: SIZE }, () => new Array(SIZE).fill(0));
+    state.currentPlayer = 1;
+    state.winner = 0;
+    state.winLine = [];
+    state.moveCount = 0;
+    state.restartRequestedBy = null;
+    state.phase = this.seatedCount(state) === 2 ? PHASE.PLAYING : PHASE.WAITING;
+  }
+
+  // 广播完整状态快照（重连、重开、掉线后统一用）
+  async broadcastState() {
+    const state = await this.getState();
+    this.broadcast({
+      type: "state",
+      phase: state.phase,
+      board: state.board,
+      currentPlayer: state.currentPlayer,
+      winner: state.winner,
+      winLine: state.winLine,
+      restartRequestedBy: state.restartRequestedBy,
+      players: this.getPlayerList(state)
+    });
+  }
+
+  async getState() {
+    return await this.ctx.storage.get("state") || this.defaultState();
+  }
+
+  async setState(state) {
+    await this.ctx.storage.put("state", state);
+  }
+
+  defaultState() {
+    return {
+      phase: PHASE.WAITING,
+      board: Array.from({ length: SIZE }, () => new Array(SIZE).fill(0)),
+      currentPlayer: 1,
+      winner: 0,           // 0 无 1黑 2白 3平局
+      winLine: [],
+      moveCount: 0,
+      restartRequestedBy: null,
+      seats: { "1": null, "2": null }
+    };
+  }
+
   broadcast(msg, exclude = null) {
     const data = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets()) {
@@ -211,39 +384,11 @@ export class GameRoom extends DurableObject {
       try { ws.send(data); } catch (e) { /* 连接已断 */ }
     }
   }
-
-  // 当前玩家列表（从连接的 attachment 恢复，休眠后仍可用）
-  getPlayerList() {
-    return this.ctx.getWebSockets().map((ws) => {
-      const a = ws.deserializeAttachment();
-      return a ? { name: a.name, player: a.player } : null;
-    }).filter(Boolean);
-  }
-
-  // 读写棋盘状态（存在 DO 的存储里，休眠不丢）
-  async getState() {
-    const state = await this.ctx.storage.get("state");
-    return state || {
-      board: Array.from({ length: SIZE }, () => new Array(SIZE).fill(0)),
-      currentPlayer: 1,
-      winner: 0,
-      started: false
-    };
-  }
-
-  async setState(state) {
-    await this.ctx.storage.put("state", state);
-  }
 }
 
-// 检查是否五连，返回胜利线的坐标数组，没赢返回 null
+// 检查是否五连，返回胜利线坐标数组，没赢返回 null
 function checkWinner(board, row, col, player) {
-  const directions = [
-    [0, 1],  // 横
-    [1, 0],  // 竖
-    [1, 1],  // 主对角
-    [1, -1]  // 副对角
-  ];
+  const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
   for (const [dr, dc] of directions) {
     const line = [[row, col]];
     for (let step = 1; step < SIZE; step++) {
