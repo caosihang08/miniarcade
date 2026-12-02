@@ -1,0 +1,141 @@
+// 前端静态检查：设置与新手引导有没有正确接进每个页面
+// 纯读文件，不依赖服务器，几毫秒跑完
+import fs from "node:fs";
+import path from "node:path";
+import { check } from "./lib.mjs";
+
+const read = (p) => fs.readFileSync(p, "utf8");
+const htmlFiles = fs.readdirSync("web").filter((f) => f.endsWith(".html"));
+
+function settingsKeys() {
+  const src = read("web/settings.js");
+  const block = src.slice(src.indexOf("const DEFAULTS = {"));
+  const body = block.slice(0, block.indexOf("};"));
+  return new Set([...body.matchAll(/^\s{4}([a-zA-Z]+):/gm)].map((m) => m[1]));
+}
+
+function manualKeys() {
+  const src = read("web/guide.js");
+  const block = src.slice(src.indexOf("const MANUAL = {"));
+  const end = block.indexOf("const LIMITS");
+  const body = block.slice(0, end);
+  return new Set([...body.matchAll(/^\s{4}([a-zA-Z]+): \{/gm)].map((m) => m[1]));
+}
+
+export default async function run() {
+  console.log("\n[设置与新手指引]");
+
+  const pages = {
+    "index.html": { guide: true, script: "home.js" },
+    "gomoku.html": { guide: true, script: "game.js" },
+    "multiplayer.html": { guide: true, script: "multiplayer.js" },
+    "uno.html": { guide: true, script: "uno.js" },
+    "profile.html": { guide: true, script: "profile.js" },
+    "auth.html": { guide: true, script: "auth.js" }
+  };
+
+  // 1) 每个页面都加载了设置；游戏/内容页还加载了引导，且顺序正确
+  let missingSettings = [];
+  let missingGuide = [];
+  let orderProblems = [];
+  for (const [file, opts] of Object.entries(pages)) {
+    if (!htmlFiles.includes(file)) { missingSettings.push(file + "(缺文件)"); continue; }
+    const src = read(path.join("web", file));
+    if (!src.includes("settings.js")) missingSettings.push(file);
+    if (opts.guide) {
+      if (!src.includes("guide.js")) missingGuide.push(file);
+      const si = src.indexOf("settings.js");
+      const gi = src.indexOf("guide.js");
+      const pi = src.indexOf(opts.script);
+      if (si < 0 || gi < 0 || pi < 0 || !(si < gi && gi < pi)) orderProblems.push(file);
+    }
+  }
+  check("所有页面都加载了 settings.js", missingSettings.length === 0, missingSettings.join("；"));
+  check("所有页面都加载了 guide.js", missingGuide.length === 0, missingGuide.join("；"));
+  check("脚本顺序：settings → guide → 页面脚本", orderProblems.length === 0, orderProblems.join("；"));
+
+  // 2) 引用完整性 + 重复 id + 版本号统一
+  let badRefs = [];
+  let dupIds = [];
+  let oldVersions = [];
+  for (const file of htmlFiles) {
+    const src = read(path.join("web", file));
+    for (const m of src.matchAll(/(?:src|href)="([^"?#]+\.(?:js|css))[^"]*"/g)) {
+      if (!fs.existsSync(path.join("web", m[1]))) badRefs.push(file + " → " + m[1]);
+    }
+    const ids = [...src.matchAll(/id="([^"]+)"/g)].map((m) => m[1]);
+    const dup = ids.filter((x, i) => ids.indexOf(x) !== i);
+    if (dup.length) dupIds.push(file + " → " + dup.join(","));
+    if (/\?v=20261203[abc]/.test(src)) oldVersions.push(file);
+  }
+  check("页面引用的 js/css 都存在", badRefs.length === 0, badRefs.join("；"));
+  check("页面没有重复 id", dupIds.length === 0, dupIds.join("；"));
+  check("静态资源版本号统一", oldVersions.length === 0, oldVersions.join("；"));
+
+  // 3) 设置项与代码里读取的 key 必须一一对应，避免"假开关"
+  const keys = settingsKeys();
+  check("设置默认值至少覆盖通用/游戏/引导三类",
+    keys.has("sound") && keys.has("motion") && keys.has("tapConfirm")
+    && keys.has("autoPublic") && keys.has("unoSort")
+    && keys.has("guide") && keys.has("guideAuto") && keys.has("guideHints"),
+    [...keys].join(","));
+
+  const used = new Set();
+  for (const file of fs.readdirSync("web").filter((f) => f.endsWith(".js"))) {
+    const src = read(path.join("web", file));
+    for (const m of src.matchAll(/(?:MiniArcadeSettings|settings)\.get\("([a-zA-Z]+)"\)/g)) used.add(m[1]);
+    for (const m of src.matchAll(/\bsg\("([a-zA-Z]+)"/g)) used.add(m[1]);
+  }
+  const unknown = [...used].filter((k) => !keys.has(k));
+  check("代码读取的设置项都在默认值里", unknown.length === 0, unknown.join(","));
+  check("设置项确实被页面/逻辑读取（不是摆设）", used.size >= 8, [...used].join(","));
+
+  // 4) 说明书覆盖三款内容 + 超时速查
+  const guideSrc = read("web/guide.js");
+  const manuals = manualKeys();
+  check("说明书包含基础/五子棋/UNO", manuals.has("site") && manuals.has("gomoku") && manuals.has("uno"),
+    [...manuals].join(","));
+  const required = [
+    ["五子棋 15×15", guideSrc.includes("15×15")],
+    ["UNO +4 限制", guideSrc.includes("+4") && guideSrc.includes("没有当前颜色")],
+    ["UNO 喊 UNO / 抓 UNO", guideSrc.includes("喊 UNO") && guideSrc.includes("抓 UNO")],
+    ["掉线 60 秒宽限", guideSrc.includes("60 秒")],
+    ["空房 65 秒回收", guideSrc.includes("65 秒")],
+    ["积分与名次说明", guideSrc.includes("名次分") && guideSrc.includes("表现分")]
+  ];
+  check("说明书覆盖关键规则", required.every((x) => x[1]),
+    required.filter((x) => !x[1]).map((x) => x[0]).join("；"));
+
+  // 5) 首页与各游戏入口都有统一查询入口
+  const home = read("web/index.html");
+  check("首页有设置与新手入口",
+    home.includes("data-open-settings") && home.includes('data-open-guide="site"'));
+  const entryGuides = ["gomoku.html", "multiplayer.html", "uno.html", "profile.html", "auth.html"]
+    .filter((f) => read(path.join("web", f)).includes("data-open-guide"));
+  check("每个游戏入口都能打开说明书", entryGuides.length === 5, entryGuides.join(","));
+
+  // 6) 新手指引子目录包含承诺的选项
+  const settingsSrc = read("web/settings.js");
+  check("设置里有独立的「新手指引」分组",
+    settingsSrc.includes('group("新手指引"') && settingsSrc.includes("首页新手横幅")
+    && settingsSrc.includes("进入游戏自动引导") && settingsSrc.includes("局内规则提示")
+    && settingsSrc.includes("重置"));
+
+  // 7) 顶层 const 不会成为 window 属性，模块必须显式挂载
+  check("设置与引导模块显式挂到 window",
+    /window\.MiniArcadeSettings = MiniArcadeSettings/.test(settingsSrc)
+    && /window\.MiniArcadeGuide = MiniArcadeGuide/.test(read("web/guide.js")));
+
+  // 8) 使用 el("id") 的脚本必须自己定义 el（曾因此让联机页建房报错）
+  const badEl = fs.readdirSync("web").filter((f) => f.endsWith(".js")).filter((f) => {
+    const src = read(path.join("web", f));
+    return /\bel\("/.test(src) && !/const el = \(id\) => document\.getElementById/.test(src);
+  });
+  check("使用 el() 的脚本都定义了 el", badEl.length === 0, badEl.join(","));
+
+  // 9) 关键样式存在，避免面板"裸奔"
+  const css = read("web/style.css");
+  const needCss = [".settings-sheet", ".manual-sheet", ".guide-tour-card", ".guide-hint", ".guide-banner"];
+  check("设置/说明书/引导样式齐全", needCss.every((c) => css.includes(c)),
+    needCss.filter((c) => !css.includes(c)).join(","));
+}

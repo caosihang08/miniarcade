@@ -1,7 +1,8 @@
 // ===== 联机五子棋前端 =====
 const SIZE = 15;
 
-// 页面元素
+// 页面元素（el 供少量动态场景复用）
+const el = (id) => document.getElementById(id);
 const lobby = document.getElementById("lobby");
 const gameRoom = document.getElementById("gameRoom");
 const nameInput = document.getElementById("nameInput");
@@ -93,7 +94,8 @@ let turnStartedAt = 0;         // 当前这一手的开始时间（服务端时�
 let clockSkew = 0;             // 服务端与本地时钟差，用于推算本步实时用时
 let resignArmed = false;     // 认输二次确认
 let resignTimer = null;
-let soundOn = true;
+let soundOn = window.MiniArcadeSettings ? MiniArcadeSettings.get("sound") : true;
+const soundGain = () => (window.MiniArcadeSettings ? MiniArcadeSettings.soundScale() : 1);
 let ws = null;
 let chatOptions = null;
 let chatTab = "text";
@@ -127,7 +129,7 @@ function playStoneSound(player) {
   const base = player === 1 ? 190 : 280;
   osc.frequency.setValueAtTime(base, ctx.currentTime);
   osc.frequency.exponentialRampToValueAtTime(base * 0.55, ctx.currentTime + 0.09);
-  gain.gain.setValueAtTime(0.28, ctx.currentTime);
+  gain.gain.setValueAtTime(0.28 * soundGain(), ctx.currentTime);
   gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
   osc.connect(gain); gain.connect(ctx.destination);
   osc.start(); osc.stop(ctx.currentTime + 0.15);
@@ -141,7 +143,7 @@ function playWinSound() {
     osc.type = "triangle"; osc.frequency.value = freq;
     const start = ctx.currentTime + i * 0.13;
     gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(0.18, start + 0.02);
+    gain.gain.linearRampToValueAtTime(0.18 * soundGain(), start + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
     osc.connect(gain); gain.connect(ctx.destination);
     osc.start(start); osc.stop(start + 0.3);
@@ -156,7 +158,7 @@ function playResignSound() {
     osc.type = "sine"; osc.frequency.value = freq;
     const start = ctx.currentTime + i * 0.14;
     gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(0.16, start + 0.02);
+    gain.gain.linearRampToValueAtTime(0.16 * soundGain(), start + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
     osc.connect(gain); gain.connect(ctx.destination);
     osc.start(start); osc.stop(start + 0.34);
@@ -185,6 +187,11 @@ function connect(roomId, name) {
     gameRoom.classList.remove("hidden");
     roomLabel.textContent = roomId;
     statusEl.textContent = "已连接";
+    // 首次进房的分步引导 + 掉线宽限提示
+    if (window.MiniArcadeGuide) {
+      MiniArcadeGuide.maybeTour("multiplayerRoom", { delay: 1000 });
+      setTimeout(() => MiniArcadeGuide.hintOnce("multiplayer", "grace", "掉线后有 60 秒宽限，刷新页面可以回到原座位。"), 2600);
+    }
   };
 
   ws.onmessage = (event) => {
@@ -636,7 +643,8 @@ function sendMove(row, col) {
   }
 
   // 触屏设备：第一次点预览，第二次点同一格才发出
-  if (IS_COARSE_POINTER) {
+  const needConfirm = IS_COARSE_POINTER && (!window.MiniArcadeSettings || MiniArcadeSettings.tapConfirm());
+  if (needConfirm) {
     if (sameCell(pendingCell, { row, col })) {
       pendingCell = null;
       ws.send(JSON.stringify({ type: "move", row, col }));
@@ -672,6 +680,7 @@ createBtn.addEventListener("click", async () => {
   if (!currentUser) return;
   const name = currentUser.displayName;
   const isPublic = !el("publicRoom") || el("publicRoom").checked;
+  if (window.MiniArcadeSettings) MiniArcadeSettings.set("autoPublic", isPublic);
   createBtn.disabled = true;
   lobbyMsg.textContent = "正在分配房间号…";
   try {
@@ -794,10 +803,22 @@ takeSeatBtn.addEventListener("click", () => {
   send({ type: "takeSeat" });
 });
 
+function syncSoundBtn() {
+  soundToggleBtn.textContent = soundOn ? "音效：开" : "音效：关";
+}
 soundToggleBtn.addEventListener("click", () => {
   soundOn = !soundOn;
-  soundToggleBtn.textContent = soundOn ? "音效：开" : "音效：关";
+  if (window.MiniArcadeSettings) MiniArcadeSettings.set("sound", soundOn);
+  syncSoundBtn();
 });
+if (window.MiniArcadeSettings) {
+  MiniArcadeSettings.subscribe((key) => {
+    if (key !== "sound" && key !== "*") return;
+    soundOn = MiniArcadeSettings.get("sound");
+    syncSoundBtn();
+  });
+}
+syncSoundBtn();
 
 leaveBtn.addEventListener("click", () => {
   manualLeave = true;
@@ -867,6 +888,7 @@ function sendSay(item) {
 // 气泡：黑方贴左、白方贴右、观战居中，2.6 秒后自动淡出
 function showBubble(msg) {
   if (!bubbleLayer) return;
+  if (window.MiniArcadeSettings && !MiniArcadeSettings.get("chatBubble")) return;
   const b = document.createElement("div");
   b.className = "bubble " + (msg.player === 1 ? "left" : msg.player === 2 ? "right" : "center");
   const who = document.createElement("span");
@@ -907,6 +929,11 @@ document.querySelectorAll(".chat-tab").forEach(tab => {
 
 loadChatOptions();
 
+// 建房默认公开与否跟设置走
+if (window.MiniArcadeSettings && el("publicRoom")) {
+  el("publicRoom").checked = MiniArcadeSettings.get("autoPublic");
+}
+
 // 页面加载：先确认登录，若带邀请链接的房间号则自动加入
 const params = new URLSearchParams(location.search);
 const inviteRoom = params.get("room");
@@ -918,6 +945,9 @@ const inviteRoom = params.get("room");
     roomInput.value = inviteRoom;
     lobbyMsg.textContent = "正在通过邀请链接加入房间…";
     await joinRoom(inviteRoom);
+  } else if (window.MiniArcadeGuide) {
+    // 没有邀请链接时，先讲大厅怎么用
+    MiniArcadeGuide.maybeTour("multiplayerLobby", { delay: 700 });
   }
 })();
 

@@ -93,3 +93,6 @@ const MiniArcadeScoreboard = {
     }
   }
 };
+
+// 顶层 const 不会成为 window 属性，显式挂载供其他脚本检测
+window.MiniArcadeScoreboard = MiniArcadeScoreboard;

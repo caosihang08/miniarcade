@@ -52,10 +52,10 @@ async function loadLeaderboard(game = currentGame) {
       const total = p.wins + p.losses + (p.draws || 0);
       const rate = total > 0 ? Math.round(p.wins / total * 100) : 0;
       const rankClass = i === 0 ? "lb-first" : i === 1 ? "lb-second" : i === 2 ? "lb-third" : "";
-      // 昵称#UID：重名玩家也能区分
-      // 昵称#UID，点击进入主页（重名也能区分）
+      // 昵称可点进主页；是否附带 #UID 由设置决定（重名玩家可手动打开）
+      const showUid = !window.MiniArcadeSettings || MiniArcadeSettings.get("showUid");
       const label = p.uid
-        ? `<a class="lb-name-link" href="profile.html?uid=${encodeURIComponent(p.uid)}">${escapeHtml(p.name)}<span class="lb-uid">#${escapeHtml(p.uid)}</span></a>`
+        ? `<a class="lb-name-link" href="profile.html?uid=${encodeURIComponent(p.uid)}">${escapeHtml(p.name)}${showUid ? `<span class="lb-uid">#${escapeHtml(p.uid)}</span>` : ""}</a>`
         : escapeHtml(p.name);
       // 正在对局：右侧给出"观战"入口，点进去实时看
       const watchPage = currentGame === "uno" ? "uno.html" : "multiplayer.html";
@@ -123,9 +123,27 @@ document.querySelectorAll(".lb-tab").forEach((tab) => {
   });
 });
 
-initAccount();
+initAccount().then(() => {
+  // 首页新手横幅（已看过或关闭新手模式时不显示）
+  const mount = document.getElementById("guideBannerMount");
+  if (mount && window.MiniArcadeGuide) MiniArcadeGuide.renderBanner(mount);
+  // 站点级分步引导只在"每次进入"模式下自动播放；首次访问走横幅入口，避免双重弹窗
+  if (window.MiniArcadeGuide && window.MiniArcadeSettings
+    && MiniArcadeSettings.get("guideAuto") === "always") {
+    MiniArcadeGuide.maybeTour("site", { delay: 1200 });
+  }
+});
 loadLeaderboard("gomoku");
 loadStats();
+
+// 设置变化后同步首页：UID 展示、新手横幅
+if (window.MiniArcadeSettings) {
+  MiniArcadeSettings.subscribe((key) => {
+    if (key === "showUid" || key === "*") loadLeaderboard(currentGame);
+    const mount = document.getElementById("guideBannerMount");
+    if (mount && window.MiniArcadeGuide) MiniArcadeGuide.renderBanner(mount);
+  });
+}
 
 // ===== 公开房间列表 =====
 const PHASE_TEXT = { waiting: "等待中", playing: "对局中", finished: "已结束" };

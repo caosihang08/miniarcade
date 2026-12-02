@@ -5,7 +5,8 @@ let board = [];
 let currentPlayer = 1; // 1=黑，2=白
 let gameOver = false;
 let lastMove = null;   // 记录最后落子位置，用于高亮
-let soundOn = true;    // 音效开关
+let soundOn = window.MiniArcadeSettings ? MiniArcadeSettings.get("sound") : true; // 音效开关（跟全局设置同步）
+const soundGain = () => (window.MiniArcadeSettings ? MiniArcadeSettings.soundScale() : 1);
 let pendingCell = null; // 触屏待确认的格子 {row, col}
 
 const boardEl = document.getElementById("board");
@@ -36,7 +37,7 @@ function playStoneSound(player) {
   const base = player === 1 ? 190 : 280;
   osc.frequency.setValueAtTime(base, ctx.currentTime);
   osc.frequency.exponentialRampToValueAtTime(base * 0.55, ctx.currentTime + 0.09);
-  gain.gain.setValueAtTime(0.28, ctx.currentTime);
+  gain.gain.setValueAtTime(0.28 * soundGain(), ctx.currentTime);
   gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
   osc.connect(gain);
   gain.connect(ctx.destination);
@@ -57,7 +58,7 @@ function playWinSound() {
     osc.frequency.value = freq;
     const start = ctx.currentTime + i * 0.13;
     gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(0.18, start + 0.02);
+    gain.gain.linearRampToValueAtTime(0.18 * soundGain(), start + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -184,7 +185,8 @@ function sendMove(row, col) {
   }
 
   // 触屏设备：第一次点预览，第二次点同一格才落子
-  if (IS_COARSE_POINTER) {
+  const needConfirm = IS_COARSE_POINTER && (!window.MiniArcadeSettings || MiniArcadeSettings.tapConfirm());
+  if (needConfirm) {
     if (sameCell(pendingCell, { row, col })) {
       pendingCell = null;
       applyMove(row, col, currentPlayer);
@@ -271,14 +273,36 @@ restartBtn.addEventListener("click", () => {
   drawBoard();
 });
 
-// 音效开关
+// 音效开关（与首页设置双向同步）
+function syncSoundBtn() {
+  soundToggleBtn.textContent = soundOn ? "音效：开" : "音效：关";
+}
 soundToggleBtn.addEventListener("click", () => {
   soundOn = !soundOn;
-  soundToggleBtn.textContent = soundOn ? "音效：开" : "音效：关";
+  if (window.MiniArcadeSettings) MiniArcadeSettings.set("sound", soundOn);
+  syncSoundBtn();
   if (soundOn) playStoneSound(1); // 开启时试听一下
 });
+if (window.MiniArcadeSettings) {
+  MiniArcadeSettings.subscribe((key) => {
+    if (key !== "sound" && key !== "*") return;
+    soundOn = MiniArcadeSettings.get("sound");
+    syncSoundBtn();
+  });
+}
+syncSoundBtn();
+
+// 首次进入自动引导（受设置里的「进入游戏自动引导」控制）
+if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("gomoku", { delay: 700 });
 
 // 页面加载：初始化并画棋盘
 initBoard();
 updatePanels();
 drawBoard();
+
+// 触屏确认的小贴士：延后出现，避免和自动引导叠在一起
+setTimeout(() => {
+  if (window.MiniArcadeGuide) {
+    MiniArcadeGuide.hintOnce("gomoku", "tap", "手机端需要点同一格两次才会落子，桌面单击即可；可在设置里关闭二次确认。");
+  }
+}, 2200);

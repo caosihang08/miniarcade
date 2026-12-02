@@ -57,6 +57,76 @@ const closeChatBtn = el("closeChatBtn");
 
 const COLOR_NAME = { r: "红", y: "黄", g: "绿", b: "蓝", w: "万能" };
 const VALUE_FACE = { skip: "⊘", rev: "⇄", d2: "+2", wild: "W", w4: "+4" };
+const COLOR_ORDER = { r: 0, y: 1, g: 2, b: 3, w: 4 };
+const VALUE_ORDER = {
+  "0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
+  skip: 10, rev: 11, d2: 12, wild: 13, w4: 14
+};
+
+// ===== 音效：现场合成，不依赖外部音频文件 =====
+let audioCtx = null;
+function getAudioCtx() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!audioCtx) audioCtx = new AC();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+function beep(freq, dur, type, delay, vol) {
+  const scale = window.MiniArcadeSettings ? MiniArcadeSettings.soundScale() : 1;
+  if (!scale) return;
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type || "sine";
+  osc.frequency.value = freq;
+  const start = ctx.currentTime + (delay || 0);
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime((vol || 0.15) * scale, start + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(start);
+  osc.stop(start + dur + 0.02);
+}
+function playCardSound() { beep(520, 0.09, "triangle", 0, 0.16); beep(780, 0.06, "sine", 0.035, 0.09); }
+function playDrawSound() { beep(300, 0.1, "sine", 0, 0.12); }
+function playWinSound() { [523, 659, 784, 1046].forEach((f, i) => beep(f, 0.2, "triangle", i * 0.12, 0.14)); }
+function playLoseSound() { [392, 311, 262].forEach((f, i) => beep(f, 0.2, "sine", i * 0.13, 0.12)); }
+
+// 每张牌的功能说明：用于悬停提示与「为什么出不了」
+const CARD_HELP = {
+  skip: "跳过：下家停一轮",
+  rev: "反转：改变出牌方向；两人局等于跳过",
+  d2: "+2：下家摸 2 张并停一轮",
+  wild: "万能：任何时候可出，并指定新颜色",
+  w4: "+4 万能：手上没有当前颜色时才能出，下家摸 4 张并停一轮"
+};
+function cardHelp(card) {
+  if (!card) return "";
+  if (card.c !== "w" && /^[0-9]$/.test(String(card.v))) {
+    return `数字牌 ${card.v}：同色或同数字都能出`;
+  }
+  return CARD_HELP[card.v] || "";
+}
+function canPlayLocal(card) {
+  if (!card) return false;
+  if (card.c === "w") return true;
+  if (card.c === currentColor) return true;
+  return !!topCard && card.v === topCard.v;
+}
+
+// 手牌排序：先按颜色，再按点数/功能
+function compareCards(a, b) {
+  const ca = COLOR_ORDER[a.c] === undefined ? 9 : COLOR_ORDER[a.c];
+  const cb = COLOR_ORDER[b.c] === undefined ? 9 : COLOR_ORDER[b.c];
+  if (ca !== cb) return ca - cb;
+  const va = VALUE_ORDER[a.v] === undefined ? 99 : VALUE_ORDER[a.v];
+  const vb = VALUE_ORDER[b.v] === undefined ? 99 : VALUE_ORDER[b.v];
+  if (va !== vb) return va - vb;
+  return String(a.i).localeCompare(String(b.i));
+}
 
 let currentUser = null;
 let ws = null;
@@ -127,6 +197,10 @@ function connect(roomId) {
     gameRoom.classList.remove("hidden");
     roomLabel.textContent = roomId;
     statusEl.textContent = "已连接";
+    if (window.MiniArcadeGuide) {
+      MiniArcadeGuide.maybeTour("unoRoom", { delay: 1000 });
+      setTimeout(() => MiniArcadeGuide.hintOnce("uno", "match", "出牌要跟当前颜色，或跟当前牌的数字/功能；万能牌可以改颜色。"), 2800);
+    }
   };
   ws.onmessage = (event) => {
     let data;
@@ -175,6 +249,9 @@ function handleMessage(data) {
       applyState(data);
       break;
     case "finished":
+      if (mySeat !== 0) {
+        if (data.winner === mySeat) playWinSound(); else playLoseSound();
+      }
       showNotice(`${data.winnerName} 出完了手牌，本局结束`, "info");
       scoreboard = Array.isArray(data.scoreboard) ? data.scoreboard : [];
       if (scoreboard.length) {
@@ -225,6 +302,15 @@ function applyState(s) {
   scoreBtn.classList.toggle("hidden", !(phase === "finished" && scoreboard.length));
   if (phase === "playing") scorePanel.classList.add("hidden");
   if (phase === "finished" && scoreboard.length) renderScoreboard();
+  if (phase === "playing" && window.MiniArcadeGuide) {
+    // 只在第一次遇到时提示，设置里可整体关闭
+    if (hand.some((c) => c && c.v === "w4")) {
+      MiniArcadeGuide.hintOnce("uno", "w4", "万能 +4：手上没有当前颜色时才能出；下家摸 4 张并停一轮。");
+    }
+    if (hand.length === 1) {
+      MiniArcadeGuide.hintOnce("uno", "uno", "只剩 1 张了：出牌前记得点「喊 UNO」，否则会被抓，罚摸 2 张。");
+    }
+  }
   render();
 }
 
@@ -320,8 +406,13 @@ function renderCenter() {
 
 function renderHand() {
   handEl.innerHTML = "";
-  for (const card of hand) {
+  // 设置里的「自动整理手牌」只影响显示顺序，出牌仍按 cardId 校验
+  const sorted = (window.MiniArcadeSettings && MiniArcadeSettings.get("unoSort"))
+    ? [...hand].sort(compareCards)
+    : hand;
+  for (const card of sorted) {
     const c = cardEl(card, { clickable: phase === "playing" && turn === mySeat && mySeat !== 0 });
+    c.title = cardHelp(card);
     c.addEventListener("click", () => onCardClick(card));
     handEl.appendChild(c);
   }
@@ -428,17 +519,29 @@ function cardEl(card, opts = {}) {
 // ===== 交互 =====
 function onCardClick(card) {
   if (phase !== "playing" || turn !== mySeat || mySeat === 0) return;
+  // 出不了时直接解释原因，比等服务端报错友好
+  if (!canPlayLocal(card)) {
+    const need = topCard ? (VALUE_FACE[topCard.v] || topCard.v) : "上一张牌";
+    showNotice(`${cardHelp(card)}。现在要跟「${COLOR_NAME[currentColor] || "当前颜色"}」或「${need}」，这张先留着。`, "info");
+    return;
+  }
+  if (card.v === "w4" && hand.some((c) => c && c.c === currentColor)) {
+    showNotice("+4 万能：手上还有当前颜色的牌，不能出这张。", "error");
+    return;
+  }
   if (card.c === "w") {
     pendingWildCard = card;
     colorPanel.classList.remove("hidden");
     return;
   }
+  playCardSound();
   send({ type: "play", cardId: card.i });
 }
 
 document.querySelectorAll(".color-choice").forEach((btn) => {
   btn.addEventListener("click", () => {
     if (!pendingWildCard) return;
+    playCardSound();
     send({ type: "play", cardId: pendingWildCard.i, color: btn.dataset.color });
     pendingWildCard = null;
     colorPanel.classList.add("hidden");
@@ -449,13 +552,16 @@ cancelColorBtn.addEventListener("click", () => {
   colorPanel.classList.add("hidden");
 });
 
-drawBtn.addEventListener("click", () => send({ type: "draw" }));
+drawBtn.addEventListener("click", () => { playDrawSound(); send({ type: "draw" }); });
 passBtn.addEventListener("click", () => send({ type: "pass" }));
 startBtn.addEventListener("click", () => send({ type: "start" }));
 unoBtn.addEventListener("click", () => send({ type: "uno" }));
 catchBtn.addEventListener("click", () => send({ type: "catch" }));
 drawPileEl.addEventListener("click", () => {
-  if (phase === "playing" && turn === mySeat && mySeat !== 0 && !hasDrawn) send({ type: "draw" });
+  if (phase === "playing" && turn === mySeat && mySeat !== 0 && !hasDrawn) {
+    playDrawSound();
+    send({ type: "draw" });
+  }
 });
 
 leaveBtn.addEventListener("click", () => {
@@ -474,6 +580,7 @@ leaveBtn.addEventListener("click", () => {
 createBtn.addEventListener("click", async () => {
   if (!currentUser) return;
   const isPublic = !el("publicRoom") || el("publicRoom").checked;
+  if (window.MiniArcadeSettings) MiniArcadeSettings.set("autoPublic", isPublic);
   createBtn.disabled = true;
   lobbyMsg.textContent = "正在分配房间号…";
   try {
@@ -607,6 +714,7 @@ function sendSay(item) {
 function showBubble(msg) {
   const layer = document.querySelector(".uno-table");
   if (!layer) return;
+  if (window.MiniArcadeSettings && !MiniArcadeSettings.get("chatBubble")) return;
   const b = document.createElement("div");
   b.className = "bubble " + (msg.player === mySeat ? "right" : "left");
   const who = document.createElement("span");
@@ -646,6 +754,11 @@ const params = new URLSearchParams(location.search);
 const inviteRoom = params.get("room");
 loadChatOptions();
 
+// 建房默认公开与否跟设置走
+if (window.MiniArcadeSettings && el("publicRoom")) {
+  el("publicRoom").checked = MiniArcadeSettings.get("autoPublic");
+}
+
 (async () => {
   const ok = await requireLogin();
   if (!ok) return;
@@ -653,6 +766,8 @@ loadChatOptions();
     roomInput.value = inviteRoom;
     lobbyMsg.textContent = "正在通过邀请链接加入房间…";
     await joinRoom(inviteRoom);
+  } else if (window.MiniArcadeGuide) {
+    MiniArcadeGuide.maybeTour("unoLobby", { delay: 700 });
   }
 })();
 

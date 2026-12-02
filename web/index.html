@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 小游戏合集</title>
-  <link rel="stylesheet" href="style.css?v=20261203c">
+  <link rel="stylesheet" href="style.css?v=20261203d">
+  <script src="settings.js?v=20261203d"></script>
 </head>
 <body>
   <div class="app home-app">
@@ -12,10 +13,16 @@
       <span>检查登录状态…</span>
     </div>
     <header class="home-header">
+      <div class="home-tools" id="homeTools">
+        <button type="button" class="tool-pill" data-open-guide="site">新手指南</button>
+        <button type="button" class="tool-pill" data-open-settings>设置</button>
+      </div>
       <h1 class="home-title">MiniArcade</h1>
       <p class="home-tagline">一个打开就能玩的小游戏合集</p>
-      <p class="home-desc">选一个游戏，随时开一局。</p>
+      <p class="home-desc">选一个游戏，随时开一局。不熟规则？随时查指南。</p>
     </header>
+
+    <div id="guideBannerMount"></div>
 
     <div class="game-grid">
       <!-- 第一款：五子棋（可玩） -->
@@ -93,6 +100,7 @@
       <span>MiniArcade · 从零开始的项目</span>
     </footer>
   </div>
-  <script src="home.js?v=20261203c"></script>
+  <script src="guide.js?v=20261203d"></script>
+  <script src="home.js?v=20261203d"></script>
 </body>
 </html>

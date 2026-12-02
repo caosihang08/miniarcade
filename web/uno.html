@@ -4,13 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 联机 UNO</title>
-  <link rel="stylesheet" href="style.css?v=20261203c">
+  <link rel="stylesheet" href="style.css?v=20261203d">
+  <script src="settings.js?v=20261203d"></script>
 </head>
 <body>
   <div class="app uno-app">
     <nav class="top-nav">
       <a href="index.html" class="back-link">← 返回游戏列表</a>
-      <span class="nav-brand">MiniArcade</span>
+      <div class="nav-right">
+        <button type="button" class="nav-tool" data-open-guide="uno">指南</button>
+        <button type="button" class="nav-tool" data-open-settings>设置</button>
+      </div>
     </nav>
 
     <!-- 大厅 -->
@@ -140,8 +144,9 @@
     </div>
   </div>
 
-  <script src="boot-check.js?v=20261203c"></script>
-  <script src="scoreboard.js?v=20261203c"></script>
-  <script src="uno.js?v=20261203c"></script>
+  <script src="boot-check.js?v=20261203d"></script>
+  <script src="scoreboard.js?v=20261203d"></script>
+  <script src="guide.js?v=20261203d"></script>
+  <script src="uno.js?v=20261203d"></script>
 </body>
 </html>
