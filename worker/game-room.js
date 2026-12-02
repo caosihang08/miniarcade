@@ -2,6 +2,7 @@
 // 负责：显式阶段状态机、座位（绑稳定 playerId）、断线重连、
 //       落子校验、胜负/平局判定、战绩写入、消息广播
 import { DurableObject } from "cloudflare:workers";
+import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
 
 const SIZE = 15;
 const GRACE_MS = 60 * 1000; // 断线后座位保留 60 秒，期间可凭同一 pid 重连认领
@@ -27,6 +28,9 @@ export class GameRoom extends DurableObject {
     } catch (e) { /* 编码异常时用默认值 */ }
     name = name.trim().slice(0, 12) || "玩家";
     if (!pid) return new Response("请先登录", { status: 401 });
+    const uid = request.headers.get("X-User-Uid") || "";
+    // 静默行动：开着的玩家观战时不出现在别人的观战列表里
+    const silent = request.headers.get("X-Silent") === "1";
 
     const roomId = request.headers.get("X-Room-Id") || "";
     const state = await this.getState();
@@ -50,7 +54,7 @@ export class GameRoom extends DurableObject {
     for (const old of this.ctx.getWebSockets()) {
       const oa = old.deserializeAttachment();
       if (oa && oa.pid === pid) {
-        old.serializeAttachment({ ...oa, kicked: true });
+        old.serializeAttachment({ ...oa, kicked: true, silent });
         try {
           old.send(JSON.stringify({
             type: "kicked",
@@ -64,8 +68,8 @@ export class GameRoom extends DurableObject {
     this.ctx.acceptWebSocket(server); // 关键：用这个才能休眠省钱
 
     // 分配座位：优先认领自己的旧座位，其次空位，都没有则观战
-    const player = this.assignSeat(state, pid, name);
-    server.serializeAttachment({ pid, name, player });
+    const player = this.assignSeat(state, pid, name, uid);
+    server.serializeAttachment({ pid, name, uid, silent, player });
 
     // 两人到齐且处于等待阶段 → 开局
     const seated = this.seatedCount(state);
@@ -74,6 +78,7 @@ export class GameRoom extends DurableObject {
       this.startClock(state);
     }
     await this.setState(state);
+    if (state.phase === PHASE.PLAYING) await this.markLive(state);
 
     // 欢迎消息：带完整快照，重连后能立刻恢复画面
     server.send(JSON.stringify({
@@ -114,6 +119,7 @@ export class GameRoom extends DurableObject {
     const expired = this.expireSeats(state);
     if (JSON.stringify(state.seats) !== seatsBefore) {
       await this.setState(state);
+      if (expired.aborted) await this.clearLive(state);
       await this.broadcastState();
       if (expired.aborted) {
         this.broadcast({ type: "system", text: "对手已离开，本局作废，棋盘已清空" });
@@ -138,6 +144,9 @@ export class GameRoom extends DurableObject {
         break;
       case "takeSeat":
         await this.handleTakeSeat(ws, a, state);
+        break;
+      case "say":
+        await this.handleSay(ws, a, state, data);
         break;
       case "restartRequest":
         await this.handleRestartRequest(ws, a, state);
@@ -250,6 +259,7 @@ export class GameRoom extends DurableObject {
 
     this.resetBoard(state);
     await this.setState(state);
+    if (state.phase === PHASE.PLAYING) await this.markLive(state);
     await this.broadcastState();
     this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
   }
@@ -374,12 +384,13 @@ export class GameRoom extends DurableObject {
     const free = [1, 2].find(n => !state.seats[String(n)]);
     if (!free) return this.err(ws, "座位已满，暂时无法入座");
 
-    state.seats[String(free)] = { pid: a.pid, name: a.name, connected: true, disconnectedAt: 0 };
+    state.seats[String(free)] = { pid: a.pid, uid: a.uid || "", name: a.name, connected: true, disconnectedAt: 0 };
     if (this.seatedCount(state) === 2 && state.phase === PHASE.WAITING) {
       state.phase = PHASE.PLAYING;
       this.startClock(state);
     }
     await this.setState(state);
+    if (state.phase === PHASE.PLAYING) await this.markLive(state);
 
     // 只更新这一条连接的座位身份，并单独告知它自己的新座位号
     ws.serializeAttachment({ ...a, player: free });
@@ -438,6 +449,7 @@ export class GameRoom extends DurableObject {
 
     if (before !== after) {
       await this.setState(state);
+      if (aborted) await this.clearLive(state);
       await this.broadcastState();
       if (aborted) {
         this.broadcast({
@@ -474,6 +486,7 @@ export class GameRoom extends DurableObject {
 
     const seated = [1, 2].map(n => seats[String(n)]).filter(s => s && s.pid);
     if (seated.length === 0) return;
+    await this.clearLive(state);
 
     // 读当前积分（没有记录按 1000 起算）
     const ratings = { 1: 1000, 2: 1000 };
@@ -558,6 +571,79 @@ export class GameRoom extends DurableObject {
     this.broadcast({ type: "leaderboardUpdated" });
   }
 
+  // ===== 正在对局标记：排行榜据此显示"观战"按钮 =====
+  async markLive(state) {
+    const db = this.env.DB;
+    if (!db || !state.roomId) return;
+    const now = Date.now();
+    const stmts = [];
+    for (const n of [1, 2]) {
+      const seat = state.seats[String(n)];
+      if (!seat || !seat.pid) continue;
+      stmts.push(
+        db.prepare(
+          `INSERT INTO players (user_id, name, active_room, active_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             name = excluded.name,
+             active_room = excluded.active_room,
+             active_at = excluded.active_at`
+        ).bind(seat.pid, seat.name, state.roomId, now, now)
+      );
+    }
+    if (stmts.length === 0) return;
+    try { await db.batch(stmts); } catch (e) { /* 观战入口是便利功能，失败不影响对局 */ }
+  }
+
+  async clearLive(state) {
+    const db = this.env.DB;
+    if (!db) return;
+    const ids = [1, 2].map(n => state.seats[String(n)]?.pid).filter(Boolean);
+    if (ids.length === 0) return;
+    const ph = ids.map(() => "?").join(",");
+    try {
+      await db.prepare(`UPDATE players SET active_room = '', active_at = 0 WHERE user_id IN (${ph})`)
+        .bind(...ids).run();
+    } catch (e) { /* 忽略 */ }
+  }
+
+  // ===== 局内快捷发言：只允许白名单内容，带防刷屏 =====
+  async handleSay(ws, a, state, data) {
+    const resolved = resolveSay(data);
+    if (!resolved) return this.err(ws, "这条消息不可用");
+
+    const now = Date.now();
+    const lastAt = a.lastSayAt || 0;
+    if (now - lastAt < SAY_MIN_INTERVAL_MS) return this.err(ws, "说太快了，缓一缓");
+
+    // 每分钟上限（按连接计，休眠后由 attachment 恢复）
+    let windowStart = a.sayWindowStart || 0;
+    let count = a.sayCount || 0;
+    if (!windowStart || now - windowStart > 60000) {
+      windowStart = now;
+      count = 0;
+    }
+    if (count >= SAY_MAX_PER_MIN) return this.err(ws, "发言太频繁，休息一下");
+
+    ws.serializeAttachment({
+      ...a,
+      lastSayAt: now,
+      sayWindowStart: windowStart,
+      sayCount: count + 1
+    });
+
+    this.broadcast({
+      type: "say",
+      player: a.player,
+      name: a.name,
+      uid: a.uid || "",
+      kind: resolved.kind,
+      text: resolved.text || "",
+      emoji: resolved.emoji || "",
+      tone: resolved.tone || ""
+    });
+  }
+
   // ===== 工具方法 =====
   err(ws, text) { ws.send(JSON.stringify({ type: "error", text })); }
 
@@ -584,19 +670,20 @@ export class GameRoom extends DurableObject {
   }
 
   // 分配座位：认领旧座位 > 空位 > 观众
-  assignSeat(state, pid, name) {
+  assignSeat(state, pid, name, uid) {
     for (const num of [1, 2]) {
       const s = state.seats[String(num)];
       if (s && s.pid === pid) {
         s.connected = true;
         s.disconnectedAt = 0;
         s.name = name;
+        if (uid) s.uid = uid;
         return num;
       }
     }
     for (const num of [1, 2]) {
       if (!state.seats[String(num)]) {
-        state.seats[String(num)] = { pid, name, connected: true, disconnectedAt: 0 };
+        state.seats[String(num)] = { pid, uid: uid || "", name, connected: true, disconnectedAt: 0 };
         return num;
       }
     }
@@ -612,21 +699,31 @@ export class GameRoom extends DurableObject {
     return [1, 2].filter(n => !!state.seats[String(n)]).length;
   }
 
-  // 玩家列表（含在线状态）
+  // 玩家列表：对局双方 + 观战者（带 UID，前端可点开主页）
+  // 观战者若开启"静默行动"则不列出；对局双方始终可见
   getPlayerList(state) {
     const list = [];
     for (const num of [1, 2]) {
       const s = state.seats[String(num)];
-      if (s) list.push({ player: num, name: s.name, connected: s.connected });
+      if (s) list.push({ player: num, name: s.name, uid: s.uid || "", connected: s.connected });
     }
-    const specs = this.ctx.getWebSockets().filter(ws => {
+    // 同一账号可能有新旧两条连接（顶号瞬间），按账号聚合：任一连接静默即整体隐藏
+    const spectators = new Map();
+    for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
-      return a && a.player === 0;
-    });
-    specs.forEach(ws => {
-      const a = ws.deserializeAttachment();
-      list.push({ player: 0, name: a.name, connected: true });
-    });
+      if (!a || a.player !== 0) continue;
+      const key = a.pid || a.name;
+      const prev = spectators.get(key);
+      if (!prev) {
+        spectators.set(key, { name: a.name, uid: a.uid || "", silent: !!a.silent });
+      } else {
+        prev.silent = prev.silent || !!a.silent;
+      }
+    }
+    for (const info of spectators.values()) {
+      if (info.silent) continue; // 静默行动
+      list.push({ player: 0, name: info.name, uid: info.uid, connected: true });
+    }
     return list;
   }
 

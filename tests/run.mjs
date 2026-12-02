@@ -79,7 +79,7 @@ async function main() {
   console.log("服务器就绪，开始测试\n");
 
   const lib = await import("./lib.mjs");
-  const suites = ["suite-auth.mjs", "suite-game.mjs", "suite-security.mjs"];
+  const suites = ["suite-auth.mjs", "suite-game.mjs", "suite-social.mjs", "suite-security.mjs"];
 
   try {
     for (const name of suites) {

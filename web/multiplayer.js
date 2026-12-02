@@ -39,6 +39,16 @@ const blackTimeEl = document.getElementById("blackTime");
 const whiteTimeEl = document.getElementById("whiteTime");
 const panelBlack = document.getElementById("panelBlack");
 const panelWhite = document.getElementById("panelWhite");
+const spectatorsBtn = document.getElementById("spectatorsBtn");
+const spectatorsLabel = document.getElementById("spectatorsLabel");
+const peoplePanel = document.getElementById("peoplePanel");
+const peopleList = document.getElementById("peopleList");
+const closePeopleBtn = document.getElementById("closePeopleBtn");
+const chatBtn = document.getElementById("chatBtn");
+const chatPanel = document.getElementById("chatPanel");
+const chatGrid = document.getElementById("chatGrid");
+const closeChatBtn = document.getElementById("closeChatBtn");
+const bubbleLayer = document.getElementById("bubbleLayer");
 
 // ===== 身份：由服务端会话 Cookie 决定，不再使用浏览器本地 ID =====
 // 进页面先检查登录，未登录直接跳登录页（强制登录）
@@ -81,6 +91,9 @@ let resignArmed = false;     // 认输二次确认
 let resignTimer = null;
 let soundOn = true;
 let ws = null;
+let chatOptions = null;
+let chatTab = "text";
+let sayCooldownUntil = 0;
 
 // 连接上下文（重连要用）
 let currentRoom = "";
@@ -278,6 +291,9 @@ function handleMessage(data) {
     case "opponentLeft":
       showNotice(data.text, "info");
       break;
+    case "say":
+      showBubble(data);
+      break;
     case "system":
       showNotice(data.text, "info");
       break;
@@ -342,7 +358,7 @@ function renderClocks() {
 }
 setInterval(renderClocks, 1000);
 
-// 更新玩家名字与在线状态
+// 更新玩家名字与在线状态：所有身份块都可点击进主页
 function updatePlayers(players) {
   playersList = players || [];
   const black = playersList.find(p => p.player === 1);
@@ -351,14 +367,91 @@ function updatePlayers(players) {
 
   blackNameEl.textContent = black ? black.name + (black.connected === false ? "（掉线）" : "") : "黑方（等待）";
   whiteNameEl.textContent = white ? white.name + (white.connected === false ? "（掉线）" : "") : "白方（等待）";
+  bindProfile(blackNameEl, black);
+  bindProfile(whiteNameEl, white);
 
-  const parts = [];
-  if (black) parts.push(`黑: ${black.name}${black.connected === false ? "（掉线）" : ""}`);
-  if (white) parts.push(`白: ${white.name}${white.connected === false ? "（掉线）" : ""}`);
-  if (spectators.length) parts.push(`观战 ${spectators.length} 人`);
-  playersBar.textContent = parts.join("  ·  ");
+  // 顶部身份条：黑 / 白 两位玩家，点名字看主页
+  playersBar.innerHTML = "";
+  for (const p of [black, white]) {
+    if (!p) continue;
+    playersBar.appendChild(chipFor(p));
+  }
 
+  // 观战入口：只有真的有人在看时才出现
+  spectatorsBtn.classList.toggle("hidden", spectators.length === 0);
+  spectatorsLabel.textContent = `观战 ${spectators.length} 人`;
+
+  renderPeopleList();
   updateSpectatorUI();
+}
+
+// 生成一个可点击的身份块
+function chipFor(p) {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = "player-chip" + (p.connected === false ? " offline" : "");
+  const role = document.createElement("span");
+  role.className = "chip-role " + (p.player === 1 ? "black" : p.player === 2 ? "white" : "spec");
+  role.textContent = p.player === 1 ? "黑" : p.player === 2 ? "白" : "观";
+  const nm = document.createElement("span");
+  nm.className = "chip-name";
+  nm.textContent = p.name + (p.connected === false ? "（掉线）" : "");
+  el.append(role, nm);
+  if (p.uid) {
+    el.title = "查看 " + p.name + " 的主页";
+    el.addEventListener("click", () => goProfile(p.uid));
+  } else {
+    el.disabled = true;
+  }
+  return el;
+}
+
+function goProfile(uid) {
+  location.href = "profile.html?uid=" + encodeURIComponent(uid);
+}
+
+function bindProfile(el, p) {
+  if (p && p.uid) {
+    el.classList.add("clickable");
+    el.title = "查看 " + p.name + " 的主页";
+    el.onclick = () => goProfile(p.uid);
+  } else {
+    el.classList.remove("clickable");
+    el.onclick = null;
+    el.removeAttribute("title");
+  }
+}
+
+// 房间里的人：对局双方 + 观战者
+function renderPeopleList() {
+  if (!peopleList) return;
+  peopleList.innerHTML = "";
+  const order = [1, 2, 0];
+  const sorted = [...playersList].sort((x, y) => order.indexOf(x.player) - order.indexOf(y.player));
+  for (const p of sorted) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "people-row";
+    const role = document.createElement("span");
+    role.className = "chip-role " + (p.player === 1 ? "black" : p.player === 2 ? "white" : "spec");
+    role.textContent = p.player === 1 ? "黑" : p.player === 2 ? "白" : "观";
+    const nm = document.createElement("span");
+    nm.className = "people-name";
+    nm.textContent = p.name;
+    const tag = document.createElement("span");
+    tag.className = "people-tag";
+    tag.textContent = p.connected === false ? "掉线" : p.player === 0 ? "观战中" : "对局中";
+    row.append(role, nm, tag);
+    if (p.uid) row.addEventListener("click", () => goProfile(p.uid));
+    else row.disabled = true;
+    peopleList.appendChild(row);
+  }
+  if (!playersList.length) {
+    const empty = document.createElement("p");
+    empty.className = "people-hint";
+    empty.textContent = "房间里还没有其他人";
+    peopleList.appendChild(empty);
+  }
 }
 
 // 空座位数量（0 或 1）
@@ -700,6 +793,104 @@ leaveBtn.addEventListener("click", () => {
   lobby.classList.remove("hidden");
   lobbyMsg.textContent = "已离开房间";
 });
+
+// ===== 观战列表弹层 =====
+spectatorsBtn.addEventListener("click", () => {
+  renderPeopleList();
+  peoplePanel.classList.remove("hidden");
+});
+closePeopleBtn.addEventListener("click", () => peoplePanel.classList.add("hidden"));
+peoplePanel.addEventListener("click", (e) => {
+  if (e.target === peoplePanel) peoplePanel.classList.add("hidden");
+});
+
+// ===== 局内快捷发言 =====
+async function loadChatOptions() {
+  try {
+    const res = await fetch("/api/chat/options");
+    chatOptions = await res.json();
+    renderChatGrid();
+  } catch (e) { /* 拿不到就等下次 */ }
+}
+
+function renderChatGrid() {
+  if (!chatOptions || !chatGrid) return;
+  chatGrid.innerHTML = "";
+  if (chatTab === "text") {
+    for (const item of chatOptions.texts) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chat-item tone-" + (item.tone || "neutral");
+      b.textContent = item.text;
+      b.addEventListener("click", () => sendSay(item));
+      chatGrid.appendChild(b);
+    }
+  } else {
+    for (const emoji of chatOptions.emojis) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chat-item chat-emoji";
+      b.textContent = emoji;
+      b.addEventListener("click", () => sendSay(emoji));
+      chatGrid.appendChild(b);
+    }
+  }
+}
+
+function sendSay(item) {
+  const wait = sayCooldownUntil - Date.now();
+  if (wait > 0) {
+    showNotice(`说太快了，${Math.ceil(wait / 1000)} 秒后再试`, "error");
+    return;
+  }
+  if (typeof item === "string") send({ type: "say", emoji: item });
+  else send({ type: "say", id: item.id });
+  sayCooldownUntil = Date.now() + ((chatOptions && chatOptions.minIntervalMs) || 1500);
+  chatPanel.classList.add("hidden");
+}
+
+// 气泡：黑方贴左、白方贴右、观战居中，2.6 秒后自动淡出
+function showBubble(msg) {
+  if (!bubbleLayer) return;
+  const b = document.createElement("div");
+  b.className = "bubble " + (msg.player === 1 ? "left" : msg.player === 2 ? "right" : "center");
+  const who = document.createElement("span");
+  who.className = "bubble-name";
+  who.textContent = msg.name;
+  const body = document.createElement("span");
+  body.className = "bubble-body" + (msg.kind === "emoji" ? " bubble-emoji" : "");
+  body.textContent = msg.kind === "emoji" ? msg.emoji : msg.text;
+  b.append(who, body);
+  if (msg.uid) {
+    b.classList.add("clickable");
+    b.title = "查看 " + msg.name + " 的主页";
+    b.addEventListener("click", () => goProfile(msg.uid));
+  }
+  bubbleLayer.appendChild(b);
+  setTimeout(() => {
+    b.classList.add("fade-out");
+    setTimeout(() => b.remove(), 420);
+  }, 2600);
+}
+
+chatBtn.addEventListener("click", () => {
+  const opening = chatPanel.classList.contains("hidden");
+  chatPanel.classList.toggle("hidden", !opening);
+  if (opening) {
+    if (!chatOptions) loadChatOptions();
+    else renderChatGrid();
+  }
+});
+closeChatBtn.addEventListener("click", () => chatPanel.classList.add("hidden"));
+document.querySelectorAll(".chat-tab").forEach(tab => {
+  tab.addEventListener("click", () => {
+    chatTab = tab.dataset.tab;
+    document.querySelectorAll(".chat-tab").forEach(t => t.classList.toggle("active", t === tab));
+    renderChatGrid();
+  });
+});
+
+loadChatOptions();
 
 // 页面加载：先确认登录，若带邀请链接的房间号则自动加入
 const params = new URLSearchParams(location.search);

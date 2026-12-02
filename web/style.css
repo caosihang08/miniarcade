@@ -1140,3 +1140,371 @@ h1 {
     padding: 8px 12px;
   }
 }
+
+/* ===== 社交：身份块 / 观战列表 / 局内发言 ===== */
+
+/* 顶部身份条 */
+.players-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+}
+.player-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  color: #c9d1d9;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.player-chip:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.player-chip.offline { opacity: 0.55; }
+.player-chip:disabled { cursor: default; }
+.chip-role {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+.chip-role.black { background: #0a0a0a; color: #f0d98a; border: 1px solid rgba(255,255,255,0.2); }
+.chip-role.white { background: #e6edf3; color: #0d1117; }
+.chip-role.spec { background: rgba(88,166,255,0.18); color: #79c0ff; border: 1px solid rgba(88,166,255,0.4); }
+.chip-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 观战人数按钮 */
+.spectators-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 auto 14px;
+  padding: 6px 14px;
+  background: rgba(88, 166, 255, 0.1);
+  border: 1px solid rgba(88, 166, 255, 0.35);
+  border-radius: 999px;
+  color: #79c0ff;
+  font-size: 12px;
+  cursor: pointer;
+}
+.spectators-btn:hover { background: rgba(88, 166, 255, 0.18); }
+.spectators-btn .eye { font-size: 13px; }
+
+/* 房间里的人 */
+.people-card {
+  width: 100%;
+  max-width: 380px;
+  margin: auto;
+  background: #161b22;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 18px;
+  padding: 22px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+.people-hint { font-size: 12px; color: #6e7681; margin-bottom: 12px; }
+.people-list { display: flex; flex-direction: column; gap: 6px; }
+.people-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  color: #e6edf3;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.people-row:hover { background: rgba(255, 255, 255, 0.07); }
+.people-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-tag { font-size: 11px; color: #6e7681; }
+
+/* 可点击的名字 */
+.clickable { cursor: pointer; }
+.clickable:hover { text-decoration: underline; }
+
+/* 发言悬浮按钮 */
+.chat-fab {
+  position: fixed;
+  right: 18px;
+  bottom: 22px;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: linear-gradient(145deg, #2d333b, #1c2128);
+  color: #e6edf3;
+  font-size: 22px;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  z-index: 30;
+}
+.chat-fab:hover { background: linear-gradient(145deg, #373e47, #22272e); }
+
+/* 底部发言面板 */
+.chat-panel {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  width: min(92vw, 520px);
+  max-height: 56vh;
+  overflow-y: auto;
+  background: #161b22;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 14px 16px 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  z-index: 40;
+  animation: chatIn 0.18s ease-out;
+}
+@keyframes chatIn {
+  from { opacity: 0; transform: translate(-50%, 10px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+.chat-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.chat-tab {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: transparent;
+  color: #8b949e;
+  font-size: 13px;
+  cursor: pointer;
+}
+.chat-tab.active {
+  background: rgba(88, 166, 255, 0.14);
+  border-color: rgba(88, 166, 255, 0.45);
+  color: #79c0ff;
+}
+.chat-close {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: #6e7681;
+  font-size: 15px;
+  cursor: pointer;
+}
+.chat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+.chat-item {
+  padding: 10px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: #c9d1d9;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: center;
+}
+.chat-item:hover { background: rgba(255, 255, 255, 0.09); }
+.chat-item.tone-taunt { color: #e3b341; border-color: rgba(227, 179, 65, 0.28); }
+.chat-item.tone-friendly { color: #7ee787; border-color: rgba(126, 231, 135, 0.22); }
+.chat-item.chat-emoji { font-size: 26px; padding: 8px; }
+.chat-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  color: #6e7681;
+  text-align: center;
+}
+
+/* 发言气泡 */
+.bubble-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 20;
+}
+.bubble {
+  position: absolute;
+  bottom: 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 62%;
+  padding: 8px 12px;
+  background: rgba(13, 17, 23, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  color: #e6edf3;
+  font-size: 13px;
+  animation: bubbleIn 0.22s ease-out;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.bubble.left { left: 10px; border-bottom-left-radius: 4px; }
+.bubble.right { right: 10px; border-bottom-right-radius: 4px; }
+.bubble.center { left: 50%; transform: translateX(-50%); }
+.bubble-name { font-size: 11px; color: #8b949e; flex: none; }
+.bubble-body { line-height: 1.4; }
+.bubble-emoji { font-size: 26px; line-height: 1; }
+.bubble.fade-out { opacity: 0; transition: opacity 0.4s; }
+@keyframes bubbleIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* 居中气泡需要保留水平居中，动画单独定义 */
+.bubble.center { animation-name: bubbleInCenter; }
+@keyframes bubbleInCenter {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* ===== 个人主页：对局标记 / 静默开关 / 留言板 ===== */
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(248, 81, 73, 0.14);
+  border: 1px solid rgba(248, 81, 73, 0.45);
+  color: #ff7b72;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.live-badge:hover { background: rgba(248, 81, 73, 0.22); }
+
+.silent-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 18px;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+}
+.silent-text { flex: 1; }
+.silent-text b { font-size: 14px; color: #e6edf3; }
+.silent-text p { font-size: 12px; color: #6e7681; margin-top: 4px; line-height: 1.5; }
+
+.switch {
+  flex: none;
+  width: 46px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s;
+  padding: 0;
+}
+.switch-dot {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #8b949e;
+  transition: transform 0.18s, background 0.18s;
+}
+.switch.on {
+  background: rgba(137, 87, 229, 0.35);
+  border-color: rgba(188, 140, 255, 0.6);
+}
+.switch.on .switch-dot {
+  transform: translateX(20px);
+  background: #d2a8ff;
+}
+
+/* 留言板 */
+.board-section {
+  margin-top: 26px;
+  padding-top: 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.board-form { margin-bottom: 14px; }
+.board-form .field-textarea { min-height: 74px; }
+.board-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+.board-counter { font-size: 12px; color: #6e7681; font-variant-numeric: tabular-nums; }
+.board-list { display: flex; flex-direction: column; gap: 8px; }
+.board-empty {
+  font-size: 13px;
+  color: #6e7681;
+  text-align: center;
+  padding: 18px 0;
+}
+.board-msg {
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+}
+.board-msg-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+.board-msg-head b { font-size: 13px; color: #79c0ff; }
+.board-msg-time { font-size: 11px; color: #6e7681; }
+.board-msg-body { font-size: 14px; color: #c9d1d9; line-height: 1.5; word-break: break-word; }
+.auth-msg-ok { color: #56d364; }
+
+/* 排行榜：正在对局 */
+.lb-live-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 81, 73, 0.45);
+  background: rgba(248, 81, 73, 0.14);
+  color: #ff7b72;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+.lb-live-btn:hover { background: rgba(248, 81, 73, 0.24); }
+.lb-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f85149;
+  animation: livePulse 1.2s ease-in-out infinite;
+}
+@keyframes livePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.lb-name-link {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.lb-name-link:hover { color: #58a6ff; text-decoration: underline; }

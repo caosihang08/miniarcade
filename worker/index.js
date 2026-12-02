@@ -1,6 +1,7 @@
 // Worker 入口：静态资源 + 账号 API + 排行榜 + WebSocket 路由
 import { GameRoom } from "./game-room.js";
 import { handleAuth } from "./auth-routes.js";
+import { handleSocial } from "./social-routes.js";
 import { getCurrentUser } from "./auth.js";
 import { withSecurityHeaders, checkPostOrigin } from "./security.js";
 
@@ -35,6 +36,10 @@ async function handleRequest(request, env) {
   // 账号接口（注册/登录/登出/当前用户/恢复码/资料）
   const authResponse = await handleAuth(pathname, request, env);
   if (authResponse) return authResponse;
+
+  // 社交接口（公开资料 / 留言板 / 快捷发言选项）
+  const socialResponse = await handleSocial(pathname, request, env);
+  if (socialResponse) return socialResponse;
 
   // 分配新房间号：写入 D1 rooms 表，主键冲突则重试
   if (pathname === "/api/room/new") {
@@ -78,10 +83,11 @@ async function handleRequest(request, env) {
   // 带上 uid，前端显示成「昵称#UID」以便区分重名玩家
   if (pathname === "/api/leaderboard") {
     const { results } = await env.DB.prepare(
-      `SELECT p.name, p.wins, p.losses, p.draws, p.rating, u.uid
+      `SELECT p.name, p.wins, p.losses, p.draws, p.rating, u.uid,
+              CASE WHEN p.active_at > ? THEN p.active_room ELSE '' END AS active_room
        FROM players p LEFT JOIN users u ON u.user_id = p.user_id
        ORDER BY p.rating DESC, p.wins DESC, p.updated_at DESC LIMIT 10`
-    ).all();
+    ).bind(Date.now() - 2 * 60 * 60 * 1000).all();
     return new Response(JSON.stringify(results), {
       headers: { "Content-Type": "application/json" }
     });
@@ -153,8 +159,12 @@ async function handleRequest(request, env) {
     }
 
     // 把服务端确认的身份与房间号注入请求，GameRoom 从这里读取
+    const uidRow = await env.DB.prepare("SELECT uid, silent FROM users WHERE user_id = ?")
+      .bind(user.userId).first();
     const headers = new Headers(request.headers);
     headers.set("X-User-Id", user.userId);
+    headers.set("X-User-Uid", (uidRow && uidRow.uid) || "");
+    headers.set("X-Silent", uidRow && uidRow.silent ? "1" : "0");
     headers.set("X-Display-Name", encodeURIComponent(user.displayName));
     headers.set("X-Room-Id", roomId);
     const stub = env.GAME_ROOM.getByName(roomId);

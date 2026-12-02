@@ -44,7 +44,7 @@ export async function handleAuth(pathname, request, env) {
     if (!user) return json({ error: "请先登录" }, 401);
     const uid = await allocateUid(env, user.userId);
     const row = await env.DB.prepare(
-      "SELECT display_name, motto, name_changed_at, created_at FROM users WHERE user_id = ?"
+      "SELECT display_name, motto, name_changed_at, created_at, silent FROM users WHERE user_id = ?"
     ).bind(user.userId).first();
     const stats = await env.DB.prepare(
       "SELECT wins, losses, draws, rating FROM players WHERE user_id = ?"
@@ -58,6 +58,7 @@ export async function handleAuth(pathname, request, env) {
         displayName: row?.display_name || user.displayName,
         motto: row?.motto || "",
         createdAt: row?.created_at || 0,
+        silent: !!(row?.silent),
         wins: stats?.wins || 0,
         losses: stats?.losses || 0,
         draws: stats?.draws || 0,
@@ -77,7 +78,14 @@ export async function handleAuth(pathname, request, env) {
 
     const wantsName = body.displayName !== undefined;
     const wantsMotto = body.motto !== undefined;
-    if (!wantsName && !wantsMotto) return json({ error: "没有要修改的内容" }, 400);
+    const wantsSilent = body.silent !== undefined;
+    if (!wantsName && !wantsMotto && !wantsSilent) return json({ error: "没有要修改的内容" }, 400);
+
+    // 静默行动：观战时不出现在别人的观战列表里（随时可改，无冷却）
+    if (wantsSilent) {
+      await env.DB.prepare("UPDATE users SET silent = ? WHERE user_id = ?")
+        .bind(body.silent ? 1 : 0, user.userId).run();
+    }
 
     // 两个字段独立处理：一个失败不影响另一个，避免"改昵称被冷却拒绝连宣言都存不上"
     let nameError = null, mottoError = null;
@@ -133,6 +141,7 @@ export async function handleAuth(pathname, request, env) {
       nameChanged,
       nameError: nameError || null,
       mottoError: mottoError || null,
+      silent: wantsSilent ? !!body.silent : undefined,
       cooldown
     }, 200);
   }

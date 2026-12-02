@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT NOT NULL,
   motto TEXT NOT NULL DEFAULT '',
   name_changed_at INTEGER NOT NULL DEFAULT 0,
+  silent INTEGER NOT NULL DEFAULT 0,
   password_hash TEXT NOT NULL,
   salt TEXT NOT NULL,
   recovery_hash TEXT NOT NULL,
@@ -49,6 +50,8 @@ CREATE TABLE IF NOT EXISTS players (
   losses INTEGER NOT NULL DEFAULT 0,
   draws INTEGER NOT NULL DEFAULT 0,
   rating INTEGER NOT NULL DEFAULT 1000,
+  active_room TEXT NOT NULL DEFAULT '',
+  active_at INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
 );
 
@@ -71,3 +74,16 @@ CREATE TABLE IF NOT EXISTS games (
 CREATE INDEX IF NOT EXISTS idx_games_black ON games(black_user_id, played_at DESC);
 CREATE INDEX IF NOT EXISTS idx_games_white ON games(white_user_id, played_at DESC);
 CREATE INDEX IF NOT EXISTS idx_games_played ON games(played_at DESC);
+
+-- 留言板：每个用户一块，公开可读
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  board_user_id TEXT NOT NULL,
+  from_user_id TEXT NOT NULL,
+  from_name TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_board ON messages(board_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_from ON messages(from_user_id, board_user_id, created_at DESC);

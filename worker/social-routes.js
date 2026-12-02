@@ -1,0 +1,138 @@
+// 社交相关接口：公开主页、留言板、快捷发言选项
+import { getCurrentUser } from "./auth.js";
+import { readJsonLimited } from "./security.js";
+import { screenMessage } from "./moderation.js";
+import { chatOptions } from "./chat.js";
+
+const json = (obj, status = 200) =>
+  new Response(JSON.stringify(obj), {
+    status,
+    headers: { "Content-Type": "application/json" }
+  });
+
+const BOARD_DAILY_LIMIT = 10;      // 对同一个人的留言板，每天最多 10 条
+const BOARD_WINDOW_MS = 24 * 60 * 60 * 1000; // 按滚动 24 小时计算
+const BOARD_PAGE = 50;
+const LIVE_TTL_MS = 2 * 60 * 60 * 1000;
+
+function uidFromPath(pathname, prefix) {
+  const raw = decodeURIComponent(pathname.slice(prefix.length));
+  return /^\d{6,12}$/.test(raw) ? raw : "";
+}
+
+async function findOwner(env, uid) {
+  return await env.DB.prepare("SELECT user_id, uid FROM users WHERE uid = ?").bind(uid).first();
+}
+
+export async function handleSocial(pathname, request, env) {
+  // 快捷发言与表情白名单（前端据此渲染面板，保持与服务端同源）
+  if (pathname === "/api/chat/options" && request.method === "GET") {
+    return json(chatOptions());
+  }
+
+  // ===== 公开资料：按 UID 查看任何人的主页（不暴露登录账号）=====
+  if (pathname.startsWith("/api/user/") && request.method === "GET") {
+    const uid = uidFromPath(pathname, "/api/user/");
+    if (!uid) return json({ error: "UID 格式不正确" }, 400);
+
+    const row = await env.DB.prepare(
+      `SELECT u.user_id, u.uid, u.display_name, u.motto, u.created_at, u.silent,
+              p.wins, p.losses, p.draws, p.rating, p.active_room, p.active_at
+         FROM users u LEFT JOIN players p ON p.user_id = u.user_id
+        WHERE u.uid = ?`
+    ).bind(uid).first();
+    if (!row) return json({ error: "用户不存在" }, 404);
+
+    const viewer = await getCurrentUser(request, env);
+    const isSelf = !!viewer && viewer.userId === row.user_id;
+    const live = !!row.active_room && (row.active_at || 0) > Date.now() - LIVE_TTL_MS;
+
+    return json({
+      profile: {
+        uid: row.uid,
+        displayName: row.display_name,
+        motto: row.motto || "",
+        createdAt: row.created_at || 0,
+        wins: row.wins || 0,
+        losses: row.losses || 0,
+        draws: row.draws || 0,
+        rating: row.rating ?? 1000,
+        isSelf,
+        silent: isSelf ? !!row.silent : false, // 静默只有本人能看到自己的设置
+        inGame: live,
+        activeRoom: live ? row.active_room : ""
+      }
+    });
+  }
+
+  // ===== 留言板：公开可读 =====
+  if (pathname.startsWith("/api/board/") && request.method === "GET") {
+    const uid = uidFromPath(pathname, "/api/board/");
+    if (!uid) return json({ error: "UID 格式不正确" }, 400);
+    const owner = await findOwner(env, uid);
+    if (!owner) return json({ error: "用户不存在" }, 404);
+
+    const { results } = await env.DB.prepare(
+      `SELECT id, from_name, content, created_at
+         FROM messages WHERE board_user_id = ?
+        ORDER BY created_at DESC LIMIT ?`
+    ).bind(owner.user_id, BOARD_PAGE).all();
+
+    const viewer = await getCurrentUser(request, env);
+    let todayLeft = BOARD_DAILY_LIMIT;
+    if (viewer) {
+      const used = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM messages
+          WHERE from_user_id = ? AND board_user_id = ? AND created_at >= ?`
+      ).bind(viewer.userId, owner.user_id, Date.now() - BOARD_WINDOW_MS).first();
+      todayLeft = Math.max(0, BOARD_DAILY_LIMIT - (used?.n || 0));
+    }
+
+    return json({
+      messages: results || [],
+      limits: { dailyMax: BOARD_DAILY_LIMIT, remaining: viewer ? todayLeft : null },
+      canPost: !!viewer
+    });
+  }
+
+  // ===== 留言板：登录后可留言 =====
+  if (pathname.startsWith("/api/board/") && request.method === "POST") {
+    const user = await getCurrentUser(request, env);
+    if (!user) return json({ error: "请先登录后再留言" }, 401);
+
+    const uid = uidFromPath(pathname, "/api/board/");
+    if (!uid) return json({ error: "UID 格式不正确" }, 400);
+    const owner = await findOwner(env, uid);
+    if (!owner) return json({ error: "用户不存在" }, 404);
+
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, 400);
+
+    const result = screenMessage(parsed.data.content);
+    if (!result.ok) return json({ error: result.reason }, 400);
+
+    const used = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM messages
+        WHERE from_user_id = ? AND board_user_id = ? AND created_at >= ?`
+    ).bind(user.userId, owner.user_id, Date.now() - BOARD_WINDOW_MS).first();
+    if ((used?.n || 0) >= BOARD_DAILY_LIMIT) {
+      return json({
+        error: `同一个人的留言板每天最多 ${BOARD_DAILY_LIMIT} 条，明天再来吧`
+      }, 429);
+    }
+
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO messages (board_user_id, from_user_id, from_name, content, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    ).bind(owner.user_id, user.userId, user.displayName, result.text, now).run();
+
+    return json({
+      ok: true,
+      masked: result.masked,
+      message: { from_name: user.displayName, content: result.text, created_at: now }
+    });
+  }
+
+  return null;
+}

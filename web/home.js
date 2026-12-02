@@ -42,7 +42,7 @@ async function loadLeaderboard() {
     }
 
     let html = '<table class="lb-table"><thead><tr>' +
-      '<th class="lb-rank">排名</th><th>玩家</th><th>积分</th><th>胜</th><th>负</th><th>平</th><th>胜率</th>' +
+      '<th class="lb-rank">排名</th><th>玩家</th><th>积分</th><th>胜</th><th>负</th><th>平</th><th>胜率</th><th>对局</th>' +
       '</tr></thead><tbody>';
 
     data.forEach((p, i) => {
@@ -50,7 +50,14 @@ async function loadLeaderboard() {
       const rate = total > 0 ? Math.round(p.wins / total * 100) : 0;
       const rankClass = i === 0 ? "lb-first" : i === 1 ? "lb-second" : i === 2 ? "lb-third" : "";
       // 昵称#UID：重名玩家也能区分
-      const label = p.uid ? `${escapeHtml(p.name)}<span class="lb-uid">#${escapeHtml(p.uid)}</span>` : escapeHtml(p.name);
+      // 昵称#UID，点击进入主页（重名也能区分）
+      const label = p.uid
+        ? `<a class="lb-name-link" href="profile.html?uid=${encodeURIComponent(p.uid)}">${escapeHtml(p.name)}<span class="lb-uid">#${escapeHtml(p.uid)}</span></a>`
+        : escapeHtml(p.name);
+      // 正在对局：右侧给出"观战"入口，点进去实时看
+      const live = p.active_room
+        ? `<a class="lb-live-btn" href="multiplayer.html?room=${encodeURIComponent(p.active_room)}"><span class="lb-live-dot"></span>观战</a>`
+        : `<span class="lb-idle">—</span>`;
       html += `<tr>
         <td class="lb-rank ${rankClass}">${i + 1}</td>
         <td>${label}</td>
@@ -59,6 +66,7 @@ async function loadLeaderboard() {
         <td class="lb-loss">${p.losses}</td>
         <td>${p.draws || 0}</td>
         <td>${rate}%</td>
+        <td>${live}</td>
       </tr>`;
     });
 
