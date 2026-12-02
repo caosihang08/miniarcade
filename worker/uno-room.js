@@ -142,6 +142,7 @@ export class UnoRoom extends DurableObject {
   }
 
   startGame(state) {
+    this._settling = false;      // 新的一局允许再次结算
     const deck = buildDeck();
     shuffle(deck);
     state.hands = {};
@@ -366,26 +367,40 @@ export class UnoRoom extends DurableObject {
 
   // ===== 结束与结算 =====
   async finishGame(state, winnerSeat) {
+    // 幂等保护：结算要读 D1 算分，期间会有别的消息进来。
+    // 用实例内的同步标志挡住并发重复结算（否则同一局会被写入多条战绩）。
+    if (this._settling) return;
+    this._settling = true;
+
     state.phase = PHASE.FINISHED;
     state.winner = winnerSeat;
     state.unoPending = null;
     state.resultReason = "empty";
     state.finishedAt = Date.now();
-
-    // 先算综合评分（名次分 + 表现分），随结束广播一起下发
-    state.scoreboard = await this.buildScoreboard(state, winnerSeat);
+    // 先落盘：DO 若在结算过程中被回收重启，也不会把已结束的局当成进行中
     await this.setState(state);
 
-    this.broadcast({
-      type: "finished",
-      winner: winnerSeat,
-      winnerName: this.seatName(state, winnerSeat),
-      scoreboard: state.scoreboard
-    });
-    this.broadcast({ type: "system", text: `${this.seatName(state, winnerSeat)} 出完手牌，本局结束` });
+    try {
+      // 综合评分（名次分 + 表现分），随结束广播一起下发
+      const scoreboard = await this.buildScoreboard(state, winnerSeat);
+      state.scoreboard = scoreboard;
+      await this.setState(state);
 
-    await this.recordResult(state, winnerSeat);
-    await this.broadcastState(state);
+      this.broadcast({
+        type: "finished",
+        winner: winnerSeat,
+        winnerName: this.seatName(state, winnerSeat),
+        scoreboard
+      });
+      this.broadcast({ type: "system", text: `${this.seatName(state, winnerSeat)} 出完手牌，本局结束` });
+
+      await this.recordResult(state, winnerSeat);
+      await this.broadcastState(state);
+    } catch (e) {
+      // 结算异常时允许下一次消息重试，避免房间永久卡在 finished
+      this._settling = false;
+      throw e;
+    }
   }
 
   // 汇总当局表现 → 名次 → 积分变动，产出可展示的结算表

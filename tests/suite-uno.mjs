@@ -157,7 +157,10 @@ export default async function run() {
   check("五子棋排行榜不含 UNO 玩家", !gomokuNames.includes("UNO甲") && !gomokuNames.includes("UNO乙"),
     gomokuNames.join(","));
 
-  const recent = await get("/api/games/recent", { cookie: A.cookie });
+  const recent = await get("/api/games/recent?limit=20", { cookie: A.cookie });
+  check("一局只写一条战绩（结算不重复）",
+    (recent.data || []).filter((g) => g.game === "uno").length === 1,
+    String((recent.data || []).filter((g) => g.game === "uno").length));
   const unoGame = (recent.data || []).find((g) => g.game === "uno");
   check("UNO 对局进入最近对局", !!unoGame && unoGame.move_count > 0, JSON.stringify(unoGame || {}).slice(0, 80));
   let savedBoard = [];

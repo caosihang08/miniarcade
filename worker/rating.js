@@ -229,8 +229,11 @@ export function unoDeltas({ ratings = [], games = [], standings = null, winnerIn
   const maxAbs = Math.max(0, ...centered.map(Math.abs));
   const kAvg = games.reduce((a, g) => a + kFactor(g || 0), 0) / n;
   const budget = kAvg * 0.9 / 2;
+  // 分母设下限 0.25：表现几乎一样时（尤其 2 人局），不能把微小差异放大成满额加分；
+  // 差异大时按最大偏差归一，最多 ±budget。除以同一个常数，总和仍严格为 0。
+  const denom = Math.max(0.25, maxAbs);
 
-  const floats = raw.map((v, i) => v * scale + (maxAbs > 1e-9 ? budget * centered[i] / maxAbs : 0));
+  const floats = raw.map((v, i) => v * scale + budget * centered[i] / denom);
   const w = st.findIndex((s) => s.rank === 1);
   const l = st.findIndex((s) => s.rank === n);
   return finishDeltas(floats, w >= 0 ? w : 0, l >= 0 ? l : n - 1);

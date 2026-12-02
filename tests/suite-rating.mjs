@@ -125,6 +125,16 @@ export default async function run() {
   check("两种表现分都零和", sum(dActive) === 0 && sum(dPassive) === 0,
     `${dActive.join(",")} / ${dPassive.join(",")}`);
 
+  // 2 人局里表现几乎相同时，微小差异不能被放大成满额加分
+  const tiny = unoStandings([
+    { seat: 1, isWinner: true, cardsLeft: 0, handValue: 0, plays: 9, voluntaryDraws: 4, pressuredSeats: 0, pressureCards: 8, caught: 0 },
+    { seat: 2, isWinner: false, cardsLeft: 2, handValue: 12, plays: 9, voluntaryDraws: 4, pressuredSeats: 0, pressureCards: 9, caught: 0 }
+  ]);
+  const tinyDeltas = unoDeltas({ ratings: [1000, 1000], games: [0, 0], standings: tiny });
+  check("2 人局表现分不过度放大（胜者仍约 +18）",
+    tinyDeltas[0] >= 12 && tinyDeltas[0] <= 20 && sum(tinyDeltas) === 0,
+    tinyDeltas.join(","));
+
   // ===== 边界 =====
   check("单人局不结算", sum(unoDeltas({ ratings: [1000], games: [0], winnerIndex: 0 })) === 0);
   check("积分下限 100", clampRating(80) === 100 && clampRating(1000) === 1000);
