@@ -123,7 +123,8 @@ function renderUno() {
   el("replayTurn").textContent = cur.winner
     ? `${nameOf(cur.winner)} 已出完手牌`
     : `轮到 ${nameOf(cur.turn)}`;
-  el("replayMeta").textContent = `${seats.length} 人局 · 第 ${step} / ${states.length - 1} 步 · ${actionLabel(events[step - 1])}`;
+  el("replayMeta").textContent = `${seats.length} 人局 · 第 ${step} / ${states.length - 1} 步`
+    + ` · ${cur.direction === 1 ? "顺时针" : "逆时针"} · ${actionLabel(events[step - 1])}`;
 
   const discard = el("replayDiscard");
   discard.textContent = "";

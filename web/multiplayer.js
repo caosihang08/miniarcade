@@ -217,7 +217,6 @@ function handleMessage(data) {
         showNotice(`你已入座，执${data.player === 1 ? "黑" : "白"}`, "info");
         closeSeatPanel();
       }
-      MiniArcadeSound.seat();
       updateStatus();
       drawBoard();
       updateSpectatorUI();

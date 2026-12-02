@@ -253,7 +253,6 @@ function handleMessage(data) {
       mySeat = data.player;
       intentMode = data.player > 0 ? "play" : "spectate";
       if (data.player > 0) { showNotice(`你已入座 ${data.player} 号位`, "info"); closeSeatPanel(); }
-      MiniArcadeSound.seat();
       render();
       break;
     case "seatChanged":
