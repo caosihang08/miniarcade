@@ -31,13 +31,16 @@ async function initAccount() {
   }
 }
 
-async function loadLeaderboard() {
+let currentGame = "gomoku";
+
+async function loadLeaderboard(game = currentGame) {
+  currentGame = game;
   try {
-    const res = await fetch("/api/leaderboard");
+    const res = await fetch("/api/leaderboard?game=" + encodeURIComponent(game));
     const data = await res.json();
 
     if (!Array.isArray(data) || data.length === 0) {
-      lbEl.innerHTML = '<p class="lb-empty">还没有战绩，去联机五子棋赢一局吧</p>';
+      lbEl.innerHTML = '<p class="lb-empty">这个项目还没有战绩，去玩一局吧</p>';
       return;
     }
 
@@ -55,8 +58,9 @@ async function loadLeaderboard() {
         ? `<a class="lb-name-link" href="profile.html?uid=${encodeURIComponent(p.uid)}">${escapeHtml(p.name)}<span class="lb-uid">#${escapeHtml(p.uid)}</span></a>`
         : escapeHtml(p.name);
       // 正在对局：右侧给出"观战"入口，点进去实时看
+      const watchPage = currentGame === "uno" ? "uno.html" : "multiplayer.html";
       const live = p.active_room
-        ? `<a class="lb-live-btn" href="multiplayer.html?room=${encodeURIComponent(p.active_room)}"><span class="lb-live-dot"></span>观战</a>`
+        ? `<a class="lb-live-btn" href="${watchPage}?room=${encodeURIComponent(p.active_room)}"><span class="lb-live-dot"></span>观战</a>`
         : `<span class="lb-idle">—</span>`;
       html += `<tr>
         <td class="lb-rank ${rankClass}">${i + 1}</td>
@@ -112,6 +116,14 @@ async function loadStats() {
   }
 }
 
+// 排行榜游戏切换
+document.querySelectorAll(".lb-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".lb-tab").forEach((t) => t.classList.toggle("active", t === tab));
+    loadLeaderboard(tab.dataset.game);
+  });
+});
+
 initAccount();
-loadLeaderboard();
+loadLeaderboard("gomoku");
 loadStats();

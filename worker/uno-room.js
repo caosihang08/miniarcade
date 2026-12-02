@@ -1,0 +1,779 @@
+// Durable Object：一个实例 = 一个 UNO 房间
+// 规则按最常见的 UNO 玩法：108 张牌、每人 7 张、同色或同数字/功能牌可出、
+// 万能牌指定颜色、跳过/反转/+2/+4、剩 1 张要喊 UNO（可被抓）、先出完者胜
+import { DurableObject } from "cloudflare:workers";
+import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
+
+const MAX_SEATS = 4;
+const HAND_SIZE = 7;
+const GRACE_MS = 60 * 1000;
+
+const PHASE = { WAITING: "waiting", PLAYING: "playing", FINISHED: "finished" };
+const COLORS = ["r", "y", "g", "b"];
+const COLOR_NAME = { r: "红", y: "黄", g: "绿", b: "蓝", w: "万能" };
+const VALUE_NAME = {
+  skip: "跳过", rev: "反转", d2: "+2", wild: "变色", w4: "+4 变色"
+};
+
+export class UnoRoom extends DurableObject {
+  // ===== 连接入口 =====
+  async fetch(request) {
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("Expected websocket", { status: 426 });
+    }
+    const pid = request.headers.get("X-User-Id") || "";
+    if (!pid) return new Response("请先登录", { status: 401 });
+    let name = "玩家";
+    try { name = decodeURIComponent(request.headers.get("X-Display-Name") || "") || "玩家"; } catch (e) { /* 默认值 */ }
+    name = name.trim().slice(0, 12) || "玩家";
+    const uid = request.headers.get("X-User-Uid") || "";
+    const silent = request.headers.get("X-Silent") === "1";
+    const roomId = request.headers.get("X-Room-Id") || "";
+
+    const state = await this.getState();
+    state.roomId = roomId;
+    this.expireSeats(state);
+
+    await this.ctx.storage.deleteAlarm();
+    if (roomId && this.env.DB) {
+      try {
+        await this.env.DB.prepare("UPDATE rooms SET last_active_at = ? WHERE room_id = ?")
+          .bind(Date.now(), roomId).run();
+      } catch (e) { /* 忽略 */ }
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    // 同账号新窗口顶掉旧窗口
+    for (const old of this.ctx.getWebSockets()) {
+      const oa = old.deserializeAttachment();
+      if (oa && oa.pid === pid) {
+        old.serializeAttachment({ ...oa, kicked: true, silent });
+        try {
+          old.send(JSON.stringify({ type: "kicked", text: "该账号已在其他窗口进入房间，本窗口已下线" }));
+        } catch (e) { /* 已断 */ }
+        try { old.close(1000, "kicked"); } catch (e) { /* 已关 */ }
+      }
+    }
+
+    this.ctx.acceptWebSocket(server);
+    const player = this.assignSeat(state, pid, name, uid);
+    server.serializeAttachment({ pid, name, uid, silent, player });
+    await this.setState(state);
+
+    this.sendStateTo(server, state);
+    this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
+    this.broadcastState(state);
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // ===== 消息入口 =====
+  async webSocketMessage(ws, message) {
+    let data;
+    try { data = JSON.parse(message); } catch (e) { return; }
+    const a = ws.deserializeAttachment();
+    if (!a) return;
+
+    const state = await this.getState();
+    const before = JSON.stringify(state.seats);
+    this.expireSeats(state);
+    if (JSON.stringify(state.seats) !== before) {
+      await this.setState(state);
+      await this.broadcastState(state);
+    }
+
+    switch (data.type) {
+      case "start": await this.handleStart(ws, a, state); break;
+      case "play": await this.handlePlay(ws, a, state, data); break;
+      case "draw": await this.handleDraw(ws, a, state); break;
+      case "pass": await this.handlePass(ws, a, state); break;
+      case "uno": await this.handleUno(ws, a, state); break;
+      case "catch": await this.handleCatch(ws, a, state); break;
+      case "say": await this.handleSay(ws, a, data); break;
+    }
+  }
+
+  async webSocketClose(ws) {
+    const a = ws.deserializeAttachment();
+    try { ws.close(); } catch (e) { /* 已关 */ }
+    if (a && a.kicked) return;
+
+    const state = await this.getState();
+    if (!a || a.player === 0) {
+      await this.broadcastState(state);
+      if (this.seatedCount(state) === 0) await this.scheduleReclaim();
+      return;
+    }
+
+    const seat = state.seats[String(a.player)];
+    const already = seat && seat.pid === a.pid && seat.connected === false;
+    if (seat && seat.pid === a.pid && !already) {
+      seat.connected = false;
+      seat.disconnectedAt = Date.now();
+      await this.setState(state);
+      this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回原座位` });
+    }
+    if (already) return;
+    await this.broadcastState(state);
+    await this.scheduleReclaim();
+  }
+
+  async webSocketError() { /* 交给 close 统一处理 */ }
+
+  // ===== 开始游戏 =====
+  async handleStart(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "观战者不能开始游戏");
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局已经开始了");
+    const seated = this.seatedSeats(state);
+    if (seated.length < 2) return this.err(ws, "至少两人到齐才能开始");
+
+    this.startGame(state);
+    await this.setState(state);
+    await this.markLive(state);
+    await this.broadcastState(state);
+    this.broadcast({ type: "system", text: "游戏开始，每人 7 张牌" });
+  }
+
+  startGame(state) {
+    const deck = buildDeck();
+    shuffle(deck);
+    state.hands = {};
+    for (const seat of this.seatedSeats(state)) {
+      state.hands[String(seat)] = deck.splice(0, HAND_SIZE);
+    }
+    // 翻开第一张：按常见做法，遇到万能牌就塞回牌堆重抽
+    let top = null;
+    while (deck.length) {
+      const card = deck.shift();
+      if (card.c === "w") { deck.push(card); shuffle(deck); continue; }
+      top = card;
+      break;
+    }
+    state.discard = top ? [top] : [];
+    state.deck = deck;
+    state.currentColor = top ? top.c : COLORS[Math.floor(Math.random() * 4)];
+    state.direction = 1;
+    state.phase = PHASE.PLAYING;
+    state.winner = 0;
+    state.unoPending = null;
+    state.hasDrawn = 0;
+    state.history = [];
+    state.resultReason = "";
+    state.startedAt = Date.now();
+    state.lastAction = `开局：翻开 ${cardName(top)}`;
+
+    // 起始牌若是功能牌，按规则影响第一位玩家
+    const first = this.seatedSeats(state)[0];
+    state.turn = first;
+    if (top && top.v === "skip") {
+      state.turn = this.nextSeat(state, first, 1);
+      state.lastAction += "，首位玩家被跳过";
+    } else if (top && top.v === "rev") {
+      state.direction = -1;
+      state.turn = this.seatedSeats(state).length === 2
+        ? this.nextSeat(state, first, 1) // 两人时反转等价于跳过
+        : this.nextSeat(state, first, 1);
+      state.lastAction += "，方向反转";
+    } else if (top && top.v === "d2") {
+      this.drawCards(state, first, 2);
+      state.turn = this.nextSeat(state, first, 1);
+      state.lastAction += `，首位玩家摸 2 张并跳过`;
+    }
+  }
+
+  // ===== 出牌 =====
+  async handlePlay(ws, a, state, data) {
+    if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
+    const seat = a.player;
+    if (seat === 0) return this.err(ws, "观战者不能出牌");
+    if (state.turn !== seat) return this.err(ws, "还没轮到你");
+    if (!this.isSeatOwner(state, seat, a.pid)) return this.err(ws, "座位已失效");
+
+    const hand = state.hands[String(seat)] || [];
+    const idx = hand.findIndex((c) => c.i === data.cardId);
+    if (idx < 0) return this.err(ws, "你手里没有这张牌");
+    const card = hand[idx];
+    const top = state.discard[state.discard.length - 1];
+
+    if (!isPlayable(card, top, state.currentColor)) {
+      return this.err(ws, "这张牌和当前颜色、数字都不匹配");
+    }
+    // +4 的正规限制：手上还有当前颜色的牌时不能出
+    if (card.v === "w4" && hand.some((c) => c.c === state.currentColor)) {
+      return this.err(ws, "手上还有当前颜色的牌，不能出 +4");
+    }
+    if (card.c === "w") {
+      const color = String(data.color || "");
+      if (!COLORS.includes(color)) return this.err(ws, "万能牌需要先选一个颜色");
+      state.currentColor = color;
+    } else {
+      state.currentColor = card.c;
+    }
+
+    // 出牌
+    hand.splice(idx, 1);
+    state.discard.push(card);
+    state.history.push({ seat, card: { c: card.c, v: card.v }, color: state.currentColor });
+    state.hasDrawn = 0;
+    state.lastAction = `${a.name} 打出 ${cardName(card)}${card.c === "w" ? ` → ${COLOR_NAME[state.currentColor]}` : ""}`;
+
+    // 抓到别人没喊 UNO 之前，先把上一个未喊的结算掉
+    if (state.unoPending && state.unoPending.seat !== seat) {
+      state.unoPending = null;
+    }
+
+    // 出完了 → 胜利
+    if (hand.length === 0) {
+      await this.finishGame(state, seat);
+      return;
+    }
+
+    // 剩最后一张：进入"可被抓"状态
+    state.unoPending = hand.length === 1 ? { seat, at: Date.now(), called: false } : null;
+
+    this.applyEffect(state, card, seat);
+    await this.setState(state);
+    await this.broadcastState(state);
+  }
+
+  // 功能牌效果 + 轮转
+  applyEffect(state, card, seat) {
+    const seated = this.seatedSeats(state);
+    if (card.v === "skip") {
+      state.turn = this.nextSeat(state, seat, 2);
+      state.lastAction += "，下家被跳过";
+    } else if (card.v === "rev") {
+      state.direction *= -1;
+      state.turn = this.nextSeat(state, seat, seated.length === 2 ? 2 : 1);
+      state.lastAction += seated.length === 2 ? "，两人局中反转视为跳过" : "，方向反转";
+    } else if (card.v === "d2") {
+      const victim = this.nextSeat(state, seat, 1);
+      this.drawCards(state, victim, 2);
+      state.turn = this.nextSeat(state, seat, 2);
+      state.lastAction += `，${this.seatName(state, victim)} 摸 2 张并跳过`;
+    } else if (card.v === "w4") {
+      const victim = this.nextSeat(state, seat, 1);
+      this.drawCards(state, victim, 4);
+      state.turn = this.nextSeat(state, seat, 2);
+      state.lastAction += `，${this.seatName(state, victim)} 摸 4 张并跳过`;
+    } else {
+      state.turn = this.nextSeat(state, seat, 1);
+    }
+  }
+
+  // ===== 摸牌 =====
+  async handleDraw(ws, a, state) {
+    if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
+    const seat = a.player;
+    if (seat === 0) return this.err(ws, "观战者不能摸牌");
+    if (state.turn !== seat) return this.err(ws, "还没轮到你");
+    if (state.hasDrawn === seat) return this.err(ws, "这一轮已经摸过了");
+
+    const card = this.drawCards(state, seat, 1)[0];
+    const top = state.discard[state.discard.length - 1];
+    const playable = card && isPlayable(card, top, state.currentColor)
+      && !(card.v === "w4" && (state.hands[String(seat)] || []).some((c) => c.c === state.currentColor));
+
+    state.hasDrawn = playable ? seat : 0;
+    state.lastAction = `${a.name} 摸了一张牌`;
+
+    if (!playable) {
+      // 摸到不能出的牌，自动过牌
+      state.turn = this.nextSeat(state, seat, 1);
+      state.lastAction += "，无法出牌，轮到下家";
+    }
+
+    await this.setState(state);
+    await this.broadcastState(state);
+  }
+
+  // ===== 摸牌后主动过牌 =====
+  async handlePass(ws, a, state) {
+    if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
+    const seat = a.player;
+    if (seat === 0) return this.err(ws, "观战者不能操作");
+    if (state.turn !== seat) return this.err(ws, "还没轮到你");
+    if (state.hasDrawn !== seat) return this.err(ws, "需要先摸一张牌才能过牌");
+
+    state.hasDrawn = 0;
+    state.turn = this.nextSeat(state, seat, 1);
+    state.lastAction = `${a.name} 选择过牌`;
+    await this.setState(state);
+    await this.broadcastState(state);
+  }
+
+  // ===== 喊 UNO / 抓 UNO =====
+  async handleUno(ws, a, state) {
+    const seat = a.player;
+    if (seat === 0 || !state.unoPending || state.unoPending.seat !== seat) return;
+    state.unoPending.called = true;
+    state.lastAction = `${a.name} 喊了 UNO！`;
+    await this.setState(state);
+    await this.broadcastState(state);
+  }
+
+  async handleCatch(ws, a, state) {
+    const seat = a.player;
+    if (seat === 0) return this.err(ws, "观战者不能抓牌");
+    if (!state.unoPending || state.unoPending.seat === seat) return this.err(ws, "现在没有可以抓的人");
+    if (state.unoPending.called) return this.err(ws, "对方已经喊过 UNO 了");
+
+    const victim = state.unoPending.seat;
+    this.drawCards(state, victim, 2);
+    state.unoPending = null;
+    state.lastAction = `${a.name} 抓到 ${this.seatName(state, victim)} 没喊 UNO，罚摸 2 张`;
+    await this.setState(state);
+    await this.broadcastState(state);
+  }
+
+  // ===== 局内快捷发言 =====
+  async handleSay(ws, a, data) {
+    const resolved = resolveSay(data);
+    if (!resolved) return this.err(ws, "这条消息不可用");
+    const now = Date.now();
+    if (now - (a.lastSayAt || 0) < SAY_MIN_INTERVAL_MS) return this.err(ws, "说太快了，缓一缓");
+
+    let windowStart = a.sayWindowStart || 0;
+    let count = a.sayCount || 0;
+    if (!windowStart || now - windowStart > 60000) { windowStart = now; count = 0; }
+    if (count >= SAY_MAX_PER_MIN) return this.err(ws, "发言太频繁，休息一下");
+
+    ws.serializeAttachment({ ...a, lastSayAt: now, sayWindowStart: windowStart, sayCount: count + 1 });
+    this.broadcast({
+      type: "say", player: a.player, name: a.name, uid: a.uid || "",
+      kind: resolved.kind, text: resolved.text || "", emoji: resolved.emoji || "", tone: resolved.tone || ""
+    });
+  }
+
+  // ===== 结束与结算 =====
+  async finishGame(state, winnerSeat) {
+    state.phase = PHASE.FINISHED;
+    state.winner = winnerSeat;
+    state.unoPending = null;
+    state.resultReason = "empty";
+    state.finishedAt = Date.now();
+    await this.setState(state);
+
+    this.broadcast({
+      type: "finished",
+      winner: winnerSeat,
+      winnerName: this.seatName(state, winnerSeat)
+    });
+    this.broadcast({ type: "system", text: `${this.seatName(state, winnerSeat)} 出完手牌，本局结束` });
+
+    await this.recordResult(state, winnerSeat);
+    await this.broadcastState(state);
+  }
+
+  async recordResult(state, winnerSeat) {
+    const db = this.env.DB;
+    if (!db) return;
+    const seats = this.seatedSeats(state);
+    if (seats.length === 0) return;
+
+    await this.clearLive(state);
+    const now = Date.now();
+    const K = 24;
+
+    // 读当前积分
+    const ids = seats.map((n) => state.seats[String(n)].pid);
+    const ph = ids.map(() => "?").join(",");
+    let ratings = new Map();
+    try {
+      const { results } = await db.prepare(
+        `SELECT user_id, rating FROM game_stats WHERE game = 'uno' AND user_id IN (${ph})`
+      ).bind(...ids).all();
+      ratings = new Map((results || []).map((r) => [r.user_id, r.rating ?? 1000]));
+    } catch (e) { /* 按初始分算 */ }
+
+    const winnerPid = state.seats[String(winnerSeat)].pid;
+    const winnerRating = ratings.get(winnerPid) ?? 1000;
+    const losers = seats.filter((n) => n !== winnerSeat);
+
+    // 多人 Elo：胜者与每个败者两两结算，零和
+    let winnerDelta = 0;
+    const deltas = new Map();
+    for (const n of losers) {
+      const pid = state.seats[String(n)].pid;
+      const r = ratings.get(pid) ?? 1000;
+      const expected = 1 / (1 + Math.pow(10, (r - winnerRating) / 400));
+      const d = Math.round((K * (1 - expected)) / Math.max(1, losers.length));
+      winnerDelta += d;
+      deltas.set(pid, -d);
+    }
+    deltas.set(winnerPid, winnerDelta);
+
+    const statements = [];
+    for (const n of seats) {
+      const seat = state.seats[String(n)];
+      if (!seat || !seat.pid) continue;
+      const d = deltas.get(seat.pid) || 0;
+      const win = n === winnerSeat ? 1 : 0;
+      const loss = n === winnerSeat ? 0 : 1;
+      statements.push(
+        db.prepare(
+          `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, updated_at)
+           VALUES (?, 'uno', ?, ?, ?, 0, ?, ?)
+           ON CONFLICT(user_id, game) DO UPDATE SET
+             name = excluded.name,
+             wins = wins + excluded.wins,
+             losses = losses + excluded.losses,
+             rating = rating + ?,
+             updated_at = excluded.updated_at`
+        ).bind(seat.pid, seat.name, win, loss, 1000 + d, now, d)
+      );
+    }
+
+    // 对局记录（UNO 存出牌序列，供统计）
+    const participants = seats.map((n) => state.seats[String(n)].pid).filter(Boolean);
+    statements.push(
+      db.prepare(
+        `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+                            black_name, white_name, winner, reason,
+                            move_count, duration_ms, moves, players_json, played_at)
+         VALUES (?, ?, 'uno', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        `${state.roomId}-${now}`,
+        state.roomId,
+        state.seats["1"]?.pid || null,
+        state.seats["2"]?.pid || null,
+        state.seats["1"]?.name || "",
+        state.seats["2"]?.name || "",
+        winnerSeat,
+        "empty",
+        (state.history || []).length,
+        Math.max(0, now - (state.startedAt || now)),
+        JSON.stringify(state.history || []),
+        JSON.stringify(participants),
+        now
+      )
+    );
+
+    try {
+      await db.batch(statements);
+    } catch (e) {
+      this.broadcast({ type: "leaderboardStale" });
+      return;
+    }
+    this.broadcast({ type: "leaderboardUpdated" });
+  }
+
+  // ===== 正在对局标记（排行榜观战入口）=====
+  async markLive(state) {
+    const db = this.env.DB;
+    if (!db || !state.roomId) return;
+    const now = Date.now();
+    const stmts = [];
+    for (const n of this.seatedSeats(state)) {
+      const seat = state.seats[String(n)];
+      if (!seat || !seat.pid) continue;
+      stmts.push(
+        db.prepare(
+          `INSERT INTO game_stats (user_id, game, name, active_room, active_at, updated_at)
+           VALUES (?, 'uno', ?, ?, ?, ?)
+           ON CONFLICT(user_id, game) DO UPDATE SET
+             name = excluded.name,
+             active_room = excluded.active_room,
+             active_at = excluded.active_at`
+        ).bind(seat.pid, seat.name, state.roomId, now, now)
+      );
+    }
+    if (!stmts.length) return;
+    try { await db.batch(stmts); } catch (e) { /* 忽略 */ }
+  }
+
+  async clearLive(state) {
+    const db = this.env.DB;
+    if (!db) return;
+    const ids = this.seatedSeats(state).map((n) => state.seats[String(n)]?.pid).filter(Boolean);
+    if (!ids.length) return;
+    const ph = ids.map(() => "?").join(",");
+    try {
+      await db.prepare(`UPDATE game_stats SET active_room = '', active_at = 0 WHERE game = 'uno' AND user_id IN (${ph})`)
+        .bind(...ids).run();
+    } catch (e) { /* 忽略 */ }
+  }
+
+  // ===== 房间回收 =====
+  async scheduleReclaim() {
+    await this.ctx.storage.setAlarm(Date.now() + GRACE_MS + 5000);
+  }
+
+  async alarm() {
+    const state = await this.getState();
+    const before = JSON.stringify(state.seats);
+    this.expireSeats(state);
+    if (JSON.stringify(state.seats) !== before) {
+      await this.setState(state);
+      await this.broadcastState(state);
+    }
+    if (this.ctx.getWebSockets().length > 0) return;
+
+    const roomId = state.roomId || "";
+    await this.clearLive(state);
+    await this.ctx.storage.deleteAll();
+    if (roomId && this.env.DB) {
+      try {
+        await this.env.DB.prepare("DELETE FROM rooms WHERE room_id = ?").bind(roomId).run();
+      } catch (e) { /* 忽略 */ }
+    }
+  }
+
+  // ===== 工具方法 =====
+  err(ws, text) { ws.send(JSON.stringify({ type: "error", text })); }
+
+  async getState() {
+    return (await this.ctx.storage.get("state")) || this.defaultState();
+  }
+
+  async setState(state) {
+    await this.ctx.storage.put("state", state);
+  }
+
+  defaultState() {
+    return {
+      phase: PHASE.WAITING,
+      roomId: "",
+      seats: { "1": null, "2": null, "3": null, "4": null },
+      hands: {},
+      deck: [],
+      discard: [],
+      currentColor: "r",
+      direction: 1,
+      turn: 1,
+      phaseTurn: 0,
+      hasDrawn: 0,
+      unoPending: null,
+      winner: 0,
+      history: [],
+      lastAction: "",
+      resultReason: "",
+      startedAt: 0,
+      finishedAt: 0
+    };
+  }
+
+  seatedSeats(state) {
+    return [1, 2, 3, 4].filter((n) => !!state.seats[String(n)]);
+  }
+
+  seatedCount(state) {
+    return this.seatedSeats(state).length;
+  }
+
+  seatName(state, seat) {
+    const s = state.seats[String(seat)];
+    return s ? s.name : "玩家";
+  }
+
+  isSeatOwner(state, seat, pid) {
+    const s = state.seats[String(seat)];
+    return !!s && s.pid === pid;
+  }
+
+  // 下一个座位（按方向，跳过空位）
+  nextSeat(state, from, steps = 1) {
+    const seated = this.seatedSeats(state);
+    if (!seated.length) return 0;
+    let idx = seated.indexOf(from);
+    if (idx < 0) idx = 0;
+    const len = seated.length;
+    let next = idx + steps * state.direction;
+    next = ((next % len) + len) % len;
+    return seated[next];
+  }
+
+  // 摸牌：牌堆空了就把弃牌堆洗回来
+  drawCards(state, seat, count) {
+    const drawn = [];
+    for (let i = 0; i < count; i++) {
+      if (!state.deck || state.deck.length === 0) this.reshuffle(state);
+      if (!state.deck.length) break;
+      const card = state.deck.shift();
+      state.hands[String(seat)] = state.hands[String(seat)] || [];
+      state.hands[String(seat)].push(card);
+      drawn.push(card);
+    }
+    return drawn;
+  }
+
+  reshuffle(state) {
+    const top = state.discard[state.discard.length - 1];
+    const rest = state.discard.slice(0, -1);
+    if (!rest.length) { state.deck = []; return; }
+    // 万能牌回到牌堆时按原样（不保留已选颜色）
+    state.deck = rest;
+    shuffle(state.deck);
+    state.discard = top ? [top] : [];
+    state.lastAction = "牌堆用完，弃牌堆洗回牌堆";
+  }
+
+  // 座位分配：优先认领旧座位 > 空位 > 观战
+  assignSeat(state, pid, name, uid) {
+    for (const n of [1, 2, 3, 4]) {
+      const s = state.seats[String(n)];
+      if (s && s.pid === pid) {
+        s.connected = true;
+        s.disconnectedAt = 0;
+        s.name = name;
+        if (uid) s.uid = uid;
+        return n;
+      }
+    }
+    for (const n of [1, 2, 3, 4]) {
+      if (!state.seats[String(n)]) {
+        state.seats[String(n)] = { pid, uid: uid || "", name, connected: true, disconnectedAt: 0 };
+        return n;
+      }
+    }
+    return 0;
+  }
+
+  // 掉线超过宽限期：清座位；对局中有人永久离席则本局作废
+  expireSeats(state) {
+    const now = Date.now();
+    let removed = false;
+    for (const n of [1, 2, 3, 4]) {
+      const s = state.seats[String(n)];
+      if (s && !s.connected && s.disconnectedAt && now - s.disconnectedAt > GRACE_MS) {
+        state.seats[String(n)] = null;
+        if (state.hands) delete state.hands[String(n)];
+        removed = true;
+      }
+    }
+    if (removed && state.phase === PHASE.PLAYING) {
+      state.phase = PHASE.WAITING;
+      state.hands = {};
+      state.deck = [];
+      state.discard = [];
+      state.unoPending = null;
+      state.winner = 0;
+      state.lastAction = "有人离开，本局作废";
+    }
+    return removed;
+  }
+
+  getPlayerList(state) {
+    const list = [];
+    for (const n of [1, 2, 3, 4]) {
+      const s = state.seats[String(n)];
+      if (!s) continue;
+      const hand = state.hands?.[String(n)];
+      list.push({
+        player: n,
+        name: s.name,
+        uid: s.uid || "",
+        connected: s.connected,
+        cards: Array.isArray(hand) ? hand.length : 0
+      });
+    }
+    const spectators = new Map();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (!a || a.player !== 0) continue;
+      const key = a.pid || a.name;
+      const prev = spectators.get(key);
+      if (!prev) spectators.set(key, { name: a.name, uid: a.uid || "", silent: !!a.silent });
+      else prev.silent = prev.silent || !!a.silent;
+    }
+    for (const info of spectators.values()) {
+      if (info.silent) continue;
+      list.push({ player: 0, name: info.name, uid: info.uid, connected: true, cards: 0 });
+    }
+    return list;
+  }
+
+  // 每个人的手牌不同：分别下发
+  snapshotFor(state, seat) {
+    const hand = seat ? (state.hands?.[String(seat)] || []) : [];
+    return {
+      type: "state",
+      you: seat,              // 告诉每个连接自己坐在几号位
+      phase: state.phase,
+      players: this.getPlayerList(state),
+      turn: state.turn,
+      direction: state.direction,
+      currentColor: state.currentColor,
+      top: state.discard[state.discard.length - 1] || null,
+      deckCount: (state.deck || []).length,
+      hand,
+      handCounts: Object.fromEntries(
+        [1, 2, 3, 4]
+          .filter((n) => state.seats[String(n)])
+          .map((n) => [n, (state.hands?.[String(n)] || []).length])
+      ),
+      unoPending: state.unoPending ? { seat: state.unoPending.seat, called: !!state.unoPending.called } : null,
+      hasDrawn: state.hasDrawn === seat && seat !== 0,
+      winner: state.winner,
+      lastAction: state.lastAction || "",
+      seatedCount: this.seatedSeats(state).length,
+      canStart: state.phase !== PHASE.PLAYING && this.seatedSeats(state).length >= 2,
+      roomId: state.roomId
+    };
+  }
+
+  sendStateTo(ws, state) {
+    const a = ws.deserializeAttachment();
+    const seat = a ? a.player : 0;
+    try { ws.send(JSON.stringify(this.snapshotFor(state, seat))); } catch (e) { /* 已断 */ }
+  }
+
+  async broadcastState(stateArg) {
+    const state = stateArg || (await this.getState());
+    for (const ws of this.ctx.getWebSockets()) {
+      this.sendStateTo(ws, state);
+    }
+  }
+
+  broadcast(msg, exclude = null) {
+    const data = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exclude) continue;
+      try { ws.send(data); } catch (e) { /* 已断 */ }
+    }
+  }
+}
+
+// ===== 牌堆与规则 =====
+function buildDeck() {
+  const cards = [];
+  let n = 0;
+  const push = (c, v, times) => {
+    for (let i = 0; i < times; i++) cards.push({ i: "c" + n++, c, v });
+  };
+  for (const c of COLORS) {
+    push(c, "0", 1);
+    for (let d = 1; d <= 9; d++) push(c, String(d), 2);
+    push(c, "skip", 2);
+    push(c, "rev", 2);
+    push(c, "d2", 2);
+  }
+  push("w", "wild", 4);
+  push("w", "w4", 4);
+  return cards; // 108 张
+}
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function isPlayable(card, top, currentColor) {
+  if (!card) return false;
+  if (card.c === "w") return true;
+  if (card.c === currentColor) return true;
+  if (top && card.v === top.v) return true;
+  return false;
+}
+
+function cardName(card) {
+  if (!card) return "未知牌";
+  if (card.c === "w") return card.v === "w4" ? "+4 万能" : "万能";
+  const val = VALUE_NAME[card.v] || card.v;
+  return `${COLOR_NAME[card.c]} ${val}`;
+}

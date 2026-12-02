@@ -494,7 +494,7 @@ export class GameRoom extends DurableObject {
       const ids = seated.map(s => s.pid);
       const ph = ids.map(() => "?").join(",");
       const { results } = await db.prepare(
-        `SELECT user_id, rating FROM players WHERE user_id IN (${ph})`
+        `SELECT user_id, rating FROM game_stats WHERE game = 'gomoku' AND user_id IN (${ph})`
       ).bind(...ids).all();
       for (const r of results || []) {
         if (black && r.user_id === black.pid) ratings[1] = r.rating ?? 1000;
@@ -521,9 +521,9 @@ export class GameRoom extends DurableObject {
       const d = (seated.length === 2 && winner !== 0) ? (num === 1 ? delta : -delta) : 0;
       statements.push(
         db.prepare(
-          `INSERT INTO players (user_id, name, wins, losses, draws, rating, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(user_id) DO UPDATE SET
+          `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, updated_at)
+           VALUES (?, 'gomoku', ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, game) DO UPDATE SET
              name = excluded.name,
              wins = wins + excluded.wins,
              losses = losses + excluded.losses,
@@ -539,10 +539,10 @@ export class GameRoom extends DurableObject {
       const moves = (state.history || []).map(h => [h.row, h.col, h.player]);
       statements.push(
         db.prepare(
-          `INSERT INTO games (game_id, room_id, black_user_id, white_user_id,
+          `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
                               black_name, white_name, winner, reason,
                               move_count, duration_ms, moves, played_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, 'gomoku', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           `${state.roomId}-${now}`,
           state.roomId,
@@ -582,9 +582,9 @@ export class GameRoom extends DurableObject {
       if (!seat || !seat.pid) continue;
       stmts.push(
         db.prepare(
-          `INSERT INTO players (user_id, name, active_room, active_at, updated_at)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(user_id) DO UPDATE SET
+          `INSERT INTO game_stats (user_id, game, name, active_room, active_at, updated_at)
+           VALUES (?, 'gomoku', ?, ?, ?, ?)
+           ON CONFLICT(user_id, game) DO UPDATE SET
              name = excluded.name,
              active_room = excluded.active_room,
              active_at = excluded.active_at`
@@ -602,7 +602,7 @@ export class GameRoom extends DurableObject {
     if (ids.length === 0) return;
     const ph = ids.map(() => "?").join(",");
     try {
-      await db.prepare(`UPDATE players SET active_room = '', active_at = 0 WHERE user_id IN (${ph})`)
+      await db.prepare(`UPDATE game_stats SET active_room = '', active_at = 0 WHERE game = 'gomoku' AND user_id IN (${ph})`)
         .bind(...ids).run();
     } catch (e) { /* 忽略 */ }
   }

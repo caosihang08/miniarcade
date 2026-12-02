@@ -102,6 +102,7 @@ function render() {
   el("winRate").textContent = rate === null ? "—" : rate + "%";
   el("totalGames").textContent = total > 0 ? `共 ${total} 场对局` : "还没有对局记录";
   el("rateFill").style.width = (rate || 0) + "%";
+  renderPerGame(p);
 
   // 别人的主页：隐藏账号信息与编辑入口
   if (!isSelf) {
@@ -113,6 +114,31 @@ function render() {
   } else {
     el("username").textContent = p.username || "—";
     el("editBtn").classList.remove("hidden");
+  }
+}
+
+// 分游戏战绩：五子棋与 UNO 各自独立积分
+function renderPerGame(p) {
+  const box = el("perGame");
+  if (!box) return;
+  const games = p.byGame || {};
+  const items = [["gomoku", "五子棋"], ["uno", "UNO"]];
+  box.innerHTML = "";
+  for (const [key, label] of items) {
+    const st = games[key] || { wins: 0, losses: 0, draws: 0, rating: 1000 };
+    const row = document.createElement("div");
+    row.className = "pergame-item";
+    const name = document.createElement("span");
+    name.className = "pergame-name";
+    name.textContent = label;
+    const score = document.createElement("span");
+    score.className = "pergame-score";
+    score.textContent = `${st.rating ?? 1000} 分`;
+    const rec = document.createElement("span");
+    rec.className = "pergame-rec";
+    rec.textContent = `${st.wins} 胜 ${st.losses} 负${st.draws ? ` ${st.draws} 平` : ""}`;
+    row.append(name, score, rec);
+    box.appendChild(row);
   }
 }
 
@@ -411,6 +437,15 @@ function recentRow(g) {
   l2.className = "recent-sub";
   l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || "结束"}`;
   info.append(l1, l2);
+
+  // 五子棋有棋盘可以复盘；UNO 目前只记录结果，不提供棋盘回放
+  if (g.game === "uno") {
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "UNO";
+    row.append(badge, info, tag);
+    return row;
+  }
 
   const btn = document.createElement("button");
   btn.className = "btn btn-ghost btn-small";

@@ -1,12 +1,13 @@
 // Worker 入口：静态资源 + 账号 API + 排行榜 + WebSocket 路由
 import { GameRoom } from "./game-room.js";
+import { UnoRoom } from "./uno-room.js";
 import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
 import { getCurrentUser } from "./auth.js";
 import { withSecurityHeaders, checkPostOrigin } from "./security.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
-export { GameRoom };
+export { GameRoom, UnoRoom };
 
 // 房间号：6 位数字，避免 4 位太少撞车
 function randomRoomId() {
@@ -54,13 +55,15 @@ async function handleRequest(request, env) {
          (last_active_at > 0 AND last_active_at < ?)
          OR (last_active_at = 0 AND created_at < ?)`
     ).bind(cutoff, cutoff).run();
+    const gameParam = (url.searchParams.get("game") || "gomoku").toLowerCase();
+    const game = gameParam === "uno" ? "uno" : "gomoku";
     for (let i = 0; i < 8; i++) {
       const roomId = randomRoomId();
       try {
         await env.DB.prepare(
-          "INSERT INTO rooms (room_id, created_at, last_active_at) VALUES (?, ?, 0)"
-        ).bind(roomId, now).run();
-        return Response.json({ room: roomId });
+          "INSERT INTO rooms (room_id, game, created_at, last_active_at) VALUES (?, ?, ?, 0)"
+        ).bind(roomId, game, now).run();
+        return Response.json({ room: roomId, game });
       } catch (e) {
         // 主键冲突：换一个号重试
       }
@@ -74,21 +77,24 @@ async function handleRequest(request, env) {
     if (!user) return new Response("请先登录", { status: 401 });
     const roomId = url.searchParams.get("room") || "";
     const row = await env.DB.prepare(
-      "SELECT room_id FROM rooms WHERE room_id = ?"
+      "SELECT room_id, game FROM rooms WHERE room_id = ?"
     ).bind(roomId).first();
-    return Response.json({ exists: !!row });
+    return Response.json({ exists: !!row, game: row ? (row.game || "gomoku") : "" });
   }
 
   // 排行榜：按积分降序（同分再看胜场），取前 10
   // 带上 uid，前端显示成「昵称#UID」以便区分重名玩家
   if (pathname === "/api/leaderboard") {
+    const gameParam = (url.searchParams.get("game") || "gomoku").toLowerCase();
+    const game = gameParam === "uno" ? "uno" : "gomoku";
     const { results } = await env.DB.prepare(
-      `SELECT p.name, p.wins, p.losses, p.draws, p.rating, u.uid,
-              CASE WHEN p.active_at > ? THEN p.active_room ELSE '' END AS active_room
-       FROM players p LEFT JOIN users u ON u.user_id = p.user_id
-       ORDER BY p.rating DESC, p.wins DESC, p.updated_at DESC LIMIT 10`
-    ).bind(Date.now() - 2 * 60 * 60 * 1000).all();
-    return new Response(JSON.stringify(results), {
+      `SELECT gs.name, gs.wins, gs.losses, gs.draws, gs.rating, u.uid,
+              CASE WHEN gs.active_at > ? THEN gs.active_room ELSE '' END AS active_room
+       FROM game_stats gs LEFT JOIN users u ON u.user_id = gs.user_id
+       WHERE gs.game = ?
+       ORDER BY gs.rating DESC, gs.wins DESC, gs.updated_at DESC LIMIT 10`
+    ).bind(Date.now() - 2 * 60 * 60 * 1000, game).all();
+    return new Response(JSON.stringify(results || []), {
       headers: { "Content-Type": "application/json" }
     });
   }
@@ -100,12 +106,12 @@ async function handleRequest(request, env) {
     const raw = parseInt(url.searchParams.get("limit") || "10", 10);
     const limit = Math.min(20, Math.max(1, Number.isNaN(raw) ? 10 : raw));
     const { results } = await env.DB.prepare(
-      `SELECT game_id, room_id, black_user_id, white_user_id, black_name, white_name,
-              winner, reason, move_count, duration_ms, played_at
+      `SELECT game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
+              winner, reason, move_count, duration_ms, players_json, played_at
        FROM games
-       WHERE black_user_id = ? OR white_user_id = ?
+       WHERE black_user_id = ? OR white_user_id = ? OR instr(players_json, ?) > 0
        ORDER BY played_at DESC LIMIT ?`
-    ).bind(user.userId, user.userId, limit).all();
+    ).bind(user.userId, user.userId, user.userId, limit).all();
     return Response.json(results || []);
   }
 
@@ -152,11 +158,12 @@ async function handleRequest(request, env) {
       return new Response("房间号格式无效", { status: 400 });
     }
     const exists = await env.DB.prepare(
-      "SELECT room_id FROM rooms WHERE room_id = ?"
+      "SELECT room_id, game FROM rooms WHERE room_id = ?"
     ).bind(roomId).first();
     if (!exists) {
       return new Response("房间不存在，请检查房间号", { status: 404 });
     }
+    const roomGame = exists.game === "uno" ? "uno" : "gomoku";
 
     // 把服务端确认的身份与房间号注入请求，GameRoom 从这里读取
     const uidRow = await env.DB.prepare("SELECT uid, silent FROM users WHERE user_id = ?")
@@ -167,7 +174,10 @@ async function handleRequest(request, env) {
     headers.set("X-Silent", uidRow && uidRow.silent ? "1" : "0");
     headers.set("X-Display-Name", encodeURIComponent(user.displayName));
     headers.set("X-Room-Id", roomId);
-    const stub = env.GAME_ROOM.getByName(roomId);
+    headers.set("X-Game", roomGame);
+    const stub = roomGame === "uno"
+      ? env.UNO_ROOM.getByName(roomId)
+      : env.GAME_ROOM.getByName(roomId);
     return stub.fetch(new Request(request, { headers }));
   }
 

@@ -46,9 +46,23 @@ export async function handleAuth(pathname, request, env) {
     const row = await env.DB.prepare(
       "SELECT display_name, motto, name_changed_at, created_at, silent FROM users WHERE user_id = ?"
     ).bind(user.userId).first();
+    // 每个游戏各自一份战绩；顶层字段保留五子棋，兼容旧前端
     const stats = await env.DB.prepare(
-      "SELECT wins, losses, draws, rating FROM players WHERE user_id = ?"
+      "SELECT wins, losses, draws, rating FROM game_stats WHERE user_id = ? AND game = 'gomoku'"
     ).bind(user.userId).first();
+    const { results: perGame } = await env.DB.prepare(
+      "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
+    ).bind(user.userId).all();
+    const byGame = {};
+    for (const g of ["gomoku", "uno"]) {
+      const row = (perGame || []).find(r => r.game === g);
+      byGame[g] = {
+        wins: row?.wins || 0,
+        losses: row?.losses || 0,
+        draws: row?.draws || 0,
+        rating: row?.rating ?? 1000
+      };
+    }
     const cooldown = await canChangeName(env, user.userId);
     return json({
       profile: {
@@ -62,7 +76,8 @@ export async function handleAuth(pathname, request, env) {
         wins: stats?.wins || 0,
         losses: stats?.losses || 0,
         draws: stats?.draws || 0,
-        rating: stats?.rating ?? 1000
+        rating: stats?.rating ?? 1000,
+        byGame
       },
       cooldown
     });
@@ -124,7 +139,7 @@ export async function handleAuth(pathname, request, env) {
             ).bind(newName, Date.now(), user.userId).run();
             // 同步排行榜里的显示名，避免改名后看板还是旧名
             await env.DB.prepare(
-              "UPDATE players SET name = ? WHERE user_id = ?"
+              "UPDATE game_stats SET name = ? WHERE user_id = ?"
             ).bind(newName, user.userId).run();
             nameChanged = true;
           }

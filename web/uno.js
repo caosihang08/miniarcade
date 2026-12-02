@@ -1,0 +1,601 @@
+// ===== 联机 UNO 前端 =====
+const el = (id) => document.getElementById(id);
+
+const lobby = el("lobby");
+const gameRoom = el("gameRoom");
+const nameInput = el("nameInput");
+const roomInput = el("roomInput");
+const createBtn = el("createBtn");
+const joinBtn = el("joinBtn");
+const lobbyMsg = el("lobbyMsg");
+const roomLabel = el("roomLabel");
+const copyRoomBtn = el("copyRoomBtn");
+const copyLinkBtn = el("copyLinkBtn");
+const statusEl = el("status");
+const noticeEl = el("notice");
+const playersBar = el("playersBar");
+const opponentsEl = el("opponents");
+const handEl = el("hand");
+const drawPileEl = el("drawPile");
+const discardEl = el("discardPile");
+const colorDot = el("colorDot");
+const deckCountEl = el("deckCount");
+const turnHint = el("turnHint");
+const myNameEl = el("myName");
+const myCountEl = el("myCount");
+const mySeatEl = el("mySeat");
+const startBtn = el("startBtn");
+const drawBtn = el("drawBtn");
+const passBtn = el("passBtn");
+const unoBtn = el("unoBtn");
+const catchBtn = el("catchBtn");
+const leaveBtn = el("leaveBtn");
+const spectatorsBtn = el("spectatorsBtn");
+const spectatorsLabel = el("spectatorsLabel");
+const peoplePanel = el("peoplePanel");
+const peopleList = el("peopleList");
+const closePeopleBtn = el("closePeopleBtn");
+const colorPanel = el("colorPanel");
+const cancelColorBtn = el("cancelColorBtn");
+const chatBtn = el("chatBtn");
+const chatPanel = el("chatPanel");
+const chatGrid = el("chatGrid");
+const closeChatBtn = el("closeChatBtn");
+
+const COLOR_NAME = { r: "红", y: "黄", g: "绿", b: "蓝", w: "万能" };
+const VALUE_FACE = { skip: "⊘", rev: "⇄", d2: "+2", wild: "W", w4: "+4" };
+
+let currentUser = null;
+let ws = null;
+let currentRoom = "";
+let manualLeave = false;
+let wasKicked = false;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+
+// 游戏状态
+let mySeat = 0;
+let phase = "waiting";
+let playersList = [];
+let hand = [];
+let top = null;
+let currentColor = "r";
+let turn = 0;
+let deckCount = 0;
+let unoPending = null;
+let hasDrawn = false;
+let canStart = false;
+let pendingWildCard = null;
+let chatOptions = null;
+let chatTab = "text";
+let sayCooldownUntil = 0;
+
+// ===== 登录检查 =====
+async function requireLogin() {
+  try {
+    const res = await fetch("/api/me");
+    const data = await res.json();
+    if (!data.user) {
+      location.replace("auth.html?next=" + encodeURIComponent("uno.html" + location.search));
+      return false;
+    }
+    currentUser = data.user;
+    nameInput.value = data.user.displayName;
+    nameInput.disabled = true;
+    return true;
+  } catch (e) {
+    lobbyMsg.textContent = "无法确认登录状态，请刷新重试";
+    return false;
+  }
+}
+
+// ===== 连接 =====
+function connect(roomId) {
+  currentRoom = roomId;
+  manualLeave = false;
+  wasKicked = false;
+  if (ws) { try { ws.close(); } catch (e) { /* 已关 */ } }
+
+  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}`);
+
+  ws.onopen = () => {
+    reconnectAttempts = 0;
+    lobby.classList.add("hidden");
+    gameRoom.classList.remove("hidden");
+    roomLabel.textContent = roomId;
+    statusEl.textContent = "已连接";
+  };
+  ws.onmessage = (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch (e) { return; }
+    handleMessage(data);
+  };
+  ws.onclose = () => {
+    if (manualLeave || wasKicked) return;
+    statusEl.textContent = "连接断开，正在重连…";
+    scheduleReconnect();
+  };
+  ws.onerror = () => {
+    if (!gameRoom.classList.contains("hidden")) return;
+    lobbyMsg.textContent = "连接失败，请重试";
+  };
+}
+
+function scheduleReconnect() {
+  if (manualLeave || reconnectTimer) return;
+  if (reconnectAttempts >= 10) {
+    statusEl.textContent = "重连失败，请返回大厅重新加入";
+    return;
+  }
+  const delay = Math.min(1000 * Math.pow(1.4, reconnectAttempts), 6000);
+  reconnectAttempts++;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect(currentRoom);
+  }, delay);
+}
+
+function send(msg) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+
+// ===== 消息处理 =====
+function handleMessage(data) {
+  switch (data.type) {
+    case "state":
+      applyState(data);
+      break;
+    case "finished":
+      showNotice(`${data.winnerName} 出完了手牌，本局结束`, "info");
+      break;
+    case "kicked":
+      wasKicked = true;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      gameRoom.classList.add("hidden");
+      lobby.classList.remove("hidden");
+      lobbyMsg.textContent = data.text + "（如需继续，请重新加入房间）";
+      break;
+    case "opponentLeft":
+    case "system":
+      showNotice(data.text, "info");
+      break;
+    case "say":
+      showBubble(data);
+      break;
+    case "leaderboardStale":
+      showNotice("战绩写入失败，排行榜可能未更新", "error");
+      break;
+    case "error":
+      showNotice(data.text, "error");
+      break;
+  }
+}
+
+function applyState(s) {
+  mySeat = s.you;
+  phase = s.phase;
+  playersList = s.players || [];
+  hand = s.hand || [];
+  top = s.top;
+  currentColor = s.currentColor || "r";
+  turn = s.turn;
+  deckCount = s.deckCount || 0;
+  unoPending = s.unoPending;
+  hasDrawn = !!s.hasDrawn;
+  canStart = !!s.canStart;
+  render();
+}
+
+// ===== 渲染 =====
+function render() {
+  renderOpponents();
+  renderCenter();
+  renderHand();
+  renderActions();
+  renderPlayersBar();
+  renderStatus();
+}
+
+function mePlayer() {
+  return playersList.find((p) => p.player === mySeat);
+}
+
+function renderOpponents() {
+  opponentsEl.innerHTML = "";
+  const others = playersList.filter((p) => p.player !== 0 && p.player !== mySeat);
+  for (const p of others) {
+    const seat = document.createElement("div");
+    seat.className = "seat" + (p.player === turn && phase === "playing" ? " active" : "");
+    if (p.connected === false) seat.classList.add("offline");
+
+    const av = document.createElement("div");
+    av.className = "seat-avatar";
+    av.textContent = (p.name || "?").slice(0, 1);
+    const nm = document.createElement("div");
+    nm.className = "seat-name";
+    nm.textContent = p.name + (p.connected === false ? "（掉线）" : "");
+    const cards = document.createElement("div");
+    cards.className = "seat-cards";
+    cards.innerHTML = "";
+    for (let i = 0; i < Math.min(p.cards, 12); i++) {
+      const c = document.createElement("span");
+      c.className = "mini-card";
+      cards.appendChild(c);
+    }
+    const cnt = document.createElement("span");
+    cnt.className = "seat-count";
+    cnt.textContent = `${p.cards} 张`;
+    cards.appendChild(cnt);
+
+    seat.append(av, nm, cards);
+    if (p.uid) {
+      seat.classList.add("clickable");
+      seat.title = "查看 " + p.name + " 的主页";
+      seat.addEventListener("click", () => { location.href = "profile.html?uid=" + encodeURIComponent(p.uid); });
+    }
+    if (p.player === unoPending?.seat && !unoPending.called) {
+      const warn = document.createElement("span");
+      warn.className = "uno-warn";
+      warn.textContent = "UNO?";
+      seat.appendChild(warn);
+    }
+    opponentsEl.appendChild(seat);
+  }
+  if (!others.length) {
+    const empty = document.createElement("p");
+    empty.className = "uno-empty";
+    empty.textContent = phase === "playing" ? "" : "等待其他玩家加入…";
+    opponentsEl.appendChild(empty);
+  }
+}
+
+function renderCenter() {
+  // 弃牌堆
+  discardEl.innerHTML = "";
+  if (top) {
+    discardEl.appendChild(cardEl(top, { small: false }));
+  } else {
+    const placeholder = document.createElement("span");
+    placeholder.className = "pile-empty";
+    placeholder.textContent = "—";
+    discardEl.appendChild(placeholder);
+  }
+  colorDot.className = "color-dot color-" + (currentColor || "r");
+  colorDot.title = "当前颜色：" + (COLOR_NAME[currentColor] || "");
+  deckCountEl.textContent = deckCount;
+
+  const me = mePlayer();
+  const myTurn = phase === "playing" && turn === mySeat && mySeat !== 0;
+  if (phase === "waiting") turnHint.textContent = canStart ? "人齐了，点「开始游戏」" : "等待至少 2 人加入…";
+  else if (phase === "finished") turnHint.textContent = "本局结束，可重新开局";
+  else if (myTurn) turnHint.textContent = hasDrawn ? "摸到可以出的牌就出，或点「过牌」" : "轮到你出牌";
+  else turnHint.textContent = `等待 ${nameOf(turn)} 出牌…`;
+
+  myNameEl.textContent = me ? `你（${me.name}）` : "你";
+  myCountEl.textContent = `${hand.length} 张`;
+  mySeatEl.classList.toggle("active", !!myTurn);
+}
+
+function renderHand() {
+  handEl.innerHTML = "";
+  for (const card of hand) {
+    const c = cardEl(card, { clickable: phase === "playing" && turn === mySeat && mySeat !== 0 });
+    c.addEventListener("click", () => onCardClick(card));
+    handEl.appendChild(c);
+  }
+  if (!hand.length) {
+    const tip = document.createElement("p");
+    tip.className = "uno-empty";
+    tip.textContent = phase === "waiting" ? "开局后发牌" : "手里没有牌了";
+    handEl.appendChild(tip);
+  }
+}
+
+function renderActions() {
+  const playing = phase === "playing";
+  const myTurn = playing && turn === mySeat && mySeat !== 0;
+
+  startBtn.classList.toggle("hidden", !(canStart && mySeat !== 0));
+  drawBtn.classList.toggle("hidden", !myTurn || hasDrawn);
+  passBtn.classList.toggle("hidden", !myTurn || !hasDrawn);
+
+  const iHaveOne = hand.length === 1;
+  const pendingMe = unoPending && unoPending.seat === mySeat && !unoPending.called;
+  unoBtn.classList.toggle("hidden", !(playing && iHaveOne && pendingMe));
+
+  const canCatch = playing && unoPending && unoPending.seat !== mySeat && !unoPending.called && mySeat !== 0;
+  catchBtn.classList.toggle("hidden", !canCatch);
+  if (canCatch) catchBtn.textContent = `抓 ${nameOf(unoPending.seat)} 没喊 UNO`;
+}
+
+function renderPlayersBar() {
+  playersBar.innerHTML = "";
+  for (const p of playersList.filter((x) => x.player !== 0)) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "player-chip" + (p.player === turn && phase === "playing" ? " active-turn" : "");
+    const role = document.createElement("span");
+    role.className = "chip-role spec";
+    role.textContent = p.player;
+    const nm = document.createElement("span");
+    nm.className = "chip-name";
+    nm.textContent = p.name + (p.connected === false ? "（掉线）" : "") + (p.player === mySeat ? "（你）" : "");
+    chip.append(role, nm);
+    if (p.uid) chip.addEventListener("click", () => { location.href = "profile.html?uid=" + encodeURIComponent(p.uid); });
+    playersBar.appendChild(chip);
+  }
+  const specs = playersList.filter((x) => x.player === 0);
+  spectatorsBtn.classList.toggle("hidden", specs.length === 0);
+  spectatorsLabel.textContent = `观战 ${specs.length} 人`;
+  renderPeopleList();
+}
+
+function renderPeopleList() {
+  peopleList.innerHTML = "";
+  const order = (p) => (p.player === 0 ? 99 : p.player);
+  for (const p of [...playersList].sort((a, b) => order(a) - order(b))) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "people-row";
+    const role = document.createElement("span");
+    role.className = "chip-role spec";
+    role.textContent = p.player === 0 ? "观" : p.player;
+    const nm = document.createElement("span");
+    nm.className = "people-name";
+    nm.textContent = p.name + (p.player === mySeat ? "（你）" : "");
+    const tag = document.createElement("span");
+    tag.className = "people-tag";
+    tag.textContent = p.connected === false ? "掉线" : p.player === 0 ? "观战中" : `${p.cards} 张牌`;
+    row.append(role, nm, tag);
+    if (p.uid) row.addEventListener("click", () => { location.href = "profile.html?uid=" + encodeURIComponent(p.uid); });
+    peopleList.appendChild(row);
+  }
+}
+
+function renderStatus() {
+  if (phase === "playing") {
+    const me = turn === mySeat;
+    statusEl.textContent = me ? "轮到你出牌" : `等待 ${nameOf(turn)} 出牌…`;
+  } else if (phase === "finished") {
+    statusEl.textContent = "本局已结束";
+  } else {
+    statusEl.textContent = `等待玩家加入（${playersList.filter((p) => p.player !== 0).length}/4）`;
+  }
+}
+
+function nameOf(seat) {
+  const p = playersList.find((x) => x.player === seat);
+  return p ? p.name : "对手";
+}
+
+// ===== 卡牌元素 =====
+function cardEl(card, opts = {}) {
+  const div = document.createElement("div");
+  div.className = "uno-card card-" + (card.c === "w" ? "w" : card.c) + (opts.small ? " small" : "");
+  const val = document.createElement("span");
+  val.className = "card-value";
+  val.textContent = VALUE_FACE[card.v] || card.v;
+  const corner = document.createElement("span");
+  corner.className = "card-corner";
+  corner.textContent = VALUE_FACE[card.v] || card.v;
+  div.append(val, corner);
+  if (opts.clickable) div.classList.add("playable");
+  return div;
+}
+
+// ===== 交互 =====
+function onCardClick(card) {
+  if (phase !== "playing" || turn !== mySeat || mySeat === 0) return;
+  if (card.c === "w") {
+    pendingWildCard = card;
+    colorPanel.classList.remove("hidden");
+    return;
+  }
+  send({ type: "play", cardId: card.i });
+}
+
+document.querySelectorAll(".color-choice").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (!pendingWildCard) return;
+    send({ type: "play", cardId: pendingWildCard.i, color: btn.dataset.color });
+    pendingWildCard = null;
+    colorPanel.classList.add("hidden");
+  });
+});
+cancelColorBtn.addEventListener("click", () => {
+  pendingWildCard = null;
+  colorPanel.classList.add("hidden");
+});
+
+drawBtn.addEventListener("click", () => send({ type: "draw" }));
+passBtn.addEventListener("click", () => send({ type: "pass" }));
+startBtn.addEventListener("click", () => send({ type: "start" }));
+unoBtn.addEventListener("click", () => send({ type: "uno" }));
+catchBtn.addEventListener("click", () => send({ type: "catch" }));
+drawPileEl.addEventListener("click", () => {
+  if (phase === "playing" && turn === mySeat && mySeat !== 0 && !hasDrawn) send({ type: "draw" });
+});
+
+leaveBtn.addEventListener("click", () => {
+  manualLeave = true;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  if (ws) ws.close();
+  gameRoom.classList.add("hidden");
+  lobby.classList.remove("hidden");
+  lobbyMsg.textContent = "已离开房间";
+});
+
+// ===== 大厅操作 =====
+createBtn.addEventListener("click", async () => {
+  if (!currentUser) return;
+  createBtn.disabled = true;
+  lobbyMsg.textContent = "正在分配房间号…";
+  try {
+    const res = await fetch("/api/room/new?game=uno");
+    const data = await res.json();
+    if (!data.room) throw new Error(data.error || "分配失败");
+    lobbyMsg.textContent = "";
+    connect(data.room);
+    history.replaceState(null, "", "uno.html?room=" + encodeURIComponent(data.room));
+  } catch (e) {
+    lobbyMsg.textContent = "创建房间失败：" + e.message;
+  } finally {
+    createBtn.disabled = false;
+  }
+});
+
+async function joinRoom(room) {
+  if (!currentUser) return;
+  if (!/^\d{6}$/.test(room)) { lobbyMsg.textContent = "请输入 6 位房间号"; return; }
+  joinBtn.disabled = true;
+  lobbyMsg.textContent = "正在检查房间…";
+  try {
+    const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
+    const data = await res.json();
+    if (!data.exists) { lobbyMsg.textContent = "房间不存在，请检查房间号"; return; }
+    if (data.game && data.game !== "uno") {
+      lobbyMsg.textContent = "这是五子棋的房间号，UNO 请使用自己的房间";
+      return;
+    }
+    lobbyMsg.textContent = "";
+    connect(room);
+  } catch (e) {
+    lobbyMsg.textContent = "检查房间失败：" + e.message;
+  } finally {
+    joinBtn.disabled = false;
+  }
+}
+joinBtn.addEventListener("click", () => joinRoom(roomInput.value.trim()));
+
+copyRoomBtn.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(roomLabel.textContent);
+    copyRoomBtn.textContent = "已复制 ✓";
+    setTimeout(() => { copyRoomBtn.textContent = "复制房间号"; }, 1500);
+  } catch (e) { showNotice("房间号: " + roomLabel.textContent, "info"); }
+});
+
+copyLinkBtn.addEventListener("click", async () => {
+  const link = location.origin + "/uno?room=" + encodeURIComponent(roomLabel.textContent);
+  try {
+    await navigator.clipboard.writeText(link);
+    copyLinkBtn.textContent = "已复制 ✓";
+    setTimeout(() => { copyLinkBtn.textContent = "复制邀请链接"; }, 1800);
+    showNotice("链接已复制，发给朋友即可加入", "info");
+  } catch (e) {
+    showNotice(link, "info");
+  }
+});
+
+spectatorsBtn.addEventListener("click", () => {
+  renderPeopleList();
+  peoplePanel.classList.remove("hidden");
+});
+closePeopleBtn.addEventListener("click", () => peoplePanel.classList.add("hidden"));
+
+// ===== 提示条 =====
+let noticeTimer = null;
+function showNotice(text, type = "error") {
+  noticeEl.textContent = text;
+  noticeEl.className = "notice " + (type === "error" ? "notice-error" : "notice-info");
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => noticeEl.classList.add("hidden"), type === "error" ? 4000 : 3000);
+}
+
+// ===== 快捷发言 =====
+async function loadChatOptions() {
+  try {
+    const res = await fetch("/api/chat/options");
+    chatOptions = await res.json();
+    renderChatGrid();
+  } catch (e) { /* 忽略 */ }
+}
+
+function renderChatGrid() {
+  if (!chatOptions) return;
+  chatGrid.innerHTML = "";
+  if (chatTab === "text") {
+    for (const item of chatOptions.texts) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chat-item tone-" + (item.tone || "neutral");
+      b.textContent = item.text;
+      b.addEventListener("click", () => sendSay(item));
+      chatGrid.appendChild(b);
+    }
+  } else {
+    for (const emoji of chatOptions.emojis) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chat-item chat-emoji";
+      b.textContent = emoji;
+      b.addEventListener("click", () => sendSay(emoji));
+      chatGrid.appendChild(b);
+    }
+  }
+}
+
+function sendSay(item) {
+  const wait = sayCooldownUntil - Date.now();
+  if (wait > 0) { showNotice(`说太快了，${Math.ceil(wait / 1000)} 秒后再试`, "error"); return; }
+  if (typeof item === "string") send({ type: "say", emoji: item });
+  else send({ type: "say", id: item.id });
+  sayCooldownUntil = Date.now() + ((chatOptions && chatOptions.minIntervalMs) || 1500);
+  chatPanel.classList.add("hidden");
+}
+
+// 气泡贴在牌桌底部
+function showBubble(msg) {
+  const layer = document.querySelector(".uno-table");
+  if (!layer) return;
+  const b = document.createElement("div");
+  b.className = "bubble " + (msg.player === mySeat ? "right" : "left");
+  const who = document.createElement("span");
+  who.className = "bubble-name";
+  who.textContent = msg.name;
+  const body = document.createElement("span");
+  body.className = "bubble-body" + (msg.kind === "emoji" ? " bubble-emoji" : "");
+  body.textContent = msg.kind === "emoji" ? msg.emoji : msg.text;
+  b.append(who, body);
+  if (msg.uid) {
+    b.classList.add("clickable");
+    b.addEventListener("click", () => { location.href = "profile.html?uid=" + encodeURIComponent(msg.uid); });
+  }
+  layer.appendChild(b);
+  setTimeout(() => {
+    b.classList.add("fade-out");
+    setTimeout(() => b.remove(), 420);
+  }, 2600);
+}
+
+chatBtn.addEventListener("click", () => {
+  const opening = chatPanel.classList.contains("hidden");
+  chatPanel.classList.toggle("hidden", !opening);
+  if (opening) { chatOptions ? renderChatGrid() : loadChatOptions(); }
+});
+closeChatBtn.addEventListener("click", () => chatPanel.classList.add("hidden"));
+document.querySelectorAll(".chat-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    chatTab = tab.dataset.tab;
+    document.querySelectorAll(".chat-tab").forEach((t) => t.classList.toggle("active", t === tab));
+    renderChatGrid();
+  });
+});
+
+// ===== 启动 =====
+const params = new URLSearchParams(location.search);
+const inviteRoom = params.get("room");
+loadChatOptions();
+
+(async () => {
+  const ok = await requireLogin();
+  if (!ok) return;
+  if (inviteRoom) {
+    roomInput.value = inviteRoom;
+    lobbyMsg.textContent = "正在通过邀请链接加入房间…";
+    await joinRoom(inviteRoom);
+  }
+})();

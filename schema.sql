@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS login_fails (
 -- created_at 创建时间；last_active_at 最后一次有人进房的时间（用于孤儿清理）
 CREATE TABLE IF NOT EXISTS rooms (
   room_id TEXT PRIMARY KEY,
+  game TEXT NOT NULL DEFAULT 'gomoku',
   created_at INTEGER NOT NULL,
   last_active_at INTEGER NOT NULL DEFAULT 0
 );
@@ -68,6 +69,8 @@ CREATE TABLE IF NOT EXISTS games (
   move_count INTEGER NOT NULL DEFAULT 0,
   duration_ms INTEGER NOT NULL DEFAULT 0,
   moves TEXT NOT NULL DEFAULT '[]',      -- JSON: [[row,col,player], ...]
+  game TEXT NOT NULL DEFAULT 'gomoku',   -- gomoku / uno
+  players_json TEXT NOT NULL DEFAULT '', -- 多玩家对局的参与者列表
   played_at INTEGER NOT NULL
 );
 
@@ -87,3 +90,20 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_board ON messages(board_user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_from ON messages(from_user_id, board_user_id, created_at DESC);
+
+-- 按游戏分开的战绩与积分（多游戏支持）
+CREATE TABLE IF NOT EXISTS game_stats (
+  user_id TEXT NOT NULL,
+  game TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  wins INTEGER NOT NULL DEFAULT 0,
+  losses INTEGER NOT NULL DEFAULT 0,
+  draws INTEGER NOT NULL DEFAULT 0,
+  rating INTEGER NOT NULL DEFAULT 1000,
+  active_room TEXT NOT NULL DEFAULT '',
+  active_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, game)
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_stats_game ON game_stats(game, rating DESC, wins DESC);

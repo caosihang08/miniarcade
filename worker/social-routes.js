@@ -37,11 +37,26 @@ export async function handleSocial(pathname, request, env) {
 
     const row = await env.DB.prepare(
       `SELECT u.user_id, u.uid, u.display_name, u.motto, u.created_at, u.silent,
-              p.wins, p.losses, p.draws, p.rating, p.active_room, p.active_at
-         FROM users u LEFT JOIN players p ON p.user_id = u.user_id
+              gs.wins, gs.losses, gs.draws, gs.rating, gs.active_room, gs.active_at
+         FROM users u
+         LEFT JOIN game_stats gs ON gs.user_id = u.user_id AND gs.game = 'gomoku'
         WHERE u.uid = ?`
     ).bind(uid).first();
     if (!row) return json({ error: "用户不存在" }, 404);
+
+    const { results: perGame } = await env.DB.prepare(
+      "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
+    ).bind(row.user_id).all();
+    const byGame = {};
+    for (const g of ["gomoku", "uno"]) {
+      const st = (perGame || []).find((r) => r.game === g);
+      byGame[g] = {
+        wins: st?.wins || 0,
+        losses: st?.losses || 0,
+        draws: st?.draws || 0,
+        rating: st?.rating ?? 1000
+      };
+    }
 
     const viewer = await getCurrentUser(request, env);
     const isSelf = !!viewer && viewer.userId === row.user_id;
@@ -57,6 +72,7 @@ export async function handleSocial(pathname, request, env) {
         losses: row.losses || 0,
         draws: row.draws || 0,
         rating: row.rating ?? 1000,
+        byGame,
         isSelf,
         silent: isSelf ? !!row.silent : false, // 静默只有本人能看到自己的设置
         inGame: live,
