@@ -9,6 +9,18 @@ import { withSecurityHeaders, checkPostOrigin } from "./security.js";
 // 必须导出 Durable Object 类，Wrangler 才能找到它
 export { GameRoom, UnoRoom };
 
+// 统一的 JSON 响应：API 一律不缓存，避免读到旧数据
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      ...extraHeaders
+    }
+  });
+}
+
 // 房间号：6 位数字，避免 4 位太少撞车
 function randomRoomId() {
   return String(Math.floor(100000 + Math.random() * 900000));
@@ -63,12 +75,12 @@ async function handleRequest(request, env) {
         await env.DB.prepare(
           "INSERT INTO rooms (room_id, game, created_at, last_active_at) VALUES (?, ?, ?, 0)"
         ).bind(roomId, game, now).run();
-        return Response.json({ room: roomId, game });
+        return json({ room: roomId, game });
       } catch (e) {
         // 主键冲突：换一个号重试
       }
     }
-    return Response.json({ error: "房间号分配失败，请重试" }, { status: 500 });
+    return json({ error: "房间号分配失败，请重试" }, 500);
   }
 
   // 校验房间号是否存在（需登录，避免被当房间目录枚举）
@@ -79,7 +91,7 @@ async function handleRequest(request, env) {
     const row = await env.DB.prepare(
       "SELECT room_id, game FROM rooms WHERE room_id = ?"
     ).bind(roomId).first();
-    return Response.json({ exists: !!row, game: row ? (row.game || "gomoku") : "" });
+    return json({ exists: !!row, game: row ? (row.game || "gomoku") : "" });
   }
 
   // 排行榜：按积分降序（同分再看胜场），取前 10
@@ -94,15 +106,13 @@ async function handleRequest(request, env) {
        WHERE gs.game = ?
        ORDER BY gs.rating DESC, gs.wins DESC, gs.updated_at DESC LIMIT 10`
     ).bind(Date.now() - 2 * 60 * 60 * 1000, game).all();
-    return new Response(JSON.stringify(results || []), {
-      headers: { "Content-Type": "application/json" }
-    });
+    return json(results || []);
   }
 
   // 我的最近对局（不含棋谱，列表用）
   if (pathname === "/api/games/recent") {
     const user = await getCurrentUser(request, env);
-    if (!user) return Response.json({ error: "请先登录" }, { status: 401 });
+    if (!user) return json({ error: "请先登录" }, 401);
     const raw = parseInt(url.searchParams.get("limit") || "10", 10);
     const limit = Math.min(20, Math.max(1, Number.isNaN(raw) ? 10 : raw));
     const { results } = await env.DB.prepare(
@@ -112,22 +122,22 @@ async function handleRequest(request, env) {
        WHERE black_user_id = ? OR white_user_id = ? OR instr(players_json, ?) > 0
        ORDER BY played_at DESC LIMIT ?`
     ).bind(user.userId, user.userId, user.userId, limit).all();
-    return Response.json(results || []);
+    return json(results || []);
   }
 
   // 单局棋谱详情：只有当事人能看
   if (pathname.startsWith("/api/game/")) {
     const user = await getCurrentUser(request, env);
-    if (!user) return Response.json({ error: "请先登录" }, { status: 401 });
+    if (!user) return json({ error: "请先登录" }, 401);
     const gameId = decodeURIComponent(pathname.slice("/api/game/".length));
     const row = await env.DB.prepare("SELECT * FROM games WHERE game_id = ?").bind(gameId).first();
-    if (!row) return Response.json({ error: "对局不存在" }, { status: 404 });
+    if (!row) return json({ error: "对局不存在" }, 404);
     if (row.black_user_id !== user.userId && row.white_user_id !== user.userId) {
-      return Response.json({ error: "只能查看自己的对局" }, { status: 403 });
+      return json({ error: "只能查看自己的对局" }, 403);
     }
     let moves = [];
     try { moves = JSON.parse(row.moves || "[]"); } catch (e) { moves = []; }
-    return Response.json({ ...row, moves });
+    return json({ ...row, moves });
   }
 
   // 站点聚合数据：只暴露总量，不含任何个人信息
@@ -141,10 +151,7 @@ async function handleRequest(request, env) {
       env.DB.prepare("SELECT COUNT(*) AS n FROM rooms")
     ]);
     const pick = i => results[i]?.results?.[0]?.n || 0;
-    return Response.json(
-      { users: pick(0), games: pick(1), gamesToday: pick(2), rooms: pick(3) },
-      { headers: { "Cache-Control": "public, max-age=30" } }
-    );
+    return json({ users: pick(0), games: pick(1), gamesToday: pick(2), rooms: pick(3) });
   }
 
   // WebSocket 入口：必须已登录，身份从会话 Cookie 取，不信任前端参数

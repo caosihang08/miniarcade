@@ -98,8 +98,10 @@ function connect(roomId) {
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(`${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}`);
+  let openedOnce = false;
 
   ws.onopen = () => {
+    openedOnce = true;
     reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
@@ -113,6 +115,12 @@ function connect(roomId) {
   };
   ws.onclose = () => {
     if (manualLeave || wasKicked) return;
+    if (!openedOnce) {
+      gameRoom.classList.add("hidden");
+      lobby.classList.remove("hidden");
+      lobbyMsg.textContent = "进入房间失败：房间可能已被回收（空房间约 1 分钟后释放），请重新建房或让房主重发邀请链接";
+      return;
+    }
     statusEl.textContent = "连接断开，正在重连…";
     scheduleReconnect();
   };

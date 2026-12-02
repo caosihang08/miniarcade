@@ -7,7 +7,10 @@ import { chatOptions } from "./chat.js";
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), {
     status,
-    headers: { "Content-Type": "application/json" }
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store"
+    }
   });
 
 const BOARD_DAILY_LIMIT = 10;      // 对同一个人的留言板，每天最多 10 条

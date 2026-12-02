@@ -13,7 +13,12 @@ import { readJsonLimited } from "./security.js";
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json", ...headers }
+    headers: {
+      "Content-Type": "application/json",
+      // 账号/资料类接口不能缓存：否则改名、登出后仍会读到旧值
+      "Cache-Control": "no-store",
+      ...headers
+    }
   });
 }
 
