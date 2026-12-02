@@ -27,6 +27,9 @@ export default {
 
     // 分配新房间号：写入 D1 rooms 表，主键冲突则重试
     if (pathname === "/api/room/new") {
+      // 兜底：清理 24 小时内无人活跃的孤儿房间号
+      // created_at 会在有人进房时被 DO 刷新为活跃时间；正常房间空置后由 alarm 回收
+      await env.DB.prepare("DELETE FROM rooms WHERE created_at < ?").bind(Date.now() - 24 * 60 * 60 * 1000).run();
       for (let i = 0; i < 8; i++) {
         const roomId = randomRoomId();
         try {
@@ -77,10 +80,11 @@ export default {
         return new Response("房间不存在，请检查房间号", { status: 404 });
       }
 
-      // 把服务端确认的身份注入请求，GameRoom 从这里读取
+      // 把服务端确认的身份与房间号注入请求，GameRoom 从这里读取
       const headers = new Headers(request.headers);
       headers.set("X-User-Id", user.userId);
       headers.set("X-Display-Name", encodeURIComponent(user.displayName));
+      headers.set("X-Room-Id", roomId);
       const stub = env.GAME_ROOM.getByName(roomId);
       return stub.fetch(new Request(request, { headers }));
     }

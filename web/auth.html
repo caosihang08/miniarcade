@@ -58,13 +58,27 @@
       <p id="authMsg" class="auth-msg"></p>
     </div>
 
-    <!-- 恢复码展示（注册/重置后） -->
-    <div id="recoveryBox" class="recovery-box hidden">
-      <h2>请保存你的恢复码</h2>
-      <p class="recovery-warn">它只显示这一次。忘记密码时靠它重置，服务器不保存原文，之后无法再次查看。</p>
-      <div id="recoveryCode" class="recovery-code"></div>
-      <button id="copyRecoveryBtn" class="btn btn-ghost">复制恢复码</button>
-      <p id="recoverySaved" class="recovery-hint">抄下来或存到备忘录后，再继续。</p>
+    <!-- 注册成功：UID 与恢复码 -->
+    <div id="welcomeBox" class="welcome-box hidden">
+      <div class="welcome-icon">✓</div>
+      <h2>账号创建成功</h2>
+      <p class="welcome-sub">以下两项信息只在此展示一次，请务必保存</p>
+
+      <div class="credential-card uid-card">
+        <span class="credential-label">你的固定 UID</span>
+        <div id="uidValue" class="credential-value"></div>
+        <p class="credential-note">这是你的终身身份号，<b>永久不可修改</b>。朋友可凭它找到你，换设备也不会变。</p>
+        <button id="copyUidBtn" class="btn btn-ghost btn-small">复制 UID</button>
+      </div>
+
+      <div class="credential-card recovery-card">
+        <span class="credential-label">密码恢复码</span>
+        <div id="recoveryCode" class="credential-value recovery-value"></div>
+        <p class="credential-note">忘记密码时靠它重置。服务器不保存原文，<b>之后无法再次查看</b>。</p>
+        <button id="copyRecoveryBtn" class="btn btn-ghost btn-small">复制恢复码</button>
+      </div>
+
+      <p class="recovery-hint">建议截图保存，或抄到备忘录里。</p>
       <button id="continueBtn" class="btn auth-submit">我已保存，进入网站</button>
     </div>
   </div>

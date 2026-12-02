@@ -59,6 +59,47 @@ function validatePassword(p) {
 function validateDisplayName(n) {
   return typeof n === "string" && n.trim().length >= 1 && n.trim().length <= 12;
 }
+function validateMotto(m) {
+  return typeof m === "string" && m.trim().length <= 60;
+}
+
+// 昵称修改冷却：30 分钟
+const NAME_COOLDOWN_MS = 30 * 60 * 1000;
+
+// 原子分配终身不变的 8 位数字 UID
+async function allocateUid(env, userId) {
+  // 已有则直接返回（保证不可修改）
+  const existing = await env.DB.prepare("SELECT uid FROM users WHERE user_id = ?").bind(userId).first();
+  if (existing && existing.uid) return existing.uid;
+
+  // 计数器原子递增，保证并发不重号
+  const row = await env.DB.prepare(
+    "INSERT INTO counters (k, v) VALUES ('uid', 10000001) ON CONFLICT(k) DO UPDATE SET v = v + 1 RETURNING v"
+  ).first();
+  const uid = String(row.v);
+
+  // 只有 uid 为空时才写入，避免覆盖已分配的值
+  await env.DB.prepare(
+    "UPDATE users SET uid = ? WHERE user_id = ? AND (uid IS NULL OR uid = '')"
+  ).bind(uid, userId).run();
+
+  const final = await env.DB.prepare("SELECT uid FROM users WHERE user_id = ?").bind(userId).first();
+  return final ? final.uid : uid;
+}
+
+// 昵称是否可修改，返回 {allowed, nextAt, remainMs}
+async function canChangeName(env, userId) {
+  const row = await env.DB.prepare(
+    "SELECT name_changed_at FROM users WHERE user_id = ?"
+  ).bind(userId).first();
+  const last = row?.name_changed_at || 0;
+  const remain = last + NAME_COOLDOWN_MS - Date.now();
+  return {
+    allowed: remain <= 0,
+    nextAt: last + NAME_COOLDOWN_MS,
+    remainMs: Math.max(0, remain)
+  };
+}
 
 // 从 Cookie 头里取会话 token
 function getSessionToken(request) {
@@ -107,7 +148,8 @@ async function cleanExpiredSessions(env) {
 export {
   randomHex, sha256, derive, safeEqual,
   hashPassword, hashRecovery, hashToken,
-  validateUsername, validatePassword, validateDisplayName,
+  validateUsername, validatePassword, validateDisplayName, validateMotto,
   getSessionToken, sessionCookie, clearCookie,
-  getCurrentUser, createSession, cleanExpiredSessions
+  getCurrentUser, createSession, cleanExpiredSessions,
+  allocateUid, canChangeName, NAME_COOLDOWN_MS
 };

@@ -28,8 +28,19 @@ export class GameRoom extends DurableObject {
     name = name.trim().slice(0, 12) || "玩家";
     if (!pid) return new Response("请先登录", { status: 401 });
 
+    const roomId = request.headers.get("X-Room-Id") || "";
     const state = await this.getState();
+    state.roomId = roomId;
     this.expireSeats(state); // 清掉超过宽限期的断线座位
+
+    // 有人进房 → 取消待触发的回收，并刷新活跃时间
+    await this.ctx.storage.deleteAlarm();
+    if (roomId && this.env.DB) {
+      try {
+        await this.env.DB.prepare("UPDATE rooms SET created_at = ? WHERE room_id = ?")
+          .bind(Date.now(), roomId).run();
+      } catch (e) { /* 数据库暂不可用不影响进房 */ }
+    }
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -225,6 +236,7 @@ export class GameRoom extends DurableObject {
     if (a && a.kicked) return;
     if (!a || a.player === 0) {
       await this.broadcastState();
+      await this.scheduleReclaimIfEmpty();
       return;
     }
     const state = await this.getState();
@@ -236,11 +248,37 @@ export class GameRoom extends DurableObject {
       this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回到原座位` });
     }
     await this.broadcastState();
+    await this.scheduleReclaimIfEmpty();
   }
 
   async webSocketError(ws) {
     // 异常断开走同样的保留逻辑
     await this.webSocketClose(ws);
+  }
+
+  // ===== 房间号延迟回收 =====
+  // 有人断开时无条件安排一次回收检查；进房时会 deleteAlarm 取消
+  // 不依赖 close 事件里的连接数判断（该时点连接可能仍在列表中）
+  async scheduleReclaimIfEmpty() {
+    await this.ctx.storage.setAlarm(Date.now() + GRACE_MS + 5000);
+  }
+
+  async alarm() {
+    // 有人回来了（可能正在重连）→ 不回收
+    if (this.ctx.getWebSockets().length > 0) return;
+
+    const state = await this.getState();
+    const roomId = state.roomId || "";
+
+    // 清空房间状态，避免号码被重新分配时残留旧棋局
+    await this.ctx.storage.deleteAll();
+
+    // 从 rooms 表删除号码，之后可重新分配
+    if (roomId && this.env.DB) {
+      try {
+        await this.env.DB.prepare("DELETE FROM rooms WHERE room_id = ?").bind(roomId).run();
+      } catch (e) { /* 数据库暂不可用不影响状态清理 */ }
+    }
   }
 
   // ===== 战绩写入（按账号 user_id 归属）=====

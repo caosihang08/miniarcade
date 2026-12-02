@@ -490,6 +490,143 @@ h1 {
 .join-group .btn { flex: none; }
 .lobby-msg { margin-top: 14px; font-size: 13px; color: #f85149; min-height: 18px; }
 
+/* ===== 个人主页 ===== */
+.profile-app { max-width: 680px; }
+.profile-card {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 20px;
+  overflow: hidden;
+  text-align: left;
+}
+.profile-cover {
+  height: 130px;
+  position: relative;
+  background: linear-gradient(120deg, #1f6feb 0%, #6e40c9 52%, #bc4f9a 100%);
+  overflow: hidden;
+}
+.cover-grid {
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.08) 1px, transparent 1px);
+  background-size: 26px 26px;
+  mask-image: linear-gradient(to bottom, rgba(0,0,0,0.9), transparent);
+}
+.cover-label {
+  position: absolute; right: 18px; bottom: 14px;
+  font-size: 11px; letter-spacing: 2px; color: rgba(255,255,255,0.75);
+}
+.profile-head {
+  display: flex; align-items: flex-start; gap: 20px;
+  padding: 0 28px 20px;
+  margin-top: -38px;
+  position: relative;
+}
+.profile-avatar {
+  width: 88px; height: 88px; flex: none;
+  border-radius: 22px;
+  border: 4px solid #0d1117;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 38px; font-weight: 500;
+}
+.profile-identity { padding-top: 44px; min-width: 0; flex: 1; }
+.name-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.name-row h1 { font-size: 26px; margin: 0; letter-spacing: 1px; }
+.icon-btn {
+  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12);
+  color: #c9d1d9; border-radius: 8px; width: 30px; height: 30px;
+  cursor: pointer; font-size: 15px; line-height: 1;
+}
+.icon-btn:hover { background: rgba(88,166,255,0.2); color: #79c0ff; }
+.uid-row { display: flex; align-items: center; gap: 10px; margin: 8px 0 10px; }
+.uid-badge {
+  font-family: var(--font-mono), monospace;
+  font-size: 12px; color: #8b949e;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 6px; padding: 4px 10px;
+}
+.uid-badge b { color: #79c0ff; letter-spacing: 1px; }
+.motto {
+  font-size: 14px; color: #8b949e; line-height: 1.6;
+  margin: 0; word-break: break-word;
+}
+
+.stats-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+  padding: 0 28px 20px;
+}
+.stat-card {
+  background: rgba(255,255,255,0.035);
+  border: 1px solid rgba(255,255,255,0.07);
+  border-radius: 12px; padding: 16px 8px; text-align: center;
+}
+.stat-num { display: block; font-size: 26px; font-weight: 500; color: #e6edf3; }
+.stat-win { color: #56d364; }
+.stat-loss { color: #f85149; }
+.stat-rate { color: #79c0ff; }
+.stat-cap { display: block; font-size: 12px; color: #6e7681; margin-top: 4px; }
+
+.rate-bar-wrap { padding: 0 28px 22px; }
+.rate-bar {
+  height: 8px; border-radius: 99px;
+  background: rgba(255,255,255,0.07); overflow: hidden;
+}
+.rate-bar-fill {
+  height: 100%; width: 0; border-radius: 99px;
+  background: linear-gradient(90deg, #1f6feb, #56d364);
+  transition: width 0.5s ease;
+}
+.rate-caption { display: block; font-size: 12px; color: #6e7681; margin-top: 8px; }
+
+.profile-meta {
+  border-top: 1px solid rgba(255,255,255,0.07);
+  padding: 8px 28px 20px;
+}
+.meta-row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 11px 0; font-size: 13px;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+}
+.meta-row:last-child { border-bottom: none; }
+.meta-row span { color: #6e7681; }
+.meta-row b { color: #c9d1d9; font-weight: 400; }
+.cooldown-hint { padding: 0 28px 22px; font-size: 12px; }
+.cooldown-hint.ready { color: #56d364; }
+.cooldown-hint.waiting { color: #8b949e; }
+
+/* 编辑弹层 */
+.edit-panel {
+  position: absolute; inset: 0; z-index: 10;
+  display: flex; justify-content: center; align-items: flex-start;
+  padding: 80px 20px;
+  background: rgba(5, 8, 14, 0.72);
+  backdrop-filter: blur(4px);
+}
+.edit-card {
+  width: 100%; max-width: 420px;
+  background: #161b22;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 18px; padding: 26px;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+}
+.edit-card h2 { font-size: 20px; margin-bottom: 20px; }
+.edit-card .field-label { margin-top: 14px; }
+.field-hint { font-size: 12px; color: #6e7681; margin-top: 8px; }
+.field-textarea { resize: vertical; min-height: 76px; font-family: inherit; }
+.edit-actions { display: flex; gap: 10px; margin-top: 20px; }
+.edit-actions .btn { flex: 1; }
+
+@media (max-width: 600px) {
+  .profile-head { flex-direction: column; gap: 10px; padding: 0 20px 18px; }
+  .profile-avatar { width: 76px; height: 76px; font-size: 32px; }
+  .profile-identity { padding-top: 0; }
+  .stats-grid { grid-template-columns: repeat(2, 1fr); padding: 0 20px 18px; }
+  .rate-bar-wrap, .profile-meta, .cooldown-hint { padding-left: 20px; padding-right: 20px; }
+}
+
 /* ===== 登录页 ===== */
 .auth-app { max-width: 460px; }
 .auth-title { font-size: 32px; margin-bottom: 6px; }
@@ -526,28 +663,43 @@ h1 {
 .auth-msg-error { color: #f85149; }
 .auth-msg-ok { color: #7ee787; }
 
-/* 恢复码展示 */
-.recovery-box {
+/* 注册成功：UID + 恢复码 */
+.welcome-box {
   background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(227, 179, 65, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 18px;
   padding: 28px 24px;
   text-align: center;
 }
-.recovery-box h2 { font-size: 20px; color: #e3b341; margin-bottom: 10px; }
-.recovery-warn { font-size: 13px; color: #c9a227; line-height: 1.6; margin-bottom: 20px; }
-.recovery-code {
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px dashed rgba(227, 179, 65, 0.5);
-  border-radius: 10px;
-  padding: 16px;
-  font-family: var(--font-mono), monospace;
-  font-size: 20px;
-  letter-spacing: 2px;
-  color: #f0d98a;
-  margin-bottom: 16px;
-  user-select: all;
+.welcome-icon {
+  width: 52px; height: 52px; margin: 0 auto 14px;
+  border-radius: 50%; background: rgba(46, 160, 67, 0.18);
+  border: 1px solid rgba(63, 185, 80, 0.5);
+  color: #56d364; font-size: 26px;
+  display: flex; align-items: center; justify-content: center;
 }
+.welcome-box h2 { font-size: 22px; margin-bottom: 6px; }
+.welcome-sub { font-size: 13px; color: #8b949e; margin-bottom: 22px; }
+.credential-card {
+  border-radius: 14px; padding: 18px; margin-bottom: 14px; text-align: left;
+}
+.uid-card {
+  background: rgba(88, 166, 255, 0.08);
+  border: 1px solid rgba(88, 166, 255, 0.4);
+}
+.recovery-card {
+  background: rgba(227, 179, 65, 0.07);
+  border: 1px dashed rgba(227, 179, 65, 0.5);
+}
+.credential-label { font-size: 12px; color: #8b949e; letter-spacing: 1px; }
+.credential-value {
+  font-family: var(--font-mono), monospace;
+  font-size: 28px; font-weight: 500; letter-spacing: 3px;
+  color: #79c0ff; margin: 8px 0; user-select: all;
+}
+.recovery-value { font-size: 20px; color: #f0d98a; }
+.credential-note { font-size: 12px; color: #8b949e; line-height: 1.6; margin-bottom: 12px; }
+.credential-note b { color: #e6edf3; }
 .recovery-hint { font-size: 12px; color: #8b949e; margin: 16px 0 0; }
 
 /* 首页账号条 */

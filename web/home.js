@@ -8,7 +8,7 @@ async function initAccount() {
     const res = await fetch("/api/me");
     const data = await res.json();
     if (data.user) {
-      accountBar.innerHTML = '<span>你好，<b id="acctName"></b></span><button id="logoutBtn" class="link-btn">退出</button>';
+      accountBar.innerHTML = '<a class="link-btn" href="profile.html">个人主页</a><span>你好，<b id="acctName"></b></span><button id="logoutBtn" class="link-btn">退出</button>';
       document.getElementById("acctName").textContent = data.user.displayName;
       document.getElementById("logoutBtn").addEventListener("click", async () => {
         await fetch("/api/logout", { method: "POST" });

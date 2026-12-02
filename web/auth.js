@@ -7,10 +7,13 @@ const forms = {
 };
 const authMsg = document.getElementById("authMsg");
 const authCard = document.querySelector(".auth-card");
-const recoveryBox = document.getElementById("recoveryBox");
+const welcomeBox = document.getElementById("welcomeBox");
+const uidValueEl = document.getElementById("uidValue");
 const recoveryCodeEl = document.getElementById("recoveryCode");
+const copyUidBtn = document.getElementById("copyUidBtn");
 const copyRecoveryBtn = document.getElementById("copyRecoveryBtn");
 const continueBtn = document.getElementById("continueBtn");
+let pendingUid = "";
 
 // 支持 ?next=xxx 指定登录后去哪
 const nextUrl = new URLSearchParams(location.search).get("next") || "index.html";
@@ -52,22 +55,36 @@ async function post(path, body) {
   return { ok: res.ok, data };
 }
 
-// 展示恢复码（只显示一次）
-function showRecovery(code) {
+// 注册成功：UID + 恢复码（都只显示一次）
+function showWelcome(uid, code) {
   authCard.classList.add("hidden");
-  recoveryBox.classList.remove("hidden");
+  welcomeBox.classList.remove("hidden");
+  pendingUid = uid || "";
+  uidValueEl.textContent = uid ? "#" + uid : "—";
   recoveryCodeEl.textContent = code;
+
+  // 只有注册才有 UID；重置密码只换恢复码
+  document.querySelector(".uid-card").classList.toggle("hidden", !uid);
+
+  copyUidBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(uid);
+      copyUidBtn.textContent = "已复制 ✓";
+      setTimeout(() => { copyUidBtn.textContent = "复制 UID"; }, 1500);
+    } catch (e) { /* 忽略 */ }
+  };
   copyRecoveryBtn.onclick = async () => {
     try {
       await navigator.clipboard.writeText(code);
       copyRecoveryBtn.textContent = "已复制 ✓";
       setTimeout(() => { copyRecoveryBtn.textContent = "复制恢复码"; }, 1500);
-    } catch (e) {
-      showError("复制失败，请手动抄写");
-    }
+    } catch (e) { /* 忽略 */ }
   };
   continueBtn.onclick = () => location.href = nextUrl;
 }
+
+// 兼容旧的调用名
+function showRecovery(code, uid) { showWelcome(uid, code); }
 
 // 登录
 forms.login.addEventListener("submit", async (e) => {
@@ -91,7 +108,7 @@ forms.register.addEventListener("submit", async (e) => {
     password: document.getElementById("regPassword").value
   });
   if (!ok) return showError(data.error || "注册失败");
-  showRecovery(data.recoveryCode);
+  showWelcome(data.uid, data.recoveryCode);
 });
 
 // 找回密码
@@ -104,5 +121,5 @@ forms.recover.addEventListener("submit", async (e) => {
     newPassword: document.getElementById("recPassword").value
   });
   if (!ok) return showError(data.error || "重置失败");
-  showRecovery(data.recoveryCode);
+  showWelcome(null, data.recoveryCode);
 });

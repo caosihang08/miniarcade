@@ -1,9 +1,10 @@
 // 账号相关 HTTP 接口
 import {
   randomHex, derive, safeEqual, hashPassword, hashRecovery, hashToken,
-  validateUsername, validatePassword, validateDisplayName,
+  validateUsername, validatePassword, validateDisplayName, validateMotto,
   getSessionToken, sessionCookie, clearCookie,
-  getCurrentUser, createSession, cleanExpiredSessions
+  getCurrentUser, createSession, cleanExpiredSessions,
+  allocateUid, canChangeName
 } from "./auth.js";
 
 function json(data, status = 200, headers = {}) {
@@ -26,10 +27,77 @@ function normalizeCode(s) {
 }
 
 export async function handleAuth(pathname, request, env) {
-  // 查询当前登录状态
+  // 查询当前登录状态（顺带为迁移前的老账号补齐 UID）
   if (pathname === "/api/me" && request.method === "GET") {
     const user = await getCurrentUser(request, env);
-    return json({ user });
+    if (!user) return json({ user: null });
+    const uid = await allocateUid(env, user.userId);
+    return json({ user: { ...user, uid } });
+  }
+
+  // 个人主页资料：账号信息 + 战绩 + 昵称冷却
+  if (pathname === "/api/profile" && request.method === "GET") {
+    const user = await getCurrentUser(request, env);
+    if (!user) return json({ error: "请先登录" }, 401);
+    const uid = await allocateUid(env, user.userId);
+    const row = await env.DB.prepare(
+      "SELECT display_name, motto, name_changed_at, created_at FROM users WHERE user_id = ?"
+    ).bind(user.userId).first();
+    const stats = await env.DB.prepare(
+      "SELECT wins, losses, draws FROM players WHERE user_id = ?"
+    ).bind(user.userId).first();
+    const cooldown = await canChangeName(env, user.userId);
+    return json({
+      profile: {
+        uid,
+        username: user.username,
+        displayName: row?.display_name || user.displayName,
+        motto: row?.motto || "",
+        createdAt: row?.created_at || 0,
+        wins: stats?.wins || 0,
+        losses: stats?.losses || 0,
+        draws: stats?.draws || 0
+      },
+      cooldown
+    });
+  }
+
+  // 修改资料：昵称（30分钟冷却）/ 宣言（随时可改）
+  if (pathname === "/api/profile" && request.method === "POST") {
+    const user = await getCurrentUser(request, env);
+    if (!user) return json({ error: "请先登录" }, 401);
+    let body;
+    try { body = await request.json(); } catch (e) { return json({ error: "请求格式错误" }, 400); }
+
+    const wantsName = body.displayName !== undefined;
+    const wantsMotto = body.motto !== undefined;
+    if (!wantsName && !wantsMotto) return json({ error: "没有要修改的内容" }, 400);
+
+    if (wantsName) {
+      const newName = String(body.displayName).trim();
+      if (!validateDisplayName(newName)) return json({ error: "昵称需 1-12 个字符" }, 400);
+      const current = await env.DB.prepare(
+        "SELECT display_name FROM users WHERE user_id = ?"
+      ).bind(user.userId).first();
+      if (newName === current?.display_name) return json({ error: "新昵称与当前相同" }, 400);
+      const cd = await canChangeName(env, user.userId);
+      if (!cd.allowed) {
+        return json({ error: "昵称 30 分钟内只能修改一次", nextAt: cd.nextAt }, 429);
+      }
+      await env.DB.prepare(
+        "UPDATE users SET display_name = ?, name_changed_at = ? WHERE user_id = ?"
+      ).bind(newName, Date.now(), user.userId).run();
+    }
+
+    if (wantsMotto) {
+      const motto = String(body.motto).trim();
+      if (!validateMotto(motto)) return json({ error: "宣言最多 60 字" }, 400);
+      await env.DB.prepare(
+        "UPDATE users SET motto = ? WHERE user_id = ?"
+      ).bind(motto, user.userId).run();
+    }
+
+    return json({ ok: true });
   }
 
   // 注册
@@ -59,13 +127,17 @@ export async function handleAuth(pathname, request, env) {
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).bind(userId, username, displayName, passwordHash, salt, recoveryHash, Date.now()).run();
 
+    // 注册时立即分配终身不变的 UID
+    const uid = await allocateUid(env, userId);
+
     await cleanExpiredSessions(env);
     const session = await createSession(env, userId);
 
     return json({
       ok: true,
-      recoveryCode, // 仅此一次返回，之后无法再查看
-      user: { userId, username, displayName }
+      uid,           // 终身不变，注册页会重点提示
+      recoveryCode,  // 仅此一次返回，之后无法再查看
+      user: { userId, uid, username, displayName }
     }, 200, { "Set-Cookie": sessionCookie(session.token, session.maxAge) });
   }
 
@@ -88,9 +160,10 @@ export async function handleAuth(pathname, request, env) {
 
     await cleanExpiredSessions(env);
     const session = await createSession(env, row.user_id);
+    const uid = await allocateUid(env, row.user_id);
     return json({
       ok: true,
-      user: { userId: row.user_id, username: row.username, displayName: row.display_name }
+      user: { userId: row.user_id, uid, username: row.username, displayName: row.display_name }
     }, 200, { "Set-Cookie": sessionCookie(session.token, session.maxAge) });
   }
 

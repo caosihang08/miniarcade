@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 个人主页</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app profile-app">
+    <nav class="top-nav">
+      <a href="index.html" class="back-link">← 返回首页</a>
+      <span class="nav-brand">MiniArcade</span>
+    </nav>
+
+    <div class="profile-card">
+      <!-- 封面 -->
+      <div class="profile-cover">
+        <div class="cover-grid"></div>
+        <span class="cover-label">MINIARCADE / PROFILE</span>
+      </div>
+
+      <!-- 头像与身份 -->
+      <div class="profile-head">
+        <div class="profile-avatar" id="avatar">
+          <span id="avatarLetter">玩</span>
+        </div>
+        <div class="profile-identity">
+          <div class="name-row">
+            <h1 id="displayName">加载中…</h1>
+            <button id="editBtn" class="icon-btn" title="编辑资料">✎</button>
+          </div>
+          <div class="uid-row">
+            <span class="uid-badge">UID <b id="uidValue">—</b></span>
+            <button id="copyUidBtn" class="link-btn">复制</button>
+          </div>
+          <p class="motto" id="motto">这个人很神秘，还没有写下宣言</p>
+        </div>
+      </div>
+
+      <!-- 战绩统计 -->
+      <div class="stats-grid">
+        <div class="stat-card">
+          <span class="stat-num stat-win" id="wins">0</span>
+          <span class="stat-cap">胜场</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-num stat-loss" id="losses">0</span>
+          <span class="stat-cap">负场</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-num" id="draws">0</span>
+          <span class="stat-cap">平局</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-num stat-rate" id="winRate">—</span>
+          <span class="stat-cap">胜率</span>
+        </div>
+      </div>
+
+      <!-- 胜率进度条 -->
+      <div class="rate-bar-wrap">
+        <div class="rate-bar"><div class="rate-bar-fill" id="rateFill"></div></div>
+        <span class="rate-caption" id="totalGames">共 0 场对局</span>
+      </div>
+
+      <!-- 账号信息 -->
+      <div class="profile-meta">
+        <div class="meta-row"><span>登录账号</span><b id="username">—</b></div>
+        <div class="meta-row"><span>加入时间</span><b id="createdAt">—</b></div>
+        <div class="meta-row"><span>UID</span><b>终身固定，不可修改</b></div>
+      </div>
+
+      <p id="cooldownHint" class="cooldown-hint"></p>
+    </div>
+
+    <!-- 编辑资料弹层 -->
+    <div id="editPanel" class="edit-panel hidden">
+      <div class="edit-card">
+        <h2>编辑资料</h2>
+        <label class="field-label">昵称</label>
+        <input id="editName" class="field-input" type="text" maxlength="12" placeholder="1-12 字">
+        <p id="nameHint" class="field-hint"></p>
+        <label class="field-label">个性宣言</label>
+        <textarea id="editMotto" class="field-input field-textarea" maxlength="60" placeholder="写点什么介绍自己，最多 60 字"></textarea>
+        <p id="editMsg" class="auth-msg"></p>
+        <div class="edit-actions">
+          <button id="cancelEditBtn" class="btn btn-ghost">取消</button>
+          <button id="saveEditBtn" class="btn">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="profile.js"></script>
+</body>
+</html>

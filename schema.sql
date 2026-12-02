@@ -1,13 +1,23 @@
--- 账号表：用户名唯一，密码只存哈希与盐
+-- 账号表：username 用于登录，uid 是终身不变的公开身份号
 CREATE TABLE IF NOT EXISTS users (
   user_id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
+  uid TEXT UNIQUE,
   display_name TEXT NOT NULL,
+  motto TEXT NOT NULL DEFAULT '',
+  name_changed_at INTEGER NOT NULL DEFAULT 0,
   password_hash TEXT NOT NULL,
   salt TEXT NOT NULL,
   recovery_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+
+-- UID 分配计数器
+CREATE TABLE IF NOT EXISTS counters (
+  k TEXT PRIMARY KEY,
+  v INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO counters (k, v) VALUES ('uid', 10000000);
 
 -- 会话表：只存 token 的哈希，原始 token 仅在浏览器 Cookie 里
 CREATE TABLE IF NOT EXISTS sessions (
@@ -16,13 +26,13 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at INTEGER NOT NULL
 );
 
--- 房间号表：由服务端分配，PRIMARY KEY 保证不撞车
+-- 房间号表：房间空置后由 Durable Object 回收删除
 CREATE TABLE IF NOT EXISTS rooms (
   room_id TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL
 );
 
--- 战绩表：按账号 ID 归属，昵称仅用于显示
+-- 战绩表：按账号 ID 归属
 CREATE TABLE IF NOT EXISTS players (
   user_id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
