@@ -264,6 +264,7 @@ const MiniArcadeSettings = (() => {
     ]));
     g3.append(actionRow("说明书", "随时查询基础规则、牌型与常见超时", [
       { text: "基础", onClick: () => openManual("site") },
+      { text: "超时", onClick: () => openManual("limits") },
       { text: "五子棋", onClick: () => openManual("gomoku") },
       { text: "UNO", onClick: () => openManual("uno") }
     ]));
