@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 小游戏合集</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app home-app">
+    <header class="home-header">
+      <h1 class="home-title">MiniArcade</h1>
+      <p class="home-tagline">一个打开就能玩的小游戏合集</p>
+      <p class="home-desc">选一个游戏，随时开一局。</p>
+    </header>
+
+    <div class="game-grid">
+      <!-- 第一款：五子棋（可玩） -->
+      <a href="gomoku.html" class="game-card-link">
+        <article class="game-card">
+          <div class="card-icon card-icon-gomoku">五</div>
+          <h2>五子棋</h2>
+          <p>经典对弈。落子成五，即可获胜。</p>
+          <div class="card-tags">
+            <span class="tag tag-green">可玩</span>
+            <span class="tag">单机</span>
+            <span class="tag">双人轮流</span>
+          </div>
+          <span class="card-cta">开始游戏 →</span>
+        </article>
+      </a>
+
+      <!-- 第二款：联机五子棋 -->
+      <a href="multiplayer.html" class="game-card-link">
+        <article class="game-card">
+          <div class="card-icon card-icon-multi">联</div>
+          <h2>联机五子棋</h2>
+          <p>创建房间，把房间号发给朋友，实时对弈。</p>
+          <div class="card-tags">
+            <span class="tag tag-green">可玩</span>
+            <span class="tag tag-purple">联机</span>
+            <span class="tag">实时对战</span>
+          </div>
+          <span class="card-cta">开始游戏 →</span>
+        </article>
+      </a>
+
+      <!-- 第三款：占位 -->
+      <article class="game-card card-soon">
+        <div class="card-icon card-icon-soon">?</div>
+        <h2>更多游戏</h2>
+        <p>新游戏正在路上，敬请期待。</p>
+        <div class="card-tags">
+          <span class="tag tag-gray">敬请期待</span>
+        </div>
+        <span class="card-cta cta-disabled">即将上线</span>
+      </article>
+    </div>
+
+    <!-- 排行榜 -->
+    <section class="leaderboard-section">
+      <h2 class="section-title">玩家排行榜</h2>
+      <p class="section-sub">联机对战的胜负记录 · 只统计联机五子棋</p>
+      <div id="leaderboard" class="leaderboard">
+        <p class="lb-loading">加载中…</p>
+      </div>
+    </section>
+
+    <footer class="home-footer">
+      <span>MiniArcade · 从零开始的项目</span>
+    </footer>
+  </div>
+  <script src="home.js"></script>
+</body>
+</html>

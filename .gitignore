@@ -1,0 +1,16 @@
+# 依赖
+node_modules/
+
+# Wrangler 本地状态与日志
+.wrangler/
+.dev.vars
+.env
+
+# 临时测试文件
+_ws_*.mjs
+_lb_*.mjs
+*.log
+
+# 系统文件
+.DS_Store
+Thumbs.db

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 五子棋</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <!-- 顶部导航：返回首页 -->
+    <nav class="top-nav">
+      <a href="index.html" class="back-link">← 返回游戏列表</a>
+      <span class="nav-brand">MiniArcade</span>
+    </nav>
+
+    <h1>五子棋</h1>
+    <p id="status" class="status">黑棋先手，请落子</p>
+
+    <div class="game-area">
+      <!-- 左侧：黑方面板 -->
+      <aside class="player-panel black-panel" id="panelBlack">
+        <div class="player-badge black-badge">黑</div>
+        <div class="player-name">黑方</div>
+        <div class="stat-row">
+          <span class="stat-label">落子</span>
+          <span class="stat-value" id="blackMoves">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">胜场</span>
+          <span class="stat-value" id="blackWins">0</span>
+        </div>
+      </aside>
+
+      <!-- 中间：棋盘 -->
+      <div id="board" class="board"></div>
+
+      <!-- 右侧：白方面板 -->
+      <aside class="player-panel white-panel" id="panelWhite">
+        <div class="player-badge white-badge">白</div>
+        <div class="player-name">白方</div>
+        <div class="stat-row">
+          <span class="stat-label">落子</span>
+          <span class="stat-value" id="whiteMoves">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">胜场</span>
+          <span class="stat-value" id="whiteWins">0</span>
+        </div>
+      </aside>
+    </div>
+
+    <div class="controls">
+      <button id="restart" class="btn">重新开始</button>
+      <button id="soundToggle" class="btn btn-ghost">音效：开</button>
+    </div>
+  </div>
+  <script src="game.js"></script>
+</body>
+</html>
