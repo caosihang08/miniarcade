@@ -72,12 +72,15 @@ export default async function run() {
   for (let i = 0; i < 50; i++) {
     const sa = last(a, "state");
     const sb = last(b, "state");
-    if (sa?.phase === "playing" && sa?.hand?.length === 7 && sb?.hand?.length === 7) break;
+    // 起始牌若是 +2，首位玩家会多摸 2 张，因此用 >=7 判断
+    if (sa?.phase === "playing" && sa?.hand?.length >= 7 && sb?.hand?.length >= 7) break;
     await wait(100);
   }
   const st = last(a, "state");
   check("开始后进入对局", st?.phase === "playing", st?.phase);
-  check("每人 7 张牌", st?.hand?.length === 7 && last(b, "state")?.hand?.length === 7);
+  check("每人至少 7 张牌（起始 +2 会多摸）",
+    st?.hand?.length >= 7 && last(b, "state")?.hand?.length >= 7,
+    `a=${st?.hand?.length} b=${last(b, "state")?.hand?.length} top=${st?.top?.v}`);
   check("有翻开的第一张牌", !!st?.top?.v, JSON.stringify(st?.top));
   check("双方手牌互不可见", JSON.stringify(st.hand) !== JSON.stringify(last(b, "state").hand));
 

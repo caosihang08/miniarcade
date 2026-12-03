@@ -241,10 +241,29 @@ export default async function run() {
     read("schema.sql").includes("bot_level") && read("migrate-v12.sql").includes("bot_level")
     && workerIndex.includes("X-Bot-Level"));
   check("回放与说明书不含旧文案", !read("web/guide.js").includes("偏好保存在本机浏览器"));
+  const ludoBoardSrc = read("web/ludo-board.js");
   check("飞行棋前端从服务端取棋盘几何",
-    ludoSrc.includes("/api/ludo/rules") && ludoSrc.includes("personSvg")
-    && ludoSrc.includes("truckSvg") && ludoSrc.includes("didaoSvg"));
+    ludoSrc.includes("/api/ludo/rules") && ludoBoardSrc.includes("personSvg")
+    && ludoBoardSrc.includes("truckSvg") && ludoBoardSrc.includes("gateSvg")
+    && ludoSrc.includes("MiniArcadeLudoBoard.mount"));
   const profileJs = read("web/profile.js");
   check("个人主页回放统一跳到 replay.html",
     profileJs.includes('replay.html?id=') && !profileJs.includes("openReplay("));
+
+  // _headers：每条路径必须紧跟自己的响应头，否则 wrangler 视为空规则、页面被缓存
+  const headerBlocks = read("web/_headers").replace(/\r\n/g, "\n")
+    .split(/\n{2,}/).map((b) => b.split("\n").filter((l) => l && !l.startsWith("#")));
+  const emptyRules = headerBlocks.filter((b) => b.length && !b.slice(1).some((l) => l.startsWith("  ")));
+  check("_headers 没有空规则（每条路径都带响应头）", emptyRules.length === 0,
+    emptyRules.map((b) => b[0]).join(","));
+  const noCache = read("web/_headers").replace(/\r\n/g, "\n");
+  const missing = htmlFiles
+    .map((f) => (f === "index.html" ? "/" : "/" + f.replace(/\.html$/, "")))
+    .filter((route) => {
+      const at = noCache.indexOf("\n" + route + "\n");
+      if (at < 0) return true;
+      const rest = noCache.slice(at + route.length + 2).split("\n").filter(Boolean);
+      return !String(rest[0] || "").trim().startsWith("Cache-Control: no-cache");
+    });
+  check("每个页面的无后缀路由都不缓存", missing.length === 0, missing.join(","));
 }

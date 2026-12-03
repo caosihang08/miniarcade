@@ -9,7 +9,8 @@ import {
   initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom
 } from "./room-host.js";
 import {
-  ai, levelFromHeaders, ensureBot, isBot, isBotPid, BotScheduler
+  ai, levelFromHeaders, ensureBot, addBot, removeBot, botLevelAt,
+  isBot, isBotPid, BotScheduler
 } from "./ai-bot.js";
 
 const SIZE = 15;
@@ -92,13 +93,7 @@ export class GameRoom extends DurableObject {
     server.serializeAttachment({ pid, name, uid, silent, player, joinedAt: Date.now() });
 
     // 两人到齐且处于等待阶段 → 开局
-    let justStarted = false;
-    const seated = this.seatedCount(state);
-    if (state.phase === PHASE.WAITING && seated === 2) {
-      state.phase = PHASE.PLAYING;
-      this.startClock(state);
-      justStarted = true;
-    }
+    const justStarted = this.maybeStart(state);
     // 兜底：老房间没有房主记录时，把第一个入座的玩家设为房主
     if (!state.hostPid && player > 0) {
       setHost(state, { pid, uid, name });
@@ -181,6 +176,12 @@ export class GameRoom extends DurableObject {
       case "sit":
       case "takeSeat":
         await this.handleSit(ws, a, state, data);
+        break;
+      case "addBot":
+        await this.handleBot(ws, a, state, data, true);
+        break;
+      case "removeBot":
+        await this.handleBot(ws, a, state, data, false);
         break;
       case "stand":
         await this.handleStand(ws, a, state);
@@ -470,6 +471,27 @@ export class GameRoom extends DurableObject {
     this.broadcast({ type: "undoDeclined", text: "对方拒绝了悔棋请求" });
   }
 
+  // ===== 电脑座位：房主可给任意空位补人机，支持多个电脑 =====
+  async handleBot(ws, a, state, data, adding) {
+    if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以安排电脑");
+    const seat = Number(data && data.seat);
+    const result = adding
+      ? addBot(state, seat, data && data.level, 2)
+      : removeBot(state, seat);
+    if (!result.ok) return this.err(ws, result.error);
+
+    const justStarted = adding ? this.maybeStart(state) : false;
+    await this.setState(state);
+    if (justStarted) await this.markLive(state);
+    await this.broadcastState();
+    this.broadcast({
+      type: "system",
+      text: adding ? `${result.name} 坐上了 ${seat} 号位` : `电脑离开了 ${seat} 号位`
+    });
+    if (justStarted) this.broadcast({ type: "started" });
+    if (state.phase === PHASE.PLAYING && isBot(state, state.currentPlayer)) this.scheduleBotMove();
+  }
+
   // ===== 座位：观战者入座、玩家换座 / 转观战 =====
   async handleSit(ws, a, state, data) {
     if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，不能换座位");
@@ -496,12 +518,7 @@ export class GameRoom extends DurableObject {
       seat.disconnectedAt = 0;
     }
 
-    let justStarted = false;
-    if (this.seatedCount(state) === 2 && state.phase === PHASE.WAITING) {
-      state.phase = PHASE.PLAYING;
-      this.startClock(state);
-      justStarted = true;
-    }
+    const justStarted = this.maybeStart(state);
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
     if (state.phase === PHASE.PLAYING && isBot(state, state.currentPlayer)) this.scheduleBotMove();
@@ -892,6 +909,7 @@ export class GameRoom extends DurableObject {
       if (s) {
         list.push({
           player: num, name: s.name, uid: s.uid || "", connected: s.connected,
+          isBot: !!s.isBot, botLevel: botLevelAt(state, num),
           isHost: s.pid === state.hostPid, joinedAt: s.joinedAt || 0
         });
       }
@@ -923,6 +941,14 @@ export class GameRoom extends DurableObject {
   }
 
   // ===== 计时：每方累计用时 + 本步开始时间 =====
+  // 两人到齐就开局。进房、换座、补电脑都走这一处，避免三份副本状态不一致。
+  maybeStart(state) {
+    if (state.phase !== PHASE.WAITING || this.seatedCount(state) !== 2) return false;
+    state.phase = PHASE.PLAYING;
+    this.startClock(state);
+    return true;
+  }
+
   startClock(state) {
     const now = Date.now();
     state.turnStartedAt = now;

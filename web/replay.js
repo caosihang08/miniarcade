@@ -258,37 +258,12 @@ function ludoAction(ev) {
   return "";
 }
 
-function replayCellType(r, c) {
-  const b = ludoBoardInfo;
-  const at = (p) => p && p[0] === r && p[1] === c;
-  if (at(b.center)) return "center";
-  for (let f = 0; f < 4; f++) {
-    if ((b.bases[f] || []).some(at)) return "base-" + f;
-    if ((b.lanes[f] || []).some(at)) return "lane-" + f;
-  }
-  const idx = b.track.findIndex(at);
-  return idx >= 0 ? "track-" + idx : "empty";
-}
-
 function renderLudo() {
   const cur = states[step];
   const root = el("ludoReplayBoard");
-  root.textContent = "";
-  root.style.gridTemplateColumns = "repeat(15, 1fr)";
-  root.style.gridTemplateRows = "repeat(15, 1fr)";
-  const cells = {};
-  for (let r = 0; r < 15; r++) {
-    for (let c = 0; c < 15; c++) {
-      const type = replayCellType(r, c);
-      const d = document.createElement("div");
-      d.className = "ludo-cell " + type;
-      if (type.startsWith("track-")) d.classList.add("tone-" + (Number(type.slice(6)) % 4));
-      else if (type.startsWith("base-") || type.startsWith("lane-")) d.classList.add("tone-" + type.slice(-1));
-      if (type === "center") d.textContent = "地道";
-      root.appendChild(d);
-      cells[r + "," + c] = d;
-    }
-  }
+  // 与游戏页共用同一份棋盘美术，回放不会出现"另一种棋盘"
+  const mounted = MiniArcadeLudoBoard.mount(root, ludoBoardInfo, { flat: true });
+  const cells = mounted.cells;
   const cellCounts = {};
   for (const seat of [1, 2, 3, 4]) {
     const faction = (cur.factions && cur.factions[String(seat)]) ?? 0;
@@ -301,7 +276,7 @@ function renderLudo() {
       else if (pos.z === "home") coord = ludoBoardInfo.center;
       if (!coord) return;
       const key = coord[0] + "," + coord[1];
-      const cell = cells[key];
+      const cell = cells.get(key);
       if (!cell) return;
       cellCounts[key] = (cellCounts[key] || 0) + 1;
       const p = document.createElement("div");

@@ -84,117 +84,25 @@ async function loadBoard() {
   if (!board || !board.track || !board.factions) throw new Error("棋盘数据加载失败");
 }
 
-function cellKey(r, c) { return r + "," + c; }
+let boardApi = null;
+const cellKey = (r, c) => r + "," + c;
 
-function cellType(r, c) {
-  const at = (coords) => coords && coords[0] === r && coords[1] === c;
-  if (at(board.center)) return "center";
-  for (let f = 0; f < 4; f++) {
-    if ((board.bases[f] || []).some((p) => at(p))) return "base-" + f;
-    if ((board.lanes[f] || []).some((p) => at(p))) return "lane-" + f;
-  }
-  const idx = board.track.findIndex((p) => at(p));
-  if (idx >= 0) return "track-" + idx;
-  return "empty";
-}
-
-// ===== 原创 SVG 美术：四校小人 + 大运重卡 + 地道 =====
-function personSvg(faction, year, size) {
-  const f = board.factions[faction] || board.factions[0];
-  const s = size || 30;
-  const marks = ["一", "二", "三", "四"];
-  const cap = year === 3
-    ? `<path d="M9 9h14l-7 4z" fill="#1b2230"/><path d="M22 11v4" stroke="#d9a520" stroke-width="1.5"/>`
-    : year === 2
-      ? `<circle cx="11" cy="14" r="3" fill="none" stroke="#e6edf3" stroke-width="1.2"/><circle cx="21" cy="14" r="3" fill="none" stroke="#e6edf3" stroke-width="1.2"/><path d="M14 14h4" stroke="#e6edf3" stroke-width="1.2"/>`
-      : year === 1
-        ? `<path d="M7 10h18l-3-5H10z" fill="${f.dark}"/><path d="M7 10h18" stroke="#f2cc60" stroke-width="1.4"/>`
-        : `<path d="M24 10l6 3-6 3z" fill="#f2cc60"/>`;
-  return `<svg class="ludo-person" viewBox="0 0 32 40" width="${s}" height="${s * 1.25}" aria-label="${f.name}${marks[year] || ""}">
-    <ellipse cx="16" cy="37" rx="10" ry="2.4" fill="rgba(0,0,0,.28)"/>
-    ${cap}
-    <circle cx="16" cy="17" r="6.5" fill="#f2cfae"/>
-    <path d="M9.5 16.5a6.5 6.5 0 0 1 13 0z" fill="#2b211b"/>
-    <rect x="8" y="24" width="16" height="12" rx="4" fill="${f.color}" stroke="${f.dark}" stroke-width="1.2"/>
-    <rect x="12" y="27" width="8" height="6" rx="2" fill="rgba(255,255,255,.16)"/>
-    <circle cx="16" cy="30" r="3.2" fill="#fff" opacity=".9"/>
-    <text x="16" y="32.3" text-anchor="middle" font-size="5" font-weight="700" fill="${f.dark}">${marks[year] || ""}</text>
-    <path d="M9 26l-4 5M23 26l4 5" stroke="#f2cfae" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M12 36l-1 2M20 36l1 2" stroke="#1b2230" stroke-width="2.6" stroke-linecap="round"/>
-  </svg>`;
-}
-
-function truckSvg(faction) {
-  const f = board.factions[faction] || board.factions[0];
-  return `<svg class="ludo-truck" viewBox="0 0 96 44" width="82" height="38" aria-hidden="true">
-    <rect x="2" y="12" width="52" height="24" rx="4" fill="${f.color}" stroke="${f.dark}" stroke-width="2"/>
-    <rect x="7" y="16" width="42" height="15" rx="2" fill="rgba(255,255,255,.14)"/>
-    <path d="M58 18h18l12 10v8H58z" fill="${f.dark}"/>
-    <path d="M62 20h12l8 7H62z" fill="#9fd4ff"/>
-    <rect x="54" y="14" width="5" height="9" rx="2" fill="#f2cc60"/>
-    <circle cx="24" cy="37" r="6" fill="#11151c" stroke="#8b949e" stroke-width="1.5"/>
-    <circle cx="24" cy="37" r="2" fill="#8b949e"/>
-    <circle cx="70" cy="37" r="6" fill="#11151c" stroke="#8b949e" stroke-width="1.5"/>
-    <circle cx="70" cy="37" r="2" fill="#8b949e"/>
-    <text x="27" y="27" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">大运</text>
-  </svg>`;
-}
-
-function didaoSvg() {
-  return `<svg viewBox="0 0 60 60" width="100%" height="100%" aria-label="地道">
-    <rect x="6" y="20" width="48" height="32" rx="4" fill="#8a6a3f" stroke="#5a4327" stroke-width="2"/>
-    <path d="M12 52V32a18 18 0 0 1 36 0v20z" fill="#241a12"/>
-    <path d="M18 52V33a12 12 0 0 1 24 0v19z" fill="#0d1117"/>
-    <rect x="15" y="12" width="30" height="10" rx="2" fill="#b51f2e" stroke="#f2cc60" stroke-width="1.5"/>
-    <text x="30" y="20" text-anchor="middle" font-size="9" font-weight="800" fill="#fff">地道</text>
-    <path d="M8 54h44" stroke="#5a4327" stroke-width="3"/>
-  </svg>`;
-}
-
-// ===== 棋盘渲染 =====
+// 棋盘与美术交给共享模块：游戏页和回放页必须是同一份几何与画法
 function buildBoard() {
-  boardEl.textContent = "";
-  boardEl.style.gridTemplateColumns = "repeat(15, 1fr)";
-  boardEl.style.gridTemplateRows = "repeat(15, 1fr)";
-  const cells = {};
-  for (let r = 0; r < 15; r++) {
-    for (let c = 0; c < 15; c++) {
-      const d = document.createElement("div");
-      const type = cellType(r, c);
-      d.className = "ludo-cell " + type;
-      d.dataset.r = String(r);
-      d.dataset.c = String(c);
-      if (type.startsWith("track-")) {
-        const idx = Number(type.slice(6));
-        const color = idx % 4;
-        d.classList.add("tone-" + color);
-        if (board.truckCells.includes(idx)) d.classList.add("truck-stop");
-        d.title = board.factions[color].name + "色格" + (board.truckCells.includes(idx) ? " · 大运站台" : "");
-      } else if (type.startsWith("base-") || type.startsWith("lane-")) {
-        const f = Number(type.slice(-1));
-        d.classList.add("tone-" + f);
-        if (type.startsWith("base-") && board.bases[f][0][0] === r && board.bases[f][0][1] === c) {
-          d.classList.add("base-first");
-          d.dataset.label = ["清", "北", "人", "理"][f];
-        }
-      }
-      if (type === "center") d.innerHTML = didaoSvg();
-      boardEl.appendChild(d);
-      cells[cellKey(r, c)] = d;
-    }
-  }
+  boardApi = MiniArcadeLudoBoard.mount(boardEl, board);
   boardReady = true;
 }
 
 function cellAt(pos, faction) {
-  if (!board || !pos || !board.factions) return null;
-  let coords = null;
-  if (pos.z === "track") coords = board.track[pos.i];
-  else if (pos.z === "lane") coords = board.lanes[faction] && board.lanes[faction][pos.i];
-  else if (pos.z === "base") coords = board.bases[faction] && board.bases[faction][pos.i];
-  else if (pos.z === "home") coords = board.center;
-  if (!coords) return null;
-  return boardEl.querySelector(`[data-r="${coords[0]}"][data-c="${coords[1]}"]`);
+  return boardApi ? boardApi.cellAt(pos, faction) : null;
+}
+
+function personSvg(faction, year, size) {
+  return MiniArcadeLudoBoard.personSvg(board, faction, year, size);
+}
+
+function truckSvg(faction) {
+  return MiniArcadeLudoBoard.truckSvg(board, faction);
 }
 
 function pieceLabel(seat, idx) {
@@ -242,7 +150,7 @@ function onPieceClick(idx) {
 }
 
 // ===== 大运驶过动画 =====
-function flyTruck(from, to, faction, effect) {
+function flyTruck(from, to, faction, effect, pieceIdx) {
   if (!boardReady || !from || !to) return;
   const a = cellAt(from, faction);
   const b = cellAt(to, faction);
@@ -252,12 +160,15 @@ function flyTruck(from, to, faction, effect) {
   const rb = b.getBoundingClientRect();
   const node = document.createElement("div");
   node.className = "ludo-truck-fly";
-  node.innerHTML = truckSvg(faction);
+  const isTruck = effect === "truck";
+  node.innerHTML = isTruck ? truckSvg(faction) : personSvg(faction, pieceIdx || 0, 26);
+  if (!isTruck) node.classList.add("is-person");
   truckLayer.appendChild(node);
-  const x1 = ra.left - base.left + ra.width / 2 - 41;
-  const y1 = ra.top - base.top + ra.height / 2 - 19;
-  const x2 = rb.left - base.left + rb.width / 2 - 41;
-  const y2 = rb.top - base.top + rb.height / 2 - 19;
+  const dx = isTruck ? 41 : 13, dy = isTruck ? 19 : 16;
+  const x1 = ra.left - base.left + ra.width / 2 - dx;
+  const y1 = ra.top - base.top + ra.height / 2 - dy;
+  const x2 = rb.left - base.left + rb.width / 2 - dx;
+  const y2 = rb.top - base.top + rb.height / 2 - dy;
   node.style.transform = `translate(${x1}px, ${y1}px)`;
   requestAnimationFrame(() => {
     node.style.transition = effect === "truck" ? "transform 0.85s cubic-bezier(.3,.7,.3,1)" : "transform 0.38s ease-out";
@@ -326,15 +237,19 @@ function handleMessage(data) {
       break;
     case "rolled":
       if (window.MiniArcadeSound) MiniArcadeSound.dice();
-      showNotice(`掷出 ${data.value}${data.needPass ? " · 无棋可走，请过牌" : " · 选一位大运出发"}`, "info");
+      if (data.burned) showNotice("连掷三个 6，本回合作废", "error");
+      else showNotice(`掷出 ${data.value}${data.needPass ? " · 无棋可走，请过牌" : " · 选一位大运出发"}`, "info");
       break;
     case "moved":
       if (data.effects && data.effects.some((e) => e.t === "truck")) {
         if (window.MiniArcadeSound) MiniArcadeSound.truck();
         showNotice("大运直达！重卡一路开进胡同深处", "info");
-      } else if (window.MiniArcadeSound) MiniArcadeSound.truck();
+      } else if (window.MiniArcadeSound) {
+        MiniArcadeSound.seat();
+      }
+      const isTruck = !!(data.effects && data.effects.some((e) => e.t === "truck"));
       flyTruck(data.from, data.to, factions[String(data.seat)] ?? 0,
-        data.effects && data.effects.some((e) => e.t === "truck") ? "truck" : "move");
+        isTruck ? "truck" : "move", data.piece);
       break;
     case "captured":
       if (window.MiniArcadeSound) MiniArcadeSound.capture();
@@ -464,7 +379,7 @@ function renderTurn() {
   diceEl.classList.toggle("rolling", !!dice && phase === "playing");
 
   const mine = phase === "playing" && mySeat !== 0 && turn === mySeat;
-  startBtn.classList.toggle("hidden", !(phase !== "playing" && canStart && mySeat > 0));
+  startBtn.classList.toggle("hidden", !(phase !== "playing" && canStart && mySeat > 0 && isHost()));
   rollBtn.classList.toggle("hidden", !mine || !!dice);
   passBtn.classList.toggle("hidden", !mine || !needPass);
   if (phase === "finished") {
@@ -493,7 +408,7 @@ function renderFleet() {
     const label = document.createElement("span");
     label.textContent = ["大一", "大二", "大三", "大四"][idx];
     const state = document.createElement("b");
-    state.textContent = !pos || pos.z === "base" ? "校门待发" : pos.z === "home" ? "已进地道" : pos.z === "lane" ? `归家道 ${pos.i + 1}/6` : `环路 ${pos.i + 1}/52`;
+    state.textContent = !pos || pos.z === "base" ? "校门待发" : pos.z === "home" ? "已进地道" : pos.z === "lane" ? `归家道 ${pos.i + 1}/5` : `环路 ${pos.i + 1}/52`;
     row.append(icon, label, state);
     myFleetEl.appendChild(row);
   });
@@ -532,14 +447,18 @@ function renderSeatPanel() {
     maxSeats: 4,
     players: playersList,
     mySeat,
+    isHost: isHost(),
     locked: phase === "playing",
+    botLocked: phase === "finished",
     onSit: (seat) => { intentMode = "play"; send({ type: "sit", seat }); },
     onSpectate: () => { if (phase !== "playing") { intentMode = "spectate"; send({ type: "stand" }); } },
-    onProfile: (uid) => { location.href = "profile.html?uid=" + encodeURIComponent(uid); }
+    onProfile: (uid) => { location.href = "profile.html?uid=" + encodeURIComponent(uid); },
+    onAddBot: (seat, level) => send({ type: "addBot", seat, level }),
+    onRemoveBot: (seat) => send({ type: "removeBot", seat })
   });
   seatHint.textContent = phase === "playing"
     ? "对局进行中不能换座位；可留在观战席看完这局。"
-    : "四所高校各占一位；观战席不限人数。";
+    : "四所高校各占一位；空位点「＋电脑」补人机，观战席不限人数。";
   spectateBtn.textContent = mySeat === 0 ? "留在观战席" : "转为观战";
   spectateBtn.disabled = mySeat === 0 || phase === "playing";
   seatBtn.textContent = mySeat === 0 ? "观战中" : `座位 ${mySeat}`;

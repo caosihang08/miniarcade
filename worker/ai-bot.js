@@ -22,25 +22,55 @@ export function botName(level) {
   return "电脑·" + (ai() ? ai().profile(lv).name : lv);
 }
 
-// 只在等待阶段放一次 bot 座位；重连、第二个真人加入都不会重复添加
-export function ensureBot(state, seat, level) {
+// 在指定空位放一个电脑。房主可随时给空位补人机；已有人/已是电脑时按"换难度"处理。
+// 阶段限制：空位只能在 waiting 补；已有电脑允许对局中改难度（不影响规则）。
+export function addBot(state, seat, level, maxSeats) {
   const lv = normalizeLevel(level);
-  if (!lv || state.phase !== "waiting") return false;
+  if (!lv) return { ok: false, error: "难度不存在" };
+  const n = Number(seat);
+  const limit = Number(maxSeats) || 0;
+  if (!Number.isInteger(n) || n < 1 || (limit && n > limit)) {
+    return { ok: false, error: "座位号无效" };
+  }
+  const cur = state.seats[String(n)];
+  const alreadyBot = !!(state.bots && state.bots[String(n)]);
+  if (cur && !alreadyBot) return { ok: false, error: "这个座位已经有人了" };
+  if (!alreadyBot && state.phase !== "waiting") {
+    return { ok: false, error: "对局已开始，不能再添加电脑" };
+  }
   state.bots = state.bots || {};
-  const key = String(seat);
-  if (state.bots[key]) return false;
-  state.bots[key] = { level: lv, name: botName(lv), pid: `${BOT_PREFIX}${state.roomId || "room"}:${seat}` };
-  const old = state.seats[key];
-  state.seats[key] = {
-    pid: state.bots[key].pid,
+  const pid = `${BOT_PREFIX}${state.roomId || "room"}:${n}`;
+  state.bots[String(n)] = { level: lv, name: botName(lv), pid };
+  state.seats[String(n)] = {
+    pid,
     uid: "",
-    name: state.bots[key].name,
+    name: state.bots[String(n)].name,
     connected: true,
     disconnectedAt: 0,
-    joinedAt: old ? old.joinedAt : Date.now(),
+    joinedAt: cur && cur.joinedAt ? cur.joinedAt : Date.now(),
     isBot: true
   };
-  return true;
+  return { ok: true, level: lv, name: state.bots[String(n)].name };
+}
+
+export function removeBot(state, seat) {
+  const n = Number(seat);
+  if (!state.bots || !state.bots[String(n)]) return { ok: false, error: "这个座位没有电脑" };
+  if (state.phase !== "waiting") return { ok: false, error: "对局已开始，不能移除电脑" };
+  delete state.bots[String(n)];
+  state.seats[String(n)] = null;
+  return { ok: true };
+}
+
+export function botLevelAt(state, seat) {
+  const b = state.bots ? state.bots[String(seat)] : null;
+  return b ? b.level : "";
+}
+
+// 只在等待阶段放一次 bot 座位；重连、第二个真人加入都不会重复添加
+export function ensureBot(state, seat, level) {
+  if (state.phase !== "waiting") return false;
+  return addBot(state, seat, level, 0).ok;
 }
 
 export function isBot(state, seat) {

@@ -864,15 +864,19 @@ function renderSeatPanel() {
     maxSeats: 2,
     players: playersList,
     mySeat: myPlayer,
+    isHost: isHost(),
     locked: phase === "playing",
+    botLocked: phase === "finished",
     onSit: (seat) => { intentMode = "play"; send({ type: "sit", seat }); },
     onSpectate: () => { if (phase !== "playing") { intentMode = "spectate"; send({ type: "stand" }); } },
-    onProfile: goProfile
+    onProfile: goProfile,
+    onAddBot: (seat, level) => send({ type: "addBot", seat, level }),
+    onRemoveBot: (seat) => send({ type: "removeBot", seat })
   });
   if (seatHint) {
     seatHint.textContent = phase === "playing"
       ? "对局进行中，暂时不能换座位；可以留在观战席看完这局。"
-      : "入座参与对局；观战席不限人数，可随时切换。";
+      : "入座参与对局；空位点「＋电脑」可补人机，观战席不限人数。";
   }
   if (spectateBtn) {
     spectateBtn.textContent = myPlayer === 0 ? "留在观战席" : "转为观战";

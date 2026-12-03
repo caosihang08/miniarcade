@@ -84,7 +84,10 @@ function playUno(levelA, levelB, seed) {
     const hand = hands[turn];
     const counts = { 1: hands[0].length, 2: hands[1].length };
     const decision = ai.unoMove({
-      hand, top, currentColor: color, handCounts: counts,
+      you: turn + 1,
+      hand, top, currentColor: color, handCounts: { 1: counts[1], 2: counts[2] },
+      discard: discard.map((c) => ({ c: c.c, v: c.v })),
+      deckCount: deck.length,
       nextCount: counts[turn === 0 ? 2 : 1], deckCount: deck.length,
       canW4: !hand.some((c) => c.c === color), canPass: false, seen
     }, turn === 0 ? levelA : levelB, { rng });
@@ -214,11 +217,12 @@ const report = { at: new Date().toISOString(), matrix: {}, tuning: {} };
 console.log("自对弈评估中（不联网、纯本地）…");
 
 // UNO 运气成分大，用更多局数抹平方差；棋类 6 局足够看出梯度
-const GAMES = Number(process.env.EVAL_GAMES || 0) || (process.env.EVAL_ONLY === "uno" ? 24 : 6);
+const GAMES = Number(process.env.EVAL_GAMES || 0) || (process.env.EVAL_ONLY === "uno" ? 24 : 12);
 const ONLY = process.env.EVAL_ONLY || "";
 for (const [game, fn] of [["gomoku", playGomoku], ["uno", playUno], ["ludo", playLudo]]) {
   if (ONLY && ONLY !== game) continue;
-  const n = game === "uno" ? (Number(process.env.EVAL_GAMES) || 60) : GAMES;
+  const n = game === "uno" ? (Number(process.env.EVAL_GAMES) || 80)
+    : game === "ludo" ? (Number(process.env.EVAL_GAMES) || 60) : GAMES;
   report.matrix[game] = {
     "normal>easy": rateFor(game, "normal", "easy", n),
     "hard>easy": rateFor(game, "hard", "easy", n),
@@ -227,8 +231,14 @@ for (const [game, fn] of [["gomoku", playGomoku], ["uno", playUno], ["ludo", pla
   console.log(game, JSON.stringify(report.matrix[game]));
 }
 
+if (process.env.SELF_UNO) {
+  report.matrix.uno["normal>normal"] = rateFor("uno", "normal", "normal", Number(process.env.SELF_UNO));
+  console.log("uno self", JSON.stringify(report.matrix.uno["normal>normal"]));
+}
+
 // 调参：候选困难档配置 vs 旗鼓相当，取胜率最高（同胜率取更快）
-const candidates = [
+// 只评估非五子棋时跳过，避免每次跑 UNO/飞行棋都白等一轮五子棋调参
+const candidates = ONLY && ONLY !== "gomoku" ? [] : [
   { depth: 4, budget: 12000, width: 16, noise: 0.05 },
   { depth: 3, budget: 6000, width: 16, noise: 0.02 },
   { depth: 4, budget: 6000, width: 12, noise: 0.08 }
@@ -237,16 +247,34 @@ const base = { ...ai.LEVELS.hard };
 for (const c of candidates) {
   Object.assign(ai.LEVELS.hard, c);
   const t = Date.now();
-  const result = rateFor("gomoku", "hard", "normal", 4);
-  result.msPerGame = Math.round((Date.now() - t) / 4);
+  const result = rateFor("gomoku", "hard", "normal", 6);
+  result.msPerGame = Math.round((Date.now() - t) / 6);
   report.tuning[`d${c.depth}-b${c.budget}`] = { ...c, ...result };
   console.log("tune", c.depth, c.budget, JSON.stringify(result));
 }
 Object.assign(ai.LEVELS.hard, base);
 const ranked = Object.entries(report.tuning).sort((a, b) =>
   b[1].rate - a[1].rate || a[1].msPerGame - b[1].msPerGame);
-report.tuned = { key: ranked[0][0], ...ranked[0][1] };
-console.log("推荐困难档参数", JSON.stringify(report.tuned));
+
+// 只和“旗鼓相当”比胜率是不够的：候选可能同样 6:0，但实际弱于当前困难档。
+// 因此冠军候选必须再与当前困难档正面对打，过半才推荐，否则保持原参数。
+if (ranked.length) {
+  const top = ranked[0][1];
+  const candKey = "__cand";
+  ai.LEVELS[candKey] = { ...base, ...top };
+  const h2h = rateFor("gomoku", candKey, "hard", Number(process.env.H2H_GAMES || 12));
+  delete ai.LEVELS[candKey];
+  report.tuning[ranked[0][0]].headToHead = h2h;
+  if (h2h.rate > 0.5) {
+    report.tuned = { key: ranked[0][0], ...top, headToHead: h2h };
+    console.log("推荐困难档参数", JSON.stringify(report.tuned));
+  } else {
+    report.tuned = null;
+    console.log(
+      `候选 ${ranked[0][0]} 对当前困难档 ${h2h.wins}胜${h2h.draws}平/${h2h.games}，未过半，保持现值`
+    );
+  }
+}
 
 fs.writeFileSync(path.join(ROOT, "ai-eval.json"), JSON.stringify(report, null, 2) + "\n");
 console.log("已写入 tools/ai-eval.json");

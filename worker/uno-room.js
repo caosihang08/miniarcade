@@ -12,7 +12,8 @@ import {
   initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom
 } from "./room-host.js";
 import {
-  ai, levelFromHeaders, ensureBot, isBot, isBotPid, BotScheduler
+  ai, levelFromHeaders, ensureBot, addBot, removeBot, botLevelAt,
+  isBot, isBotPid, BotScheduler
 } from "./ai-bot.js";
 
 const MAX_SEATS = 12;                       // 兼容聚会场景：最多 12 人同房
@@ -121,6 +122,8 @@ export class UnoRoom extends DurableObject {
 
     switch (data.type) {
       case "start": await this.handleStart(ws, a, state); break;
+      case "addBot": await this.handleBot(ws, a, state, data, true); break;
+      case "removeBot": await this.handleBot(ws, a, state, data, false); break;
       case "play": await this.handlePlay(ws, a, state, data); break;
       case "draw": await this.handleDraw(ws, a, state); break;
       case "pass": await this.handlePass(ws, a, state); break;
@@ -133,6 +136,21 @@ export class UnoRoom extends DurableObject {
       case "peek": await this.handlePeek(ws, a, state, data); break;
       case "say": await this.handleSay(ws, a, data); break;
     }
+  }
+
+  // ===== 电脑座位：房主可给任意空位补人机，支持多个电脑同房 =====
+  async handleBot(ws, a, state, data, adding) {
+    if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以安排电脑");
+    const result = adding
+      ? addBot(state, data && data.seat, data && data.level, MAX_SEATS)
+      : removeBot(state, data && data.seat);
+    if (!result.ok) return this.err(ws, result.error);
+    await this.setState(state);
+    await this.broadcastState(state);
+    this.broadcast({
+      type: "system",
+      text: adding ? `${result.name} 坐上了 ${data.seat} 号位` : `电脑离开了 ${data.seat} 号位`
+    });
   }
 
   async webSocketClose(ws) {
@@ -172,6 +190,7 @@ export class UnoRoom extends DurableObject {
     if (state.phase === PHASE.PLAYING) return this.err(ws, "对局已经开始了");
     const seated = this.seatedSeats(state);
     if (seated.length < 2) return this.err(ws, "至少两人到齐才能开始");
+    if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以开始游戏");
 
     this.startGame(state);
     await this.setState(state);
@@ -670,13 +689,18 @@ export class UnoRoom extends DurableObject {
     });
     const standings = unoStandings(players);
 
-    // 读各座位当前积分与已赛局数（新手期分变动更大）
+    // 含电脑的牌局不计积分：电脑不进场，真人之间也无法保证零和（尤其电脑赢时）。
+    const hasBot = players.some((p) => isBotPid(p.pid));
+    const humanPlayers = hasBot ? [] : players.filter((p) => p.pid && !isBotPid(p.pid));
+    const humanStandings = humanPlayers.length >= 2 ? unoStandings(humanPlayers) : [];
+
+    // 读真人座位的当前积分与已赛局数（新手期分变动更大）
     const ratingMap = new Map();
     const gamesMap = new Map();
     const db = this.env.DB;
-    if (db) {
+    if (db && humanPlayers.length) {
       try {
-        const ids = players.map((p) => p.pid);
+        const ids = humanPlayers.map((p) => p.pid);
         const ph = ids.map(() => "?").join(",");
         const { results } = await db.prepare(
           `SELECT user_id, rating, wins, losses, draws FROM game_stats
@@ -689,35 +713,51 @@ export class UnoRoom extends DurableObject {
       } catch (e) { /* 按初始分算 */ }
     }
 
-    const ratings = players.map((p) => ratingMap.get(p.pid) ?? BASE_RATING);
-    const gameCounts = players.map((p) => gamesMap.get(p.pid) ?? 0);
-    const deltas = unoDeltas({ ratings, games: gameCounts, standings });
+    const deltaBySeat = new Map();
+    const beforeBySeat = new Map();
+    if (humanStandings.length >= 2) {
+      const ratings = humanStandings.map((p) => ratingMap.get(p.pid) ?? BASE_RATING);
+      const gameCounts = humanStandings.map((p) => gamesMap.get(p.pid) ?? 0);
+      const deltas = unoDeltas({ ratings, games: gameCounts, standings: humanStandings });
+      humanStandings.forEach((p, i) => {
+        deltaBySeat.set(p.seat, deltas[i] || 0);
+        beforeBySeat.set(p.seat, ratings[i]);
+      });
+    }
+    const rated = humanStandings.length >= 2;
 
     // 按名次排序后下发；uid 用于前端在最近对局里找到自己
     return standings
-      .map((s, i) => ({
-        seat: s.seat,
-        name: s.name,
-        uid: s.uid,
-        rank: s.rank,
-        outlasted: s.outlasted,
-        cardsLeft: s.cardsLeft,
-        handValue: s.handValue,
-        plays: s.plays,
-        draws: s.voluntaryDraws,
-        forcedCards: s.forcedCards,
-        pressured: s.pressuredSeats,
-        pressureCards: s.pressureCards,
-        unoCalls: s.unoCalls,
-        caught: s.caught,
-        pressure: s.pressure,
-        efficiency: s.efficiency,
-        discipline: s.discipline,
-        merit: s.merit,
-        ratingBefore: ratings[i],
-        delta: deltas[i],
-        ratingAfter: Math.max(RATING_FLOOR, ratings[i] + deltas[i])
-      }))
+      .map((s) => {
+        const has = deltaBySeat.has(s.seat);
+        const before = beforeBySeat.get(s.seat);
+        const delta = has ? deltaBySeat.get(s.seat) : 0;
+        return {
+          seat: s.seat,
+          name: s.name,
+          uid: s.uid,
+          rank: s.rank,
+          outlasted: s.outlasted,
+          cardsLeft: s.cardsLeft,
+          handValue: s.handValue,
+          plays: s.plays,
+          draws: s.voluntaryDraws,
+          forcedCards: s.forcedCards,
+          pressured: s.pressuredSeats,
+          pressureCards: s.pressureCards,
+          unoCalls: s.unoCalls,
+          caught: s.caught,
+          pressure: s.pressure,
+          efficiency: s.efficiency,
+          discipline: s.discipline,
+          merit: s.merit,
+          isBot: isBotPid(s.pid),
+          rated: has && rated,
+          ratingBefore: has ? before : null,
+          delta,
+          ratingAfter: has ? Math.max(RATING_FLOOR, before + delta) : null
+        };
+      })
       .sort((a, b) => a.rank - b.rank);
   }
 
@@ -1012,6 +1052,7 @@ export class UnoRoom extends DurableObject {
         uid: s.uid || "",
         connected: s.connected,
         cards: Array.isArray(hand) ? hand.length : 0,
+        isBot: !!s.isBot, botLevel: botLevelAt(state, n),
         isHost: s.pid === state.hostPid,
         joinedAt: s.joinedAt || 0
       });
@@ -1075,7 +1116,10 @@ export class UnoRoom extends DurableObject {
     );
     const next = this.nextSeat(state, seat, 1);
     const view = {
+      you: seat,
       hand,
+      discard: (state.discard || []).map((c) => ({ c: c.c, v: c.v })),
+      deckCount: (state.deck || []).length,
       top: state.discard[state.discard.length - 1] || null,
       currentColor: state.currentColor,
       handCounts: counts,

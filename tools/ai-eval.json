@@ -1,64 +1,64 @@
 {
-  "at": "2026-12-03T11:59:10.858Z",
+  "at": "2026-12-03T14:34:46.359Z",
   "matrix": {
     "gomoku": {
       "normal>easy": {
-        "games": 6,
-        "wins": 5,
-        "draws": 1,
-        "rate": 0.833
+        "games": 12,
+        "wins": 12,
+        "draws": 0,
+        "rate": 1
       },
       "hard>easy": {
-        "games": 6,
-        "wins": 6,
+        "games": 12,
+        "wins": 12,
         "draws": 0,
         "rate": 1
       },
       "hard>normal": {
-        "games": 6,
-        "wins": 6,
+        "games": 12,
+        "wins": 12,
         "draws": 0,
         "rate": 1
       }
     },
     "uno": {
       "normal>easy": {
-        "games": 60,
-        "wins": 35,
+        "games": 80,
+        "wins": 47,
         "draws": 0,
-        "rate": 0.583
+        "rate": 0.588
       },
       "hard>easy": {
-        "games": 60,
-        "wins": 31,
+        "games": 80,
+        "wins": 50,
         "draws": 0,
-        "rate": 0.517
+        "rate": 0.625
       },
       "hard>normal": {
-        "games": 60,
-        "wins": 34,
+        "games": 80,
+        "wins": 44,
         "draws": 0,
-        "rate": 0.567
+        "rate": 0.55
       }
     },
     "ludo": {
       "normal>easy": {
-        "games": 6,
-        "wins": 5,
+        "games": 60,
+        "wins": 49,
         "draws": 0,
-        "rate": 0.833
+        "rate": 0.817
       },
       "hard>easy": {
-        "games": 6,
-        "wins": 4,
+        "games": 60,
+        "wins": 54,
         "draws": 0,
-        "rate": 0.667
+        "rate": 0.9
       },
       "hard>normal": {
-        "games": 6,
-        "wins": 6,
+        "games": 60,
+        "wins": 32,
         "draws": 0,
-        "rate": 1
+        "rate": 0.533
       }
     }
   },
@@ -68,45 +68,40 @@
       "budget": 12000,
       "width": 16,
       "noise": 0.05,
-      "games": 4,
-      "wins": 4,
+      "games": 6,
+      "wins": 0,
       "draws": 0,
-      "rate": 1,
-      "msPerGame": 1148
+      "rate": 0,
+      "msPerGame": 468
     },
     "d3-b6000": {
       "depth": 3,
       "budget": 6000,
       "width": 16,
       "noise": 0.02,
-      "games": 4,
-      "wins": 1,
-      "draws": 2,
-      "rate": 0.25,
-      "msPerGame": 5892
+      "games": 6,
+      "wins": 6,
+      "draws": 0,
+      "rate": 1,
+      "msPerGame": 259,
+      "headToHead": {
+        "games": 12,
+        "wins": 4,
+        "draws": 0,
+        "rate": 0.333
+      }
     },
     "d4-b6000": {
       "depth": 4,
       "budget": 6000,
       "width": 12,
       "noise": 0.08,
-      "games": 4,
-      "wins": 4,
+      "games": 6,
+      "wins": 6,
       "draws": 0,
       "rate": 1,
-      "msPerGame": 921
+      "msPerGame": 510
     }
   },
-  "tuned": {
-    "key": "d4-b6000",
-    "depth": 4,
-    "budget": 6000,
-    "width": 12,
-    "noise": 0.08,
-    "games": 4,
-    "wins": 4,
-    "draws": 0,
-    "rate": 1,
-    "msPerGame": 921
-  }
+  "tuned": null
 }

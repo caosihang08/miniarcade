@@ -15,11 +15,22 @@
 /*.html
   Cache-Control: no-cache
 
-# 无后缀页面（Cloudflare 会把 x.html 307 到 x），同样要求每次校验
+# 无后缀页面（Cloudflare 会把 x.html 307 到 x），同样要求每次校验。
+# 注意：每条规则必须紧跟自己的响应头，否则 wrangler 会报 "No headers specified"，
+# 该规则等于没写——新页面忘了加这一条，用户就可能拿到旧 HTML。
 /
+  Cache-Control: no-cache
 /multiplayer
+  Cache-Control: no-cache
 /uno
+  Cache-Control: no-cache
+/ludo
+  Cache-Control: no-cache
 /auth
+  Cache-Control: no-cache
 /profile
+  Cache-Control: no-cache
 /gomoku
+  Cache-Control: no-cache
+/replay
   Cache-Control: no-cache

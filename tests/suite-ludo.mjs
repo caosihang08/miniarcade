@@ -13,7 +13,7 @@ export default async function run() {
   const info = boardInfo();
   check("外圈 52 格、四家营地与归家道齐全",
     TRACK.length === 52 && BASES.length === 4 && LANES.length === 4
-    && LANES.every((l) => l.length === 6), String(TRACK.length));
+    && LANES.every((l) => l.length === 5), LANES.map((l) => l.length).join("/"));
   check("四家阵营名与颜色齐全",
     FACTIONS.length === 4 && FACTIONS.map((f) => f.name).join("/") === "清华/北大/人大/北理");
   check("每家起飞点都是同色格",
@@ -40,13 +40,13 @@ export default async function run() {
   check("入口格前进一步进入归家道", intoLane.pos.z === "lane" && intoLane.pos.i === 0
     && coordFor(intoLane.pos, 0).join(",") === "7,1", JSON.stringify(intoLane.pos));
 
-  const home = stepPiece({ z: "lane", i: 4 }, 0, 2);
+  const home = stepPiece({ z: "lane", i: 3 }, 0, 2);
   check("点数刚好进入地道", home.pos.z === "home" && home.events.some((e) => e.t === "home"));
-  const bounce = stepPiece({ z: "lane", i: 4 }, 0, 5);
+  const bounce = stepPiece({ z: "lane", i: 3 }, 0, 5);
   check("超过地道点数会回弹", bounce.pos.z === "lane" && bounce.events.some((e) => e.t === "bounce"),
     JSON.stringify(bounce.pos));
   check("进度排序：地道 > 归家道 > 外圈 > 营地",
-    progressOf({ z: "home" }, 0) > progressOf({ z: "lane", i: 5 }, 0)
+    progressOf({ z: "home" }, 0) > progressOf({ z: "lane", i: 4 }, 0)
     && progressOf({ z: "lane", i: 0 }, 0) > progressOf({ z: "track", i: 20 }, 0)
     && progressOf({ z: "track", i: 20 }, 0) > progressOf({ z: "base", i: 0 }, 0));
 

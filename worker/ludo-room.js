@@ -10,11 +10,13 @@ import { ludoDeltas, gamesPlayed, clampRating, BASE_RATING } from "./rating.js";
 import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
 import { initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom } from "./room-host.js";
 import {
-  ai, levelFromHeaders, ensureBot, isBot, isBotPid, BotScheduler
+  ai, levelFromHeaders, ensureBot, addBot, removeBot, botLevelAt,
+  isBot, isBotPid, BotScheduler
 } from "./ai-bot.js";
 
 const MAX_SEATS = 4;
 const SEATS = [1, 2, 3, 4];
+const MAX_SIX_STREAK = 3;   // 连掷三个 6，本回合作废（传统飞行棋规则）
 const GRACE_MS = 60 * 1000;
 const PHASE = { WAITING: "waiting", PLAYING: "playing", FINISHED: "finished" };
 
@@ -122,6 +124,8 @@ export class LudoRoom extends DurableObject {
 
     switch (data.type) {
       case "start": await this.handleStart(ws, a, state); break;
+      case "addBot": await this.handleBot(ws, a, state, data, true); break;
+      case "removeBot": await this.handleBot(ws, a, state, data, false); break;
       case "roll": await this.handleRoll(ws, a, state); break;
       case "move": await this.handleMove(ws, a, state, data); break;
       case "pass": await this.handlePass(ws, a, state); break;
@@ -130,6 +134,22 @@ export class LudoRoom extends DurableObject {
       case "stand": await this.handleStand(ws, a, state); break;
       case "leave": await this.handleLeave(ws, a, state, data); break;
     }
+  }
+
+  // ===== 电脑座位：房主可给任意空位补人机，支持四个座位多个电脑 =====
+  async handleBot(ws, a, state, data, adding) {
+    if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以安排电脑");
+    const result = adding
+      ? addBot(state, data && data.seat, data && data.level, MAX_SEATS)
+      : removeBot(state, data && data.seat);
+    if (!result.ok) return this.err(ws, result.error);
+    if (state.phase === PHASE.WAITING) this.assignFactions(state);
+    await this.setState(state);
+    await this.broadcastState(state);
+    this.broadcast({
+      type: "system",
+      text: adding ? `${result.name} 坐上了 ${data.seat} 号位` : `电脑离开了 ${data.seat} 号位`
+    });
   }
 
   async webSocketClose(ws) {
@@ -167,6 +187,7 @@ export class LudoRoom extends DurableObject {
     if (state.phase === PHASE.PLAYING) return this.err(ws, "对局已经开始了");
     const seats = this.seatedSeats(state);
     if (seats.length < 2) return this.err(ws, "至少两人到齐才能开始");
+    if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以开始游戏");
 
     state.phase = PHASE.PLAYING;
     state.turn = seats[0];
@@ -216,10 +237,26 @@ export class LudoRoom extends DurableObject {
     state.dice = value;
     state.sixStreak = value === 6 ? (state.sixStreak || 0) + 1 : 0;
     state.lastAction = `${this.seatName(state, a.player)} 掷出 ${value}`;
+    this.recordEvent(state, { t: "roll", seat: a.player, value });
+
+    // 连掷三个 6：本次点数作废并交出回合，避免无限连掷
+    if (value === 6 && state.sixStreak >= MAX_SIX_STREAK) {
+      state.dice = 0;
+      state.needPass = false;
+      state.sixStreak = 0;
+      state.lastAction = `${this.seatName(state, a.player)} 连掷三个 6，回合作废`;
+      this.recordEvent(state, { t: "burn", seat: a.player });
+      this.advanceTurn(state, a.player);
+      await this.setState(state);
+      this.broadcast({ type: "rolled", seat: a.player, value, needPass: false, burned: true });
+      this.broadcast({ type: "system", text: `${this.seatName(state, a.player)} 连掷三个 6，回合作废` });
+      await this.broadcastState(state);
+      this.kickBot();
+      return;
+    }
 
     const moves = this.legalMoves(state, a.player, value);
     state.needPass = moves.length === 0;
-    this.recordEvent(state, { t: "roll", seat: a.player, value });
 
     await this.setState(state);
     this.broadcast({ type: "rolled", seat: a.player, value, needPass: state.needPass });
@@ -281,7 +318,8 @@ export class LudoRoom extends DurableObject {
       }
     }
 
-    if (effects.some((e) => e.t === "home")) {
+    // 只有真正停在 home 才算抵达；点位超出会回弹到归家道，不能播报"进地道"
+    if (to.z === "home") {
       this.broadcast({ type: "arrived", seat, piece: idx });
     }
 
@@ -290,7 +328,9 @@ export class LudoRoom extends DurableObject {
     state.needPass = false;
     state.lastAction = captured
       ? `${this.seatName(state, seat)} 逮住对手，再来一次`
-      : `${this.seatName(state, seat)} 前进 ${state.sixStreak ? "（大运额外回合）" : ""}`;
+      : state.sixStreak
+        ? `${this.seatName(state, seat)} 掷出 6，再来一次`
+        : `${this.seatName(state, seat)} 前进一步`;
 
     if (done) { await this.finishGame(state, seat); return; }
 
@@ -320,6 +360,13 @@ export class LudoRoom extends DurableObject {
     this.kickBot();
   }
 
+  // 未开局时按座位顺序重排阵营；补电脑/换座后调用，避免颜色与座位对不上
+  assignFactions(state) {
+    const order = this.seatedSeats(state);
+    state.factions = {};
+    order.forEach((seat, idx) => { state.factions[String(seat)] = idx; });
+  }
+
   advanceTurn(state, from) {
     const seats = this.seatedSeats(state);
     if (!seats.length) return;
@@ -342,16 +389,17 @@ export class LudoRoom extends DurableObject {
     const order = [winnerSeat, ...rest];
     state.ranks = order;
 
-    const ids = [];
+    // 含电脑的对局不计积分：电脑不进场，真人之间也无法保证零和（尤其电脑夺冠时）
+    const hasBot = seats.some((seat) => isBotPid(state.seats[String(seat)]?.pid || ""));
+    const humans = hasBot ? [] : order.filter((seat) => !isBotPid(state.seats[String(seat)]?.pid || ""));
     const ratings = [];
     const games = [];
-    for (const seat of order) {
-      const pid = state.seats[String(seat)]?.pid;
-      ids.push(pid || "");
+    for (const seat of humans) {
+      const pid = state.seats[String(seat)]?.pid || "";
       try {
         const row = await this.env.DB.prepare(
           "SELECT rating, wins, losses, draws FROM game_stats WHERE game = 'ludo' AND user_id = ?"
-        ).bind(pid || "").first();
+        ).bind(pid).first();
         ratings.push(row?.rating ?? BASE_RATING);
         games.push(gamesPlayed(row));
       } catch (e) {
@@ -359,13 +407,19 @@ export class LudoRoom extends DurableObject {
         games.push(0);
       }
     }
-    const ranks = order.map((_, i) => i + 1);
-    const deltas = ludoDeltas({ ratings, games, ranks });
+    const humanRanks = humans.map((_, i) => i + 1);
+    const deltas = humans.length >= 2
+      ? ludoDeltas({ ratings, games, ranks: humanRanks })
+      : new Array(humans.length).fill(0);
+    const deltaBySeat = new Map(humans.map((seat, i) => [seat, deltas[i] || 0]));
+
     state.scoreboard = order.map((seat, i) => ({
       seat,
       name: state.seats[String(seat)]?.name || "玩家",
       rank: i + 1,
-      delta: deltas[i] || 0,
+      isBot: isBotPid(state.seats[String(seat)]?.pid || ""),
+      rated: humans.length >= 2 && deltaBySeat.has(seat),
+      delta: deltaBySeat.get(seat) || 0,
       done: i === 0
     }));
 
@@ -576,29 +630,44 @@ export class LudoRoom extends DurableObject {
     const walked = from.z === "base" ? null : stepPiece(from, faction, state.dice);
     const to = walked ? walked.pos : { z: "track", i: STARTS[faction] };
     const events = walked ? walked.events : [{ t: "takeoff" }];
-    let capture = 0, risk = 0, block = 0;
+    // 吃子价值按被吃棋子的进度算；风险按"对手掷出确切点数的概率"算（每个点数 1/6）
+    let capture = 0, captureValue = 0, risk = 0, threatValue = 0;
     if (to.z === "track") {
       for (const other of this.seatedSeats(state)) {
         if (other === seat) continue;
+        const of = state.factions[String(other)];
+        let baseThreat = false;
         for (const op of state.pieces[String(other)] || []) {
-          if (!op || op.z !== "track") continue;
-          if (op.i === to.i) capture++;
-          const dist = (to.i - op.i + 52) % 52;
-          if (dist >= 1 && dist <= 6) risk += (7 - dist) / 7;
-          const ahead = (op.i - to.i + 52) % 52;
-          if (ahead >= 1 && ahead <= 6) block += (7 - ahead) / 7;
+          if (!op) continue;
+          if (op.z === "track") {
+            if (op.i === to.i) {
+              capture++;
+              captureValue += progressOf(op, of);
+            }
+            const dist = (to.i - op.i + 52) % 52;
+            if (dist >= 1 && dist <= 6) risk += 1 / 6;
+            const ahead = (op.i - to.i + 52) % 52;
+            if (ahead >= 1 && ahead <= 6) threatValue += progressOf(op, of) / 6;
+          } else if (op.z === "base" && to.i === STARTS[of]) {
+            // 对手在营地，掷 6 起飞正好踩到你的落点；同一对手最多算一次
+            baseThreat = true;
+          }
         }
+        if (baseThreat) risk += 1 / 6;
       }
+      if (risk > 1) risk = 1;
     }
     return {
       idx, to, from, events,
       takeoff: from.z === "base",
       home: to.z === "home",
+      lane: to.z === "lane",
+      bounce: events.some((e) => e.t === "bounce"),
       entersLane: to.z === "lane" && from.z !== "lane",
       jump: events.some((e) => e.t === "jump"),
       truck: events.some((e) => e.t === "truck"),
-      safe: to.z === "track" && STARTS.includes(to.i),
-      capture, risk, block,
+      capture, captureValue, risk, threatValue,
+      loss: progressOf(to, faction),
       progress: progressOf(to, faction) - progressOf(from, faction)
     };
   }
@@ -614,9 +683,22 @@ export class LudoRoom extends DurableObject {
       state.dice = value;
       state.sixStreak = value === 6 ? (state.sixStreak || 0) + 1 : 0;
       state.lastAction = `${bot.name} 掷出 ${value}`;
+      this.recordEvent(state, { t: "roll", seat, value });
+      if (value === 6 && state.sixStreak >= MAX_SIX_STREAK) {
+        state.dice = 0;
+        state.needPass = false;
+        state.sixStreak = 0;
+        state.lastAction = `${bot.name} 连掷三个 6，回合作废`;
+        this.recordEvent(state, { t: "burn", seat });
+        this.advanceTurn(state, seat);
+        await this.setState(state);
+        this.broadcast({ type: "rolled", seat, value, needPass: false, burned: true });
+        this.broadcast({ type: "system", text: `${bot.name} 连掷三个 6，回合作废` });
+        await this.broadcastState(state);
+        return;
+      }
       const moves = this.legalMoves(state, seat, value);
       state.needPass = moves.length === 0;
-      this.recordEvent(state, { t: "roll", seat, value });
       await this.setState(state);
       this.broadcast({ type: "rolled", seat, value, needPass: state.needPass });
       this.broadcast({ type: "system", text: `${bot.name} 掷出 ${value}` });
@@ -634,7 +716,15 @@ export class LudoRoom extends DurableObject {
     }
     const choices = this.legalMoves(state, seat, state.dice)
       .map((idx) => this.moveSummary(state, seat, idx));
-    const idx = ai().ludoMove({ moves: choices }, bot.level, { seed: Date.now() + seat });
+    const opponents = this.seatedSeats(state).filter((n) => n !== seat).map((n) => {
+      const list = state.pieces[String(n)] || [];
+      return {
+        seat: n,
+        progress: list.reduce((sum, p) => sum + progressOf(p, state.factions[String(n)]), 0),
+        home: list.filter((p) => p && p.z === "home").length
+      };
+    });
+    const idx = ai().ludoMove({ moves: choices, opponents }, bot.level, { seed: Date.now() + seat });
     const pick = choices.find((m) => m.idx === idx) || choices[0];
     if (!pick) return;
     await this.botMove(state, seat, pick, bot.name);
@@ -692,6 +782,7 @@ export class LudoRoom extends DurableObject {
       list.push({
         player: n, name: s.name, uid: s.uid || "", connected: s.connected,
         faction: state.factions[String(n)] ?? 0,
+        isBot: !!s.isBot, botLevel: botLevelAt(state, n),
         isHost: s.pid === state.hostPid, joinedAt: s.joinedAt || 0
       });
     }

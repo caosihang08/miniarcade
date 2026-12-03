@@ -91,23 +91,15 @@ export default async function run() {
     await wait(700);
     let state = last(ws, "state");
     check("UNO 人机房可以开局", state?.phase === "playing", String(state?.phase));
-    // 真人先出一张（按 AI 建议），随后 bot 应自动行动
-    const decision = ai.unoMove({
-      hand: state.hand || [], top: state.top, currentColor: state.currentColor,
-      handCounts: state.handCounts || {}, nextCount: 7, canW4: true
-    }, "easy", { seed: 6 });
-    if (decision.type === "play") send(ws, { type: "play", cardId: decision.cardId, color: decision.color });
-    else send(ws, { type: "draw" });
-    await wait(400);
+    // 真人固定"摸一张再过牌"，不依赖具体手牌，随后 bot 必须自动行动
+    send(ws, { type: "draw" });
+    await waitFor(() => {
+      const s2 = last(ws, "state");
+      return s2 && (s2.hasDrawn || s2.turn !== 1);
+    }, 4000);
     state = last(ws, "state");
-    if (decision.type === "draw" && state?.hasDrawn) {
-      const second = ai.unoMove({
-        hand: state.hand || [], top: state.top, currentColor: state.currentColor,
-        handCounts: state.handCounts || {}, nextCount: 7, canW4: true, canPass: true
-      }, "easy", { seed: 7 });
-      if (second.type === "play") send(ws, { type: "play", cardId: second.cardId, color: second.color });
-      else send(ws, { type: "pass" });
-    }
+    if (state?.hasDrawn) send(ws, { type: "pass" });
+    await wait(300);
     const acted = await waitFor(() => {
       for (const t of ["played", "drew", "passed", "unoCalled"]) {
         const m = last(ws, t);
@@ -128,16 +120,23 @@ export default async function run() {
     check("飞行棋人机房可以开局", state?.phase === "playing", String(state?.phase));
     const hasBot = (state?.players || []).some((p) => p.name && p.name.includes("电脑"));
     check("飞行棋房间显示 bot 玩家", hasBot, JSON.stringify(state?.players || []));
-    send(ws, { type: "roll" });
-    await wait(400);
-    state = last(ws, "state");
-    if (state?.needPass) send(ws, { type: "pass" });
-    else if (state?.dice) {
-      const mine = state.pieces?.[String(state.you)] || [];
-      let idx = state.dice === 6 ? mine.findIndex((p) => p.z === "base") : -1;
-      if (idx < 0) idx = mine.findIndex((p) => p.z !== "base" && p.z !== "home");
-      if (idx < 0) idx = 0;
-      send(ws, { type: "move", piece: idx });
+    // 真人可能掷出 6 获得额外回合：最多走三次，直到轮到电脑
+    for (let round = 0; round < 3; round++) {
+      state = last(ws, "state");
+      if (state?.turn !== 1) break;
+      send(ws, { type: "roll" });
+      await wait(450);
+      state = last(ws, "state");
+      if (state?.needPass) send(ws, { type: "pass" });
+      else if (state?.dice) {
+        const mine = state.pieces?.[String(state.you)] || [];
+        let idx = state.dice === 6 ? mine.findIndex((p) => p.z === "base") : -1;
+        if (idx < 0) idx = mine.findIndex((p) => p.z !== "base" && p.z !== "home");
+        if (idx < 0) idx = 0;
+        send(ws, { type: "move", piece: idx });
+      }
+      await wait(500);
+      if (last(ws, "state")?.turn !== 1) break;
     }
     const acted = await waitFor(() => last(ws, "rolled")?.seat === 2 || last(ws, "moved")?.seat === 2
       ? (last(ws, "moved") || last(ws, "rolled")) : null, 8000);
@@ -145,7 +144,50 @@ export default async function run() {
     closeAll([ws]);
   }
 
-  // ---- 5) 难度配置持久化与房间回显 ----
+  // ---- 5) 任意空位补电脑：多个电脑 + 多个真人同房 ----
+  {
+    const host = await register(unique("aiH"), "房主");
+    const guest = await register(unique("aiG"), "客人");
+    const r = await get("/api/room/new?game=ludo&private=1", { cookie: host.cookie });
+    const room = r.data.room;
+    const a = await connect(host.cookie, room);
+    await wait(300);
+    a.send(JSON.stringify({ type: "addBot", seat: 3, level: "normal" }));
+    a.send(JSON.stringify({ type: "addBot", seat: 4, level: "easy" }));
+    await wait(900);
+    let st = last(a, "state");
+    const bots = (st?.players || []).filter((p) => p.isBot);
+    check("飞行棋任意空位可补电脑（一次补两个）", bots.length === 2,
+      JSON.stringify(st?.players || []));
+    check("每个电脑保留自己的难度", bots.some((b) => b.botLevel === "normal")
+      && bots.some((b) => b.botLevel === "easy"), JSON.stringify(bots));
+
+    // 第二个真人进来后仍能开局（1 真人 + 2 电脑 + 1 空位）
+    const b = await connect(guest.cookie, room);
+    await wait(500);
+    b.send(JSON.stringify({ type: "addBot", seat: 1, level: "hard" }));
+    await wait(300);
+    check("非房主不能安排电脑", /房主/.test(last(b, "error")?.text || ""), JSON.stringify(last(b, "error")));
+    a.send(JSON.stringify({ type: "start" }));
+    await wait(700);
+    st = last(a, "state");
+    check("多人机多真人房间可以开局", st?.phase === "playing",
+      `${st?.phase} seated=${st?.seatedCount}`);
+
+    // 五子棋：房主补一个电脑到 2 号位，应自动开局
+    const g = await get("/api/room/new?game=gomoku&private=1", { cookie: host.cookie });
+    const gw = await connect(host.cookie, g.data.room);
+    await wait(300);
+    gw.send(JSON.stringify({ type: "addBot", seat: 2, level: "hard" }));
+    await wait(700);
+    const gs = last(gw, "state");
+    check("五子棋补电脑后自动开局", gs?.phase === "playing", String(gs?.phase));
+    check("五子棋电脑座位带回难度", (gs?.players || []).some((p) => p.isBot && p.botLevel === "hard"),
+      JSON.stringify(gs?.players || []));
+    closeAll([a, b, gw]);
+  }
+
+  // ---- 7) 难度配置持久化与房间回显 ----
   {
     const user = await register(unique("ai"), "难度测试");
     const r = await get("/api/room/new?game=ludo&bot=hard&private=1", { cookie: user.cookie });
