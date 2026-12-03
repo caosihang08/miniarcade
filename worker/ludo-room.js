@@ -1,0 +1,677 @@
+// Durable Object：一个实例 = 一间「老北京飞行棋」房间
+// 规则与传统飞行棋一致，只做形式替换：飞机→大一大二大三四大运小人，
+// 远途飞行→大运重卡直达，终点→地道。骰子、走子、吃子、积分全部服务端权威。
+import { DurableObject } from "cloudflare:workers";
+import {
+  TRACK, STARTS, ENTRIES, LANES, BASES, CENTER, TRUCK_CELLS, FACTIONS,
+  stepPiece, coordFor, sameCell, clonePos, progressOf, boardInfo
+} from "./ludo-rules.js";
+import { ludoDeltas, gamesPlayed, clampRating, BASE_RATING } from "./rating.js";
+import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
+import { initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom } from "./room-host.js";
+
+const MAX_SEATS = 4;
+const SEATS = [1, 2, 3, 4];
+const GRACE_MS = 60 * 1000;
+const PHASE = { WAITING: "waiting", PLAYING: "playing", FINISHED: "finished" };
+
+export class LudoRoom extends DurableObject {
+  // ===== 连接入口 =====
+  async fetch(request) {
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("Expected websocket", { status: 426 });
+    }
+    const pid = request.headers.get("X-User-Id") || "";
+    if (!pid) return new Response("请先登录", { status: 401 });
+    let name = "玩家";
+    try { name = decodeURIComponent(request.headers.get("X-Display-Name") || "") || "玩家"; } catch (e) { /* 默认 */ }
+    name = name.trim().slice(0, 12) || "玩家";
+    const uid = request.headers.get("X-User-Uid") || "";
+    const silent = request.headers.get("X-Silent") === "1";
+    const roomId = request.headers.get("X-Room-Id") || "";
+    const mode = new URL(request.url).searchParams.get("mode") || "auto";
+    let hostName = "";
+    try { hostName = decodeURIComponent(request.headers.get("X-Host-Name") || ""); } catch (e) { /* 默认 */ }
+
+    const state = await this.getState();
+    state.roomId = roomId;
+    initHost(state, request.headers.get("X-Host-Id") || "", "", hostName);
+    if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; }
+    this.expireSeats(state);
+
+    await this.ctx.storage.deleteAlarm();
+    if (roomId && this.env.DB) {
+      try {
+        await this.env.DB.prepare("UPDATE rooms SET last_active_at = ? WHERE room_id = ?")
+          .bind(Date.now(), roomId).run();
+      } catch (e) { /* 忽略 */ }
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    for (const old of this.ctx.getWebSockets()) {
+      const oa = old.deserializeAttachment();
+      if (oa && oa.pid === pid) {
+        old.serializeAttachment({ ...oa, kicked: true });
+        try { old.send(JSON.stringify({ type: "kicked", text: "该账号已在其他窗口进入房间" })); } catch (e) { /* 已断 */ }
+        try { old.close(1000, "kicked"); } catch (e) { /* 已关 */ }
+      }
+    }
+
+    this.ctx.acceptWebSocket(server);
+    const player = this.assignSeat(state, pid, name, uid, mode === "spectate");
+    server.serializeAttachment({ pid, name, uid, silent, player, joinedAt: Date.now() });
+
+    if (!state.hostPid && player > 0) {
+      setHost(state, { pid, uid, name });
+      await saveHost(this.env, state.roomId, state);
+    }
+    if (state.phase !== PHASE.PLAYING && !state.factions[String(player)] && player > 0) {
+      // 未开局时按入座顺序分配阵营，开局后锁定
+      const order = this.seatedSeats(state);
+      order.forEach((seat, idx) => { state.factions[String(seat)] = idx; });
+    }
+    await this.setState(state);
+    if (await this.hostVacancy(state)) return new Response("房间已解散", { status: 409 });
+
+    try {
+      server.send(JSON.stringify({
+        type: "welcome",
+        player,
+        roomId,
+        phase: state.phase,
+        factions: state.factions || {},
+        pieces: state.pieces || {},
+        players: this.getPlayerList(state),
+        ...hostInfo(state)
+      }));
+    } catch (e) { /* 忽略 */ }
+    this.sendStateTo(server, state);
+    this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
+    this.broadcast({ type: "presence", action: "join", player, name }, server);
+    this.broadcastState(state);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // ===== 消息入口 =====
+  async webSocketMessage(ws, message) {
+    let data;
+    try { data = JSON.parse(message); } catch (e) { return; }
+    const a = ws.deserializeAttachment();
+    if (!a) return;
+    const state = await this.getState();
+    const before = JSON.stringify(state.seats);
+    this.expireSeats(state);
+    if (before !== JSON.stringify(state.seats)) {
+      await this.setState(state);
+      await this.broadcastState(state);
+      if (await this.hostVacancy(state)) return;
+    }
+
+    switch (data.type) {
+      case "start": await this.handleStart(ws, a, state); break;
+      case "roll": await this.handleRoll(ws, a, state); break;
+      case "move": await this.handleMove(ws, a, state, data); break;
+      case "pass": await this.handlePass(ws, a, state); break;
+      case "sit":
+      case "takeSeat": await this.handleSit(ws, a, state, data); break;
+      case "stand": await this.handleStand(ws, a, state); break;
+      case "leave": await this.handleLeave(ws, a, state, data); break;
+    }
+  }
+
+  async webSocketClose(ws) {
+    if (this._dissolving) return;
+    const a = ws.deserializeAttachment();
+    try { ws.close(); } catch (e) { /* 已关 */ }
+    if (a && a.kicked) return;
+    const state = await this.getState();
+    if (!a || a.player === 0) {
+      this.broadcast({ type: "presence", action: "leave", player: 0, name: a ? a.name : "" }, ws);
+      if (await this.hostVacancy(state)) return;
+      await this.broadcastState(state);
+      if (this.seatedCount(state) === 0) await this.scheduleReclaim();
+      return;
+    }
+    const seat = state.seats[String(a.player)];
+    const already = seat && seat.pid === a.pid && seat.connected === false;
+    if (seat && seat.pid === a.pid && !already) {
+      seat.connected = false;
+      seat.disconnectedAt = Date.now();
+      await this.setState(state);
+      this.broadcast({ type: "presence", action: "leave", player: a.player, name: a.name }, ws);
+      this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回原座位` });
+    }
+    if (already) return;
+    await this.broadcastState(state);
+    await this.scheduleReclaim();
+  }
+
+  async webSocketError() { /* 交给 close 统一处理 */ }
+
+  // ===== 开局 =====
+  async handleStart(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "观战者不能开始游戏");
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局已经开始了");
+    const seats = this.seatedSeats(state);
+    if (seats.length < 2) return this.err(ws, "至少两人到齐才能开始");
+
+    state.phase = PHASE.PLAYING;
+    state.turn = seats[0];
+    state.dice = 0;
+    state.needPass = false;
+    state.sixStreak = 0;
+    state.winner = 0;
+    state.ranks = [];
+    state.scoreboard = [];
+    state.lastAction = "对局开始，掷出 6 才能派大运出发";
+    state.startedAt = Date.now();
+    state.finishedAt = 0;
+    state.pieces = {};
+    state.factions = {};
+    seats.forEach((seat, idx) => {
+      state.factions[String(seat)] = idx;
+      state.pieces[String(seat)] = [0, 1, 2, 3].map((i) => ({ z: "base", i }));
+    });
+    state.history = [];
+    state.replay = {
+      v: 1,
+      initial: {
+        seats: seats.map((s) => ({ seat: s, name: state.seats[String(s)].name, faction: state.factions[String(s)] })),
+        pieces: JSON.parse(JSON.stringify(state.pieces)),
+        startedAt: state.startedAt
+      },
+      events: []
+    };
+
+    await this.setState(state);
+    await this.markLive(state);
+    await this.broadcastState(state);
+    this.broadcast({ type: "started" });
+    this.broadcast({ type: "system", text: "对局开始，掷出 6 派大运出发" });
+  }
+
+  // ===== 掷骰：服务端权威 =====
+  async handleRoll(ws, a, state) {
+    if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
+    if (a.player === 0 || a.player !== state.turn) return this.err(ws, "还没轮到你掷骰");
+    if (state.dice) return this.err(ws, "请先走棋或过牌");
+
+    const buf = new Uint8Array(1);
+    crypto.getRandomValues(buf);
+    const value = (buf[0] % 6) + 1;
+    state.dice = value;
+    state.sixStreak = value === 6 ? (state.sixStreak || 0) + 1 : 0;
+    state.lastAction = `${this.seatName(state, a.player)} 掷出 ${value}`;
+
+    const moves = this.legalMoves(state, a.player, value);
+    state.needPass = moves.length === 0;
+    this.recordEvent(state, { t: "roll", seat: a.player, value });
+
+    await this.setState(state);
+    this.broadcast({ type: "rolled", seat: a.player, value, needPass: state.needPass });
+    this.broadcast({ type: "system", text: `${this.seatName(state, a.player)} 掷出 ${value}` });
+    await this.broadcastState(state);
+  }
+
+  legalMoves(state, seat, value) {
+    const faction = state.factions[String(seat)];
+    const list = state.pieces[String(seat)] || [];
+    const out = [];
+    list.forEach((p, idx) => {
+      if (!p || p.z === "home") return;
+      if (p.z === "base") { if (value === 6) out.push(idx); return; }
+      out.push(idx);
+    });
+    return out;
+  }
+
+  // ===== 走棋 =====
+  async handleMove(ws, a, state, data) {
+    if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
+    if (a.player === 0 || a.player !== state.turn) return this.err(ws, "还没轮到你走棋");
+    if (!state.dice) return this.err(ws, "请先掷骰");
+    const idx = Number(data && data.piece);
+    if (!this.legalMoves(state, a.player, state.dice).includes(idx)) {
+      return this.err(ws, "这枚大运现在不能走");
+    }
+
+    const seat = a.player;
+    const faction = state.factions[String(seat)];
+    const pieces = state.pieces[String(seat)];
+    const from = clonePos(pieces[idx]);
+    const walked = from.z === "base" ? null : stepPiece(from, faction, state.dice);
+    const to = walked ? walked.pos : { z: "track", i: STARTS[faction] };
+    const effects = walked ? walked.events : [{ t: "takeoff", seat, faction }];
+
+    pieces[idx] = to;
+    this.recordEvent(state, {
+      t: from.z === "base" ? "takeoff" : "move", seat, piece: idx,
+      from, to, steps: state.dice, effects
+    });
+    this.broadcast({ type: "moved", seat, piece: idx, from, to, steps: state.dice, effects });
+
+    // 吃子：踩到对方大运，对方回营，己方再来一次
+    let captured = false;
+    if (to.z === "track") {
+      for (const other of this.seatedSeats(state)) {
+        if (other === seat) continue;
+        (state.pieces[String(other)] || []).forEach((op, oi) => {
+          if (op && op.z === "track" && op.i === to.i) {
+            state.pieces[String(other)][oi] = { z: "base", i: oi };
+            captured = true;
+            this.recordEvent(state, { t: "capture", by: seat, victim: other, piece: oi, at: to.i });
+            this.broadcast({ type: "captured", by: seat, victim: other, piece: oi });
+          }
+        });
+      }
+    }
+
+    if (effects.some((e) => e.t === "home")) {
+      this.broadcast({ type: "arrived", seat, piece: idx });
+    }
+
+    const done = pieces.every((p) => p && p.z === "home");
+    state.dice = 0;
+    state.needPass = false;
+    state.lastAction = captured
+      ? `${this.seatName(state, seat)} 逮住对手，再来一次`
+      : `${this.seatName(state, seat)} 前进 ${state.sixStreak ? "（大运额外回合）" : ""}`;
+
+    if (done) { await this.finishGame(state, seat); return; }
+
+    // 掷 6 / 吃子 → 再来一次
+    if (state.sixStreak > 0 || captured) {
+      await this.setState(state);
+      await this.broadcastState(state);
+      return;
+    }
+    this.advanceTurn(state, seat);
+    await this.setState(state);
+    await this.broadcastState(state);
+  }
+
+  async handlePass(ws, a, state) {
+    if (state.phase !== PHASE.PLAYING || a.player !== state.turn) return this.err(ws, "还没轮到你");
+    if (!state.needPass) return this.err(ws, "现在有棋可走，不能过牌");
+    this.recordEvent(state, { t: "pass", seat: a.player, value: state.dice });
+    state.dice = 0;
+    state.needPass = false;
+    state.lastAction = `${this.seatName(state, a.player)} 无棋可走，过牌`;
+    this.advanceTurn(state, a.player);
+    await this.setState(state);
+    await this.broadcastState(state);
+  }
+
+  advanceTurn(state, from) {
+    const seats = this.seatedSeats(state);
+    if (!seats.length) return;
+    const at = seats.indexOf(from);
+    state.turn = seats[(at + 1) % seats.length];
+    state.sixStreak = 0;
+  }
+
+  // ===== 终局与结算 =====
+  async finishGame(state, winnerSeat) {
+    if (state.phase === PHASE.FINISHED) return;      // 幂等：并发消息不重复结算
+    state.phase = PHASE.FINISHED;
+    state.winner = winnerSeat;
+    state.finishedAt = Date.now();
+
+    const seats = this.seatedSeats(state);
+    const score = (seat) => (state.pieces[String(seat)] || [])
+      .reduce((sum, p) => sum + progressOf(p, state.factions[String(seat)]), 0);
+    const rest = seats.filter((s) => s !== winnerSeat).sort((x, y) => score(y) - score(x));
+    const order = [winnerSeat, ...rest];
+    state.ranks = order;
+
+    const ids = [];
+    const ratings = [];
+    const games = [];
+    for (const seat of order) {
+      const pid = state.seats[String(seat)]?.pid;
+      ids.push(pid || "");
+      try {
+        const row = await this.env.DB.prepare(
+          "SELECT rating, wins, losses, draws FROM game_stats WHERE game = 'ludo' AND user_id = ?"
+        ).bind(pid || "").first();
+        ratings.push(row?.rating ?? BASE_RATING);
+        games.push(gamesPlayed(row));
+      } catch (e) {
+        ratings.push(BASE_RATING);
+        games.push(0);
+      }
+    }
+    const ranks = order.map((_, i) => i + 1);
+    const deltas = ludoDeltas({ ratings, games, ranks });
+    state.scoreboard = order.map((seat, i) => ({
+      seat,
+      name: state.seats[String(seat)]?.name || "玩家",
+      rank: i + 1,
+      delta: deltas[i] || 0,
+      done: i === 0
+    }));
+
+    this.recordEvent(state, { t: "win", seat: winnerSeat });
+    await this.setState(state);
+    this.broadcast({ type: "finished", winner: winnerSeat, scoreboard: state.scoreboard });
+    this.broadcast({ type: "system", text: `${this.seatName(state, winnerSeat)} 全员进地道，本局结束` });
+    await this.recordResult(state, winnerSeat);
+    await this.broadcastState(state);
+  }
+
+  async recordResult(state, winnerSeat) {
+    const db = this.env.DB;
+    if (!db) return;
+    const seats = this.seatedSeats(state);
+    if (!seats.length) return;
+    await this.clearLive(state);
+    const now = Date.now();
+    const scoreboard = state.scoreboard || [];
+    const deltaBySeat = new Map(scoreboard.map((r) => [r.seat, r.delta || 0]));
+    const statements = [];
+    for (const seat of seats) {
+      const s = state.seats[String(seat)];
+      if (!s || !s.pid) continue;
+      const d = deltaBySeat.get(seat) || 0;
+      const win = seat === winnerSeat ? 1 : 0;
+      statements.push(db.prepare(
+        `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, updated_at)
+         VALUES (?, 'ludo', ?, ?, ?, 0, ?, ?)
+         ON CONFLICT(user_id, game) DO UPDATE SET
+           name = excluded.name,
+           wins = wins + excluded.wins,
+           losses = losses + excluded.losses,
+           rating = MAX(100, rating + ?),
+           updated_at = excluded.updated_at`
+      ).bind(s.pid, s.name, win, win ? 0 : 1, clampRating(BASE_RATING + d), now, d));
+    }
+    const participants = seats.map((n) => state.seats[String(n)].pid).filter(Boolean);
+    statements.push(db.prepare(
+      `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+                          black_name, white_name, winner, reason,
+                          move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
+       VALUES (?, ?, 'ludo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      `${state.roomId}-${now}`, state.roomId,
+      state.seats["1"]?.pid || null, state.seats["2"]?.pid || null,
+      state.seats["1"]?.name || "", state.seats["2"]?.name || "",
+      winnerSeat, "didao",
+      (state.history || []).length,
+      Math.max(0, now - (state.startedAt || now)),
+      JSON.stringify(state.history || []),
+      JSON.stringify(participants),
+      JSON.stringify(scoreboard),
+      state.replay ? JSON.stringify(state.replay) : "",
+      now
+    ));
+    try { await db.batch(statements); }
+    catch (e) { this.broadcast({ type: "leaderboardStale" }); return; }
+    this.broadcast({ type: "leaderboardUpdated" });
+  }
+
+  // ===== 座位 / 房主 =====
+  async handleSit(ws, a, state, data) {
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，不能换座位");
+    const want = Number(data && data.seat);
+    const current = this.seatedSeats(state).find((n) => state.seats[String(n)].pid === a.pid);
+    let target = SEATS.includes(want) ? want : 0;
+    if (target && state.seats[String(target)] && state.seats[String(target)].pid !== a.pid) {
+      return this.err(ws, "这个座位已经有人了");
+    }
+    if (!target) target = SEATS.find((n) => !state.seats[String(n)] || state.seats[String(n)].pid === a.pid) || 0;
+    if (!target) return this.err(ws, "座位已满，只能观战");
+    if (current && current !== target) state.seats[String(current)] = null;
+    const seat = state.seats[String(target)];
+    if (!seat || seat.pid !== a.pid) {
+      state.seats[String(target)] = {
+        pid: a.pid, uid: a.uid || "", name: a.name,
+        connected: true, disconnectedAt: 0, joinedAt: Date.now()
+      };
+    } else {
+      seat.connected = true;
+      seat.disconnectedAt = 0;
+    }
+    this.seatedSeats(state).forEach((n, idx) => { state.factions[String(n)] = idx; });
+    await this.setState(state);
+    ws.serializeAttachment({ ...a, player: target });
+    ws.send(JSON.stringify({ type: "seat", player: target }));
+    await this.broadcastState(state);
+    this.broadcast({ type: "seatChanged", player: target, name: a.name });
+  }
+
+  async handleStand(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "你已经在观战席");
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，不能退出座位");
+    if (state.seats[String(a.player)] && state.seats[String(a.player)].pid === a.pid) {
+      state.seats[String(a.player)] = null;
+    }
+    this.seatedSeats(state).forEach((n, idx) => { state.factions[String(n)] = idx; });
+    await this.setState(state);
+    ws.serializeAttachment({ ...a, player: 0 });
+    ws.send(JSON.stringify({ type: "seat", player: 0 }));
+    await this.broadcastState(state);
+  }
+
+  async handleLeave(ws, a, state, data) {
+    if (this._dissolving) return;
+    const players = this.playerEntries(state);
+    if (state.hostPid === a.pid) {
+      const requested = players.find((p) => p.pid !== a.pid && p.uid && p.uid === (data && data.nextHostUid));
+      const next = requested || pickEarliest(players, a.pid);
+      if (!next) { await dissolveRoom(this, state, "房主已离开，房间已解散"); return; }
+      setHost(state, next);
+      await this.setState(state);
+      await saveHost(this.env, state.roomId, state);
+      this.broadcast({ type: "hostChanged", ...hostInfo(state) });
+      this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
+    }
+    if (a.player !== 0 && state.phase === PHASE.PLAYING) {
+      this.abortGame(state, `${a.name} 离开了，本局作废`);
+    }
+    this.releaseSeat(state, a);
+    await this.setState(state);
+    await this.broadcastState(state);
+    try { ws.send(JSON.stringify({ type: "left" })); } catch (e) { /* 已断 */ }
+    try { ws.close(1000, "leave"); } catch (e) { /* 已关 */ }
+  }
+
+  async hostVacancy(state) {
+    if (this._dissolving || !state.hostPid) return false;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a && a.pid === state.hostPid && !a.kicked) return false;
+    }
+    const next = pickEarliest(this.playerEntries(state), state.hostPid);
+    if (!next) { await dissolveRoom(this, state, "房主已离开，房间已解散"); return true; }
+    setHost(state, next);
+    await this.setState(state);
+    await saveHost(this.env, state.roomId, state);
+    this.broadcast({ type: "hostChanged", ...hostInfo(state) });
+    this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
+    return false;
+  }
+
+  playerEntries(state) {
+    return this.seatedSeats(state).map((n) => ({ seat: n, ...state.seats[String(n)] }));
+  }
+
+  releaseSeat(state, a) {
+    if (a.player !== 0 && state.seats[String(a.player)] && state.seats[String(a.player)].pid === a.pid) {
+      state.seats[String(a.player)] = null;
+    }
+  }
+
+  abortGame(state, text) {
+    state.phase = PHASE.WAITING;
+    state.pieces = {};
+    state.dice = 0;
+    state.needPass = false;
+    state.winner = 0;
+    state.scoreboard = [];
+    state.replay = null;
+    state.lastAction = text;
+  }
+
+  // ===== 回收 =====
+  async scheduleReclaim() {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.setAlarm(Date.now() + GRACE_MS + 5000);
+  }
+
+  async alarm() {
+    const state = await this.getState();
+    if (await this.hostVacancy(state)) return;
+    if (this.ctx.getWebSockets().length > 0) return;
+    if (state.phase === PHASE.PLAYING) this.abortGame(state, "全员掉线，本局作废");
+    await this.clearLive(state);
+    await this.ctx.storage.deleteAll();
+  }
+
+  // ===== 工具 =====
+  err(ws, text) { ws.send(JSON.stringify({ type: "error", text })); }
+  recordEvent(state, event) {
+    state.history = state.history || [];
+    state.history.push(event);
+    if (state.replay && Array.isArray(state.replay.events)) state.replay.events.push(event);
+  }
+
+  getPlayerList(state) {
+    const list = [];
+    for (const n of SEATS) {
+      const s = state.seats[String(n)];
+      if (!s) continue;
+      list.push({
+        player: n, name: s.name, uid: s.uid || "", connected: s.connected,
+        faction: state.factions[String(n)] ?? 0,
+        isHost: s.pid === state.hostPid, joinedAt: s.joinedAt || 0
+      });
+    }
+    const spectators = new Map();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (!a || a.player !== 0 || a.silent) continue;
+      const key = a.pid || a.name;
+      if (!spectators.has(key)) spectators.set(key, {
+        player: 0, name: a.name, uid: a.uid || "", connected: true,
+        isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
+      });
+    }
+    return list.concat([...spectators.values()]);
+  }
+
+  snapshotFor(state, seat) {
+    return {
+      type: "state",
+      you: seat,
+      phase: state.phase,
+      players: this.getPlayerList(state),
+      factions: state.factions || {},
+      pieces: state.pieces || {},
+      turn: state.turn,
+      dice: state.dice || 0,
+      needPass: !!state.needPass,
+      winner: state.winner || 0,
+      ranks: state.ranks || [],
+      scoreboard: state.scoreboard || [],
+      lastAction: state.lastAction || "",
+      seatedCount: this.seatedCount(state),
+      canStart: state.phase !== PHASE.PLAYING && this.seatedCount(state) >= 2,
+      maxSeats: MAX_SEATS,
+      ...hostInfo(state),
+      roomId: state.roomId
+    };
+  }
+
+  sendStateTo(ws, state) {
+    const a = ws.deserializeAttachment();
+    try { ws.send(JSON.stringify(this.snapshotFor(state, a ? a.player : 0))); } catch (e) { /* 已断 */ }
+  }
+
+  async broadcastState(stateArg) {
+    const state = stateArg || (await this.getState());
+    for (const ws of this.ctx.getWebSockets()) this.sendStateTo(ws, state);
+    await this.syncRoomRow(state);
+  }
+
+  broadcast(msg, exclude = null) {
+    const text = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exclude) continue;
+      try { ws.send(text); } catch (e) { /* 已断 */ }
+    }
+  }
+
+  async markLive(state) {
+    const players = this.seatedSeats(state)
+      .map((n) => state.seats[String(n)])
+      .filter((s) => s && s.pid);
+    await markLiveDb(this.env, "ludo", state.roomId, players);
+  }
+
+  async clearLive(state) {
+    const ids = this.seatedSeats(state).map((n) => state.seats[String(n)]?.pid).filter(Boolean);
+    await clearLiveDb(this.env, "ludo", ids);
+  }
+
+  async syncRoomRow(state) {
+    await syncRoomRowDb(this.env, state.roomId, this.seatedCount(state), state.phase, MAX_SEATS, this);
+  }
+
+  async getState() { return (await this.ctx.storage.get("state")) || this.defaultState(); }
+  async setState(state) { await this.ctx.storage.put("state", state); }
+
+  defaultState() {
+    return {
+      phase: PHASE.WAITING, roomId: "",
+      seats: Object.fromEntries(SEATS.map((n) => [String(n), null])),
+      factions: {}, pieces: {}, turn: 1, dice: 0, needPass: false, sixStreak: 0,
+      winner: 0, ranks: [], scoreboard: [], history: [], replay: null,
+      lastAction: "", startedAt: 0, finishedAt: 0,
+      hostPid: "", hostUid: "", hostName: ""
+    };
+  }
+
+  seatedSeats(state) { return SEATS.filter((n) => !!state.seats[String(n)]); }
+  seatedCount(state) { return this.seatedSeats(state).length; }
+  seatName(state, seat) { return state.seats[String(seat)]?.name || "玩家"; }
+
+  assignSeat(state, pid, name, uid, spectate = false) {
+    for (const n of SEATS) {
+      const s = state.seats[String(n)];
+      if (s && s.pid === pid) {
+        s.connected = true; s.disconnectedAt = 0; s.name = name;
+        if (uid) s.uid = uid;
+        return n;
+      }
+    }
+    if (spectate) return 0;
+    for (const n of SEATS) {
+      if (!state.seats[String(n)]) {
+        state.seats[String(n)] = {
+          pid, uid: uid || "", name, connected: true, disconnectedAt: 0, joinedAt: Date.now()
+        };
+        return n;
+      }
+    }
+    return 0;
+  }
+
+  expireSeats(state) {
+    const now = Date.now();
+    let changed = false;
+    for (const n of SEATS) {
+      const s = state.seats[String(n)];
+      if (!s || s.connected || !s.disconnectedAt) continue;
+      if (now - s.disconnectedAt > GRACE_MS) {
+        state.seats[String(n)] = null;
+        changed = true;
+      }
+    }
+    if (changed && state.phase === PHASE.PLAYING) this.abortGame(state, "有人离开，本局作废");
+  }
+}
+
+// 供路由/前端展示的棋盘数据（同一份几何）
+export { boardInfo, TRACK, STARTS, ENTRIES, LANES, BASES, CENTER, TRUCK_CELLS, FACTIONS };

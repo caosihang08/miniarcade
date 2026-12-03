@@ -1,6 +1,8 @@
 // Worker 入口：静态资源 + 账号 API + 排行榜 + WebSocket 路由
 import { GameRoom } from "./game-room.js";
 import { UnoRoom } from "./uno-room.js";
+import { LudoRoom } from "./ludo-room.js";
+import { boardInfo } from "./ludo-rules.js";
 import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
 import { getCurrentUser } from "./auth.js";
@@ -8,7 +10,13 @@ import { withSecurityHeaders, checkPostOrigin } from "./security.js";
 import { json, parseJsonArray } from "./http.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
-export { GameRoom, UnoRoom };
+export { GameRoom, UnoRoom, LudoRoom };
+
+// 游戏名归一化：只允许三种，避免把任意字符串写进 D1 或当成 DO 名称
+function normalizeGame(param) {
+  const g = String(param || "").toLowerCase();
+  return g === "uno" || g === "ludo" ? g : "gomoku";
+}
 
 // 房间号：6 位数字，避免 4 位太少撞车
 function randomRoomId() {
@@ -55,11 +63,10 @@ async function handleRequest(request, env) {
          (last_active_at > 0 AND last_active_at < ?)
          OR (last_active_at = 0 AND created_at < ?)`
     ).bind(cutoff, cutoff).run();
-    const gameParam = (url.searchParams.get("game") || "gomoku").toLowerCase();
-    const game = gameParam === "uno" ? "uno" : "gomoku";
+    const game = normalizeGame(url.searchParams.get("game"));
     // private=1 表示私密房间：不在首页列表出现，只能凭房间号或邀请链接进入
     const isPublic = url.searchParams.get("private") === "1" ? 0 : 1;
-    const maxPlayers = game === "uno" ? 12 : 2;
+    const maxPlayers = game === "uno" ? 12 : game === "ludo" ? 4 : 2;
     for (let i = 0; i < 8; i++) {
       const roomId = randomRoomId();
       try {
@@ -100,11 +107,20 @@ async function handleRequest(request, env) {
     return json({ exists: !!row, game: row ? (row.game || "gomoku") : "" });
   }
 
+  // 老北京飞行棋棋盘几何：前端与服务端共用同一份坐标/阵营数据
+  if (pathname === "/api/ludo/rules") {
+    return json(boardInfo());
+  }
+
+  // 老北京飞行棋棋盘几何：前端与服务端共用同一份坐标/阵营数据
+  if (pathname === "/api/ludo/rules") {
+    return json(boardInfo());
+  }
+
   // 排行榜：按积分降序（同分再看胜场），取前 10
   // 带上 uid，前端显示成「昵称#UID」以便区分重名玩家
   if (pathname === "/api/leaderboard") {
-    const gameParam = (url.searchParams.get("game") || "gomoku").toLowerCase();
-    const game = gameParam === "uno" ? "uno" : "gomoku";
+    const game = normalizeGame(url.searchParams.get("game"));
     const { results } = await env.DB.prepare(
       `SELECT gs.name, gs.wins, gs.losses, gs.draws, gs.rating, u.uid,
               CASE WHEN gs.active_at > ? THEN gs.active_room ELSE '' END AS active_room
@@ -183,7 +199,7 @@ async function handleRequest(request, env) {
     if (!exists) {
       return new Response("房间不存在，请检查房间号", { status: 404 });
     }
-    const roomGame = exists.game === "uno" ? "uno" : "gomoku";
+    const roomGame = normalizeGame(exists.game);
 
     // 把服务端确认的身份与房间号注入请求，GameRoom 从这里读取
     // uid / silent 已随会话查询一起取出，不再额外查一次 users
@@ -196,8 +212,8 @@ async function handleRequest(request, env) {
     headers.set("X-Game", roomGame);
     headers.set("X-Host-Id", exists.host_user_id || "");
     headers.set("X-Host-Name", encodeURIComponent(exists.host_name || ""));
-    const stub = roomGame === "uno"
-      ? env.UNO_ROOM.getByName(roomId)
+    const stub = roomGame === "uno" ? env.UNO_ROOM.getByName(roomId)
+      : roomGame === "ludo" ? env.LUDO_ROOM.getByName(roomId)
       : env.GAME_ROOM.getByName(roomId);
     return stub.fetch(new Request(request, { headers }));
   }

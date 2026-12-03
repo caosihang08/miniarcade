@@ -30,6 +30,7 @@ export default async function run() {
     "gomoku.html": { guide: true, script: "game.js" },
     "multiplayer.html": { guide: true, script: "multiplayer.js" },
     "uno.html": { guide: true, script: "uno.js" },
+    "ludo.html": { guide: true, script: "ludo.js" },
     "profile.html": { guide: true, script: "profile.js" },
     "replay.html": { guide: true, script: "replay.js" },
     "auth.html": { guide: true, script: "auth.js" }
@@ -108,7 +109,7 @@ export default async function run() {
     required.filter((x) => !x[1]).map((x) => x[0]).join("；"));
 
   // 5) 每个页面都有统一的图标导航（左上角菜单 + 指南/设置/个人主页图标）
-  const navPages = ["index.html", "gomoku.html", "multiplayer.html", "uno.html", "profile.html", "replay.html", "auth.html"];
+  const navPages = ["index.html", "gomoku.html", "multiplayer.html", "uno.html", "ludo.html", "profile.html", "replay.html", "auth.html"];
   const missingNav = navPages.filter((f) => {
     const src = read(path.join("web", f));
     return !src.includes('class="top-nav"') || !src.includes("nav.js");
@@ -172,7 +173,7 @@ export default async function run() {
     schema.includes("user_prefs") && !/CREATE TABLE IF NOT EXISTS players/.test(schema));
 
   // 11) 音效只保留一份实现；设置里的「音效自检」在任何页面都能用
-  const audioPages = ["index.html", "gomoku.html", "multiplayer.html", "uno.html", "profile.html", "replay.html", "auth.html"];
+  const audioPages = ["index.html", "gomoku.html", "multiplayer.html", "uno.html", "ludo.html", "profile.html", "replay.html", "auth.html"];
   check("所有页面都加载了 sound.js（自检处处可用）",
     audioPages.every((f) => read(path.join("web", f)).includes("sound.js")), audioPages.join(","));
   const dupAudio = fs.readdirSync("web").filter((f) => f.endsWith(".js") && f !== "sound.js")
@@ -193,6 +194,33 @@ export default async function run() {
   check("房间与回放页加载 room-ui.js",
     seatPages.every((f) => read(path.join("web", f)).includes("room-ui.js")), seatPages.join(","));
   check("数据库包含完整回放字段", schema.includes("replay_json"));
+
+  // 13) 老北京飞行棋接入
+  const ludoHtml = read("web/ludo.html");
+  const homeHtml = read("web/index.html");
+  const workerIndex = read("worker/index.js");
+  const wrangler = read("wrangler.jsonc");
+  const ludoSrc = read("web/ludo.js");
+  check("飞行棋页面加载棋盘脚本与共享模块",
+    ludoHtml.includes("ludo.js") && ludoHtml.includes("room-ui.js") && ludoHtml.includes("sound.js"));
+  check("首页有飞行棋入口与排行榜页签",
+    homeHtml.includes("ludo.html") && homeHtml.includes('data-game="ludo"')
+    && homeHtml.includes("card-icon-ludo"));
+  check("服务端注册飞行棋 DO、路由与迁移",
+    workerIndex.includes("LudoRoom") && workerIndex.includes("/api/ludo/rules")
+    && wrangler.includes("LUDO_ROOM") && wrangler.includes("v3"));
+  check("说明书含飞行棋章节",
+    read("web/guide.js").includes('ludo: {') && read("web/guide.js").includes("地地道道地道"));
+  check("回放页支持飞行棋完整回放",
+    read("web/replay.html").includes("ludoReplay")
+    && read("web/replay.js").includes("buildLudoStates"));
+  check("飞行棋音效与地道语音已接入",
+    soundSrc.includes("dice()") && soundSrc.includes("truck()")
+    && soundSrc.includes("capture()") && soundSrc.includes("didao()")
+    && soundSrc.includes("speechSynthesis") && soundSrc.includes("地地道道地道"));
+  check("飞行棋前端从服务端取棋盘几何",
+    ludoSrc.includes("/api/ludo/rules") && ludoSrc.includes("personSvg")
+    && ludoSrc.includes("truckSvg") && ludoSrc.includes("didaoSvg"));
   const profileJs = read("web/profile.js");
   check("个人主页回放统一跳到 replay.html",
     profileJs.includes('replay.html?id=') && !profileJs.includes("openReplay("));

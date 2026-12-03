@@ -10,6 +10,7 @@ const COLOR_NAME = { r: "红", y: "黄", g: "绿", b: "蓝" };
 const FACE_NAME = { skip: "跳过", rev: "反转", d2: "+2", wild: "万能", w4: "+4 万能" };
 
 let gameType = "";
+let ludoBoardInfo = null;
 let seats = [];
 let events = [];
 let states = [];
@@ -217,6 +218,104 @@ function renderGomoku() {
     : `第 ${step} 手 · ${cur.player === 1 ? "黑棋" : "白棋"}落子 (${cur.last.r + 1}, ${cur.last.c + 1})`;
 }
 
+// ===== 老北京飞行棋回放 =====
+function buildLudoStates(replay) {
+  const init = replay.initial || {};
+  let cur = { pieces: clone(init.pieces || {}), turn: 0, last: null, winner: 0 };
+  const out = [clone(cur)];
+  for (const ev of replay.events || []) {
+    if (ev.t === "takeoff" || ev.t === "move") {
+      const key = String(ev.seat);
+      if (!cur.pieces[key]) cur.pieces[key] = [];
+      cur.pieces[key][ev.piece] = clone(ev.to);
+      cur.turn = ev.seat;
+    } else if (ev.t === "capture") {
+      const key = String(ev.victim);
+      if (cur.pieces[key]) cur.pieces[key][ev.piece] = { z: "base", i: ev.piece };
+      cur.turn = ev.by;
+    } else if (ev.t === "pass") {
+      cur.turn = ev.seat;
+    } else if (ev.t === "win") {
+      cur.winner = ev.seat;
+    }
+    cur.last = ev;
+    out.push(clone(cur));
+  }
+  return out;
+}
+
+function ludoAction(ev) {
+  if (!ev) return "开局";
+  const who = nameOf(ev.seat || ev.by || ev.victim);
+  if (ev.t === "roll") return `${who} 掷出 ${ev.value}`;
+  if (ev.t === "takeoff") return `${who} 的大运从校门出发`;
+  if (ev.t === "move") {
+    const bits = (ev.effects || []).map((e) => e.t === "truck" ? "大运直达" : e.t === "jump" ? "同色跳四" : e.t === "home" ? "进地道" : e.t === "lane" ? "转入归家道" : "").filter(Boolean);
+    return `${who} 前进 ${ev.steps} 格${bits.length ? " · " + bits.join("、") : ""}`;
+  }
+  if (ev.t === "capture") return `${nameOf(ev.by)} 撞下 ${nameOf(ev.victim)} 的大运`;
+  if (ev.t === "win") return `${who} 全员进地道`;
+  return "";
+}
+
+function replayCellType(r, c) {
+  const b = ludoBoardInfo;
+  const at = (p) => p && p[0] === r && p[1] === c;
+  if (at(b.center)) return "center";
+  for (let f = 0; f < 4; f++) {
+    if ((b.bases[f] || []).some(at)) return "base-" + f;
+    if ((b.lanes[f] || []).some(at)) return "lane-" + f;
+  }
+  const idx = b.track.findIndex(at);
+  return idx >= 0 ? "track-" + idx : "empty";
+}
+
+function renderLudo() {
+  const cur = states[step];
+  const root = el("ludoReplayBoard");
+  root.textContent = "";
+  root.style.gridTemplateColumns = "repeat(15, 1fr)";
+  root.style.gridTemplateRows = "repeat(15, 1fr)";
+  const cells = {};
+  for (let r = 0; r < 15; r++) {
+    for (let c = 0; c < 15; c++) {
+      const type = replayCellType(r, c);
+      const d = document.createElement("div");
+      d.className = "ludo-cell " + type;
+      if (type.startsWith("track-")) d.classList.add("tone-" + (Number(type.slice(6)) % 4));
+      else if (type.startsWith("base-") || type.startsWith("lane-")) d.classList.add("tone-" + type.slice(-1));
+      if (type === "center") d.textContent = "地道";
+      root.appendChild(d);
+      cells[r + "," + c] = d;
+    }
+  }
+  const cellCounts = {};
+  for (const seat of [1, 2, 3, 4]) {
+    const faction = (cur.factions && cur.factions[String(seat)]) ?? 0;
+    (cur.pieces[String(seat)] || []).forEach((pos, idx) => {
+      if (!pos) return;
+      let coord = null;
+      if (pos.z === "track") coord = ludoBoardInfo.track[pos.i];
+      else if (pos.z === "lane") coord = ludoBoardInfo.lanes[faction][pos.i];
+      else if (pos.z === "base") coord = ludoBoardInfo.bases[faction][pos.i];
+      else if (pos.z === "home") coord = ludoBoardInfo.center;
+      if (!coord) return;
+      const key = coord[0] + "," + coord[1];
+      const cell = cells[key];
+      if (!cell) return;
+      cellCounts[key] = (cellCounts[key] || 0) + 1;
+      const p = document.createElement("div");
+      p.className = "replay-ludo-piece";
+      p.style.background = (ludoBoardInfo.factions[faction] || {}).color || "#888";
+      p.textContent = cellCounts[key] === 1 ? (["一", "二", "三", "四"][idx] || "") : String(cellCounts[key]);
+      if (cellCounts[key] > 1) p.classList.add("stacked");
+      cell.appendChild(p);
+    });
+  }
+  el("ludoTurn").textContent = cur.winner ? `${nameOf(cur.winner)} 全员进地道` : "大运行进中";
+  el("ludoMeta").textContent = `${seats.length} 人局 · 第 ${step} / ${states.length - 1} 步 · ${ludoAction(events[step - 1])}`;
+}
+
 // ===== 时间轴 =====
 function stopPlay() {
   if (timer) { clearInterval(timer); timer = null; }
@@ -228,8 +327,11 @@ function renderStep() {
   el("replaySlider").value = String(step);
   el("replayAction").textContent = gameType === "uno"
     ? actionLabel(events[step - 1])
+    : gameType === "ludo" ? ludoAction(events[step - 1])
     : (step === 0 ? "开局" : `第 ${step} 手`);
-  if (gameType === "uno") renderUno(); else renderGomoku();
+  if (gameType === "uno") renderUno();
+  else if (gameType === "ludo") renderLudo();
+  else renderGomoku();
 }
 
 function setStep(next) {
@@ -240,6 +342,13 @@ function setStep(next) {
 function playEventSound(i) {
   if (!window.MiniArcadeSound) return;
   if (gameType === "gomoku") { MiniArcadeSound.stone(i % 2 === 1 ? 1 : 2); return; }
+  if (gameType === "ludo") {
+    const ev = events[i - 1];
+    if (ev && ev.t === "roll" && MiniArcadeSound.dice) MiniArcadeSound.dice();
+    else if (ev && (ev.t === "takeoff" || ev.t === "move") && MiniArcadeSound.truck) MiniArcadeSound.truck();
+    else if (ev && ev.t === "win" && MiniArcadeSound.didao) MiniArcadeSound.didao();
+    return;
+  }
   const ev = events[i - 1];
   if (!ev) return;
   if (ev.t === "play") {
@@ -308,10 +417,23 @@ async function boot() {
   if (res.status === 401) { showError("请先登录后再看回放"); return; }
   if (!res.ok) { showError("对局不存在，或你不是这局的参与者"); return; }
   const data = await res.json();
-  gameType = data.game === "uno" ? "uno" : "gomoku";
+  gameType = data.game === "uno" ? "uno" : data.game === "ludo" ? "ludo" : "gomoku";
   el("replayLoading").classList.add("hidden");
 
-  if (gameType === "uno") {
+  if (gameType === "ludo") {
+    if (!data.replay || !data.replay.initial) {
+      showError("这局没有完整回放数据");
+      return;
+    }
+    const rules = await fetch("/api/ludo/rules", { cache: "no-store" });
+    ludoBoardInfo = await rules.json();
+    seats = data.replay.initial.seats || [];
+    events = data.replay.events || [];
+    states = buildLudoStates(data.replay);
+    states.forEach((st) => { st.factions = Object.fromEntries(seats.map((s) => [String(s.seat), s.faction])); });
+    el("ludoReplay").classList.remove("hidden");
+    el("replaySub").textContent = `老北京飞行棋 · ${seats.length} 人 · ${fmtTime(data.played_at)}`;
+  } else if (gameType === "uno") {
     if (!data.replay || !data.replay.initial) {
       showError("这局没有完整回放数据（早期对局只记录了结果）");
       return;

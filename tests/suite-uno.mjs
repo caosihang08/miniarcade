@@ -69,7 +69,7 @@ export default async function run() {
 
   a.send(JSON.stringify({ type: "start" }));
   // 等两家都收到开局快照：D1/DO 冷启动时广播可能慢半拍，避免偶发误判
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 50; i++) {
     const sa = last(a, "state");
     const sb = last(b, "state");
     if (sa?.phase === "playing" && sa?.hand?.length === 7 && sb?.hand?.length === 7) break;

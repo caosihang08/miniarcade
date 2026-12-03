@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 对局回放</title>
-  <link rel="stylesheet" href="style.css?v=20261203m">
-  <script src="settings.js?v=20261203m"></script>
+  <link rel="stylesheet" href="style.css?v=20261203r">
+  <script src="settings.js?v=20261203r"></script>
 </head>
 <body>
   <div class="app replay-app">
@@ -40,6 +40,16 @@
       <div id="replayPlayers" class="replay-players"></div>
     </section>
 
+    <section id="ludoReplay" class="ludo-replay hidden">
+      <div class="replay-status">
+        <div id="ludoTurn" class="replay-turn">—</div>
+        <div id="ludoMeta" class="replay-meta"></div>
+      </div>
+      <div class="ludo-replay-stage">
+        <div id="ludoReplayBoard" class="ludo-board"></div>
+      </div>
+    </section>
+
     <section id="gomokuReplay" class="gomoku-replay hidden">
       <p id="gomokuMeta" class="replay-meta"></p>
       <div class="board-wrap">
@@ -71,10 +81,10 @@
     </section>
   </div>
 
-  <script src="guide.js?v=20261203m"></script>
-  <script src="nav.js?v=20261203m"></script>
-  <script src="sound.js?v=20261203m"></script>
-  <script src="room-ui.js?v=20261203m"></script>
-  <script src="replay.js?v=20261203m"></script>
+  <script src="guide.js?v=20261203r"></script>
+  <script src="nav.js?v=20261203r"></script>
+  <script src="sound.js?v=20261203r"></script>
+  <script src="room-ui.js?v=20261203r"></script>
+  <script src="replay.js?v=20261203r"></script>
 </body>
 </html>

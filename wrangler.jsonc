@@ -18,6 +18,10 @@
       {
         "name": "UNO_ROOM",
         "class_name": "UnoRoom"
+      },
+      {
+        "name": "LUDO_ROOM",
+        "class_name": "LudoRoom"
       }
     ]
   },
@@ -38,6 +42,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["UnoRoom"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["LudoRoom"]
     }
   ]
 }

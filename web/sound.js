@@ -162,6 +162,14 @@ window.MiniArcadeSound = (() => {
     host: [{ f: 660, d: 0.1 }, { f: 880, d: 0.12 }],
     start: [{ f: 520, d: 0.1 }, { f: 660, d: 0.1 }, { f: 784, d: 0.14 }],
     undo: [{ f: 500, d: 0.1 }],
+    dice: [{ f: 240, d: 0.05, decay: 14 }, { f: 330, d: 0.05 }, { f: 190, d: 0.06 }],
+    truck: [{ f: 92, d: 0.26, decay: 3 }, { f: 140, d: 0.18 }],
+    capture: [{ f: 180, d: 0.12, decay: 9 }, { f: 120, d: 0.14 }],
+    didao: [{ f: 523, d: 0.16 }, { f: 659, d: 0.16 }, { f: 523, d: 0.2 }],
+    dice: [{ f: 240, d: 0.05, decay: 14 }, { f: 330, d: 0.05 }, { f: 190, d: 0.06 }],
+    truck: [{ f: 92, d: 0.26, decay: 3 }, { f: 140, d: 0.18 }],
+    capture: [{ f: 180, d: 0.12, decay: 9 }, { f: 120, d: 0.14 }],
+    didao: [{ f: 523, d: 0.16 }, { f: 659, d: 0.16 }, { f: 523, d: 0.2 }],
     win: [{ f: 523, d: 0.12 }, { f: 659, d: 0.12 }, { f: 784, d: 0.12 }, { f: 1046, d: 0.2 }],
     lose: [{ f: 392, d: 0.14 }, { f: 311, d: 0.16 }],
     resign: [{ f: 392, d: 0.14 }, { f: 311, d: 0.16 }]
@@ -305,6 +313,46 @@ window.MiniArcadeSound = (() => {
     host() { play("host", (ctx, vol) => arp(ctx, [659, 880], "triangle", 0.14, 0.1, 0.14, vol)); },
     start() { play("start", (ctx, vol) => arp(ctx, [392, 523, 659], "triangle", 0.15, 0.1, 0.16, vol)); },
     undo() { play("undo", (ctx, vol) => tone(ctx, 520, 0.13, "sine", 0.11, 0, 300, vol)); },
+    // 老北京飞行棋
+    dice() {
+      play("dice", (ctx, vol) => {
+        noise(ctx, 0.06, 900, 1.4, 0.18, 0, vol);
+        noise(ctx, 0.05, 700, 1.2, 0.16, 0.07, vol);
+        tone(ctx, 220, 0.05, "square", 0.08, 0.02, 0, vol);
+      });
+    },
+    truck() {
+      play("truck", (ctx, vol) => {
+        tone(ctx, 82, 0.3, "sawtooth", 0.09, 0, 120, vol);
+        noise(ctx, 0.22, 280, 0.7, 0.09, 0.02, vol);
+        tone(ctx, 420, 0.12, "square", 0.07, 0.24, 360, vol);
+      });
+    },
+    capture() {
+      play("capture", (ctx, vol) => {
+        noise(ctx, 0.1, 420, 0.6, 0.2, 0, vol);
+        tone(ctx, 110, 0.16, "sine", 0.18, 0, 60, vol);
+      });
+    },
+    // 到达地道：优先中文语音，失败/不支持时用合成音兜底
+    didao() {
+      const v = scale();
+      if (v > 0) {
+        try {
+          if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance("地地道道地道");
+            u.lang = "zh-CN";
+            u.rate = 0.92;
+            u.pitch = 1.08;
+            u.volume = Math.min(1, Math.max(0.05, 0.95 * v));
+            window.speechSynthesis.speak(u);
+            return;
+          }
+        } catch (e) { /* 落到合成音 */ }
+      }
+      play("didao", (ctx, vol) => arp(ctx, [523, 659, 523], "triangle", 0.2, 0.14, 0.22, vol));
+    },
     win() { play("win", (ctx, vol) => arp(ctx, [523.25, 659.25, 783.99, 1046.5], "triangle", 0.18, 0.13, 0.28, vol)); },
     resign() { play("resign", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.16, 0.14, 0.3, vol)); },
     lose() { play("lose", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.12, 0.13, 0.2, vol)); }

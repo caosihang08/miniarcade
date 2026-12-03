@@ -20,7 +20,8 @@ function rmTree(dir) {
   try { fs.rmdirSync(dir); } catch (e) { /* 非空或占用 */ }
 }
 
-const PORT = process.env.TEST_PORT || "8791";
+// 随机端口：避免上一次测试残留的服务器占住固定端口，导致连到旧库
+const PORT = process.env.TEST_PORT || String(8800 + Math.floor(Math.random() * 600));
 const BASE = process.env.TEST_BASE || `http://127.0.0.1:${PORT}`;
 process.env.TEST_BASE = BASE;
 
@@ -102,6 +103,7 @@ async function main() {
     "suite-game.mjs",
     "suite-roles.mjs",
     "suite-uno.mjs",
+    "suite-ludo.mjs",
     "suite-rooms.mjs",
     "suite-social.mjs",
     "suite-security.mjs"
@@ -125,7 +127,11 @@ async function main() {
     for (const f of failures) console.log("  · " + f);
   }
 
-  if (fail === 0 || !keepOnFail) killServer();
+  if (fail === 0 || !keepOnFail) {
+    killServer();
+    // Windows 下 taskkill 是异步的，等端口真正释放再退出，避免连续跑测试时连到上一轮服务器
+    await sleep(1500);
+  }
   else console.log("\n（--keep：服务器仍在运行，端口 " + PORT + "）");
 
   process.exit(fail === 0 ? 0 : 1);

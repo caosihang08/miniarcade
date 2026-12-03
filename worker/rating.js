@@ -239,6 +239,30 @@ export function unoDeltas({ ratings = [], games = [], standings = null, winnerIn
   return finishDeltas(floats, w >= 0 ? w : 0, l >= 0 ? l : n - 1);
 }
 
+/**
+ * 老北京飞行棋：多人名次分（纯 Elo，零和）。
+ * ranks 为 1..n 的名次（1 = 全员最先进入地道），允许并列由调用方避免出现。
+ */
+export function ludoDeltas({ ratings = [], games = [], ranks = [] } = {}) {
+  const n = ratings.length;
+  if (n < 2 || ranks.length !== n) return new Array(n).fill(0);
+  const denom = Math.max(1, n - 1);
+  const raw = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      // 名次越靠前得分越高，两两得分严格互补，范围 0..1
+      let scoreI = 0.5 + (ranks[j] - ranks[i]) / (2 * denom);
+      scoreI = Math.max(0, Math.min(1, scoreI));
+      const d = pairDelta(ratings[i], ratings[j], scoreI, games[i] || 0, games[j] || 0) / denom;
+      raw[i] += d;
+      raw[j] -= d;
+    }
+  }
+  const winner = ranks.indexOf(1);
+  const last = ranks.indexOf(Math.max(...ranks));
+  return finishDeltas(raw, winner < 0 ? 0 : winner, last < 0 ? n - 1 : last);
+}
+
 // 下限截断：极端情况下会破坏零和（一侧截断、另一侧没截断），
 // 但只有在 100 分附近才会触发，属于可接受的保护。
 export function clampRating(rating) {
