@@ -271,6 +271,33 @@ export default async function run() {
   check("个人主页回放统一跳到 replay.html",
     profileJs.includes('replay.html?id=') && !profileJs.includes("openReplay("));
 
+  // 房间解散：三个页面都回主页；服务端解散前清"在局"标记
+  const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js"]
+    .filter((f) => !read(f).includes('location.replace("/?closed=1")'));
+  check("房间解散后三页都回主页", closedPages.length === 0, closedPages.join(","));
+  check("解散前清掉排行榜观战标记",
+    read("worker/room-host.js").includes("clearLive")
+    && read("worker/ludo-room.js").includes("DELETE FROM rooms WHERE room_id"));
+  check("首页会校验观战入口并轮询排行榜",
+    read("web/home.js").includes('"/api/room/check?room="')
+    && read("web/home.js").includes("setInterval(() => { if (!document.hidden) loadLeaderboard(); }"));
+
+  // 机器人互动：重开 + 快捷语回复表
+  check("机器人有快捷语回复表与自动重开",
+    read("worker/ai-bot.js").includes("REPLY_BY_TEXT")
+    && read("worker/ai-bot.js").includes("scheduleBotReply")
+    && read("worker/ai-bot.js").includes("botRematchLine")
+    && read("worker/game-room.js").includes("othersAllBots(state, player)")
+    && read("worker/uno-room.js").includes("handleRematch")
+    && read("worker/ludo-room.js").includes("handleRematch"));
+  check("三个对局页都有再来一局入口",
+    ["web/multiplayer.js", "web/uno.js", "web/ludo.js"]
+      .every((f) => read(f).includes('type: "rematch"') || read(f).includes('type: "restartRequest"')));
+  check("飞行棋也有快捷发言",
+    read("web/ludo.html").includes('id="chatPanel"')
+    && read("web/ludo.js").includes("loadChatOptions")
+    && read("worker/ludo-room.js").includes("async handleSay"));
+
   // _headers：每条路径必须紧跟自己的响应头，否则 wrangler 视为空规则、页面被缓存
   const headerBlocks = read("web/_headers").replace(/\r\n/g, "\n")
     .split(/\n{2,}/).map((b) => b.split("\n").filter((l) => l && !l.startsWith("#")));

@@ -57,6 +57,12 @@ const scoreRows = el("scoreRows");
 const scoreSummary = el("scoreSummary");
 const closeScoreBtn = el("closeScoreBtn");
 const scoreBtn = el("scoreBtn");
+const rematchBar = el("rematchBar");
+const rematchText = el("rematchText");
+const rematchAcceptBtn = el("rematchAcceptBtn");
+const rematchDeclineBtn = el("rematchDeclineBtn");
+const rematchBtn = el("rematchBtn");
+const rematchHint = el("rematchHint");
 const colorPanel = el("colorPanel");
 const cancelColorBtn = el("cancelColorBtn");
 const chatBtn = el("chatBtn");
@@ -134,6 +140,7 @@ let phase = "waiting";
 let playersList = [];
 let feed = null;
 let feedSeeded = false;
+let rematchBy = 0;
 let hand = [];
 let topCard = null;   // 注意：不能叫 top，它是 window.top
 let currentColor = "r";
@@ -213,6 +220,7 @@ function connect(roomId, mode) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "进入房间失败：房间可能已被回收（空房间约 1 分钟后释放），请重新建房或让房主重发邀请链接";
+      if (new URLSearchParams(location.search).get("room")) location.replace("/?gone=1");
       return;
     }
     statusEl.textContent = "连接断开，正在重连…";
@@ -260,6 +268,24 @@ function handleMessage(data) {
         scorePanel.classList.remove("hidden");
       }
       break;
+    case "rematchRequested":
+      rematchBy = data.by || 0;
+      if (rematchBy && rematchBy !== mySeat) {
+        rematchText.textContent = `${nameOf(rematchBy)} 邀请再来一局`;
+        rematchBar.classList.remove("hidden");
+        MiniArcadeSound.seat();
+      } else {
+        rematchBar.classList.add("hidden");
+        if (rematchHint) rematchHint.textContent = data.bot ? "电脑接受了邀请，马上开始…" : "已发出邀请，等待对方…";
+        if (rematchBtn) rematchBtn.disabled = true;
+      }
+      break;
+    case "rematchDeclined":
+      rematchBy = 0;
+      rematchBar.classList.add("hidden");
+      if (rematchHint) rematchHint.textContent = "对方拒绝了邀请";
+      if (rematchBtn) rematchBtn.disabled = false;
+      break;
     case "seat":
       mySeat = data.player;
       intentMode = data.player > 0 ? "play" : "spectate";
@@ -272,6 +298,11 @@ function handleMessage(data) {
     case "started":
       MiniArcadeSound.start();
       MiniArcadeSound.deal();
+      rematchBy = 0;
+      rematchBar.classList.add("hidden");
+      scorePanel.classList.add("hidden");
+      if (rematchHint) rematchHint.textContent = "";
+      if (rematchBtn) rematchBtn.disabled = false;
       if (feed && !(feedSeeded && phase === "playing")) {
         feed.clear();
         feed.push("start", "牌局开始，每人 7 张");
@@ -294,11 +325,9 @@ function handleMessage(data) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
       try { if (ws) ws.close(); } catch (e) { /* 已关 */ }
-      gameRoom.classList.add("hidden");
-      lobby.classList.remove("hidden");
-      lobbyMsg.textContent = data.text || "房间已解散";
       closePeek();
       MiniArcadeSound.leave();
+      location.replace("/?closed=1");
       break;
     case "left":
       manualLeave = true;
@@ -378,6 +407,7 @@ function applyState(s) {
   if (s.hostUid !== undefined) hostUid = s.hostUid || "";
   phase = s.phase;
   playersList = s.players || [];
+  rematchBy = s.rematchBy || 0;
   if (s.phase !== "playing") feedSeeded = false;
   if (feed && !feedSeeded && s.phase === "playing") {
     feedSeeded = true;
@@ -895,6 +925,21 @@ function renderScoreboard() {
     mySeat, myUid: currentUser && currentUser.uid, title: "本局"
   });
 }
+rematchBtn.addEventListener("click", () => {
+  if (mySeat === 0 || phase !== "finished") return;
+  send({ type: "rematch" });
+  if (rematchHint) rematchHint.textContent = "已发出邀请，等待对方…";
+  rematchBtn.disabled = true;
+});
+rematchAcceptBtn.addEventListener("click", () => {
+  rematchBar.classList.add("hidden");
+  send({ type: "rematchAccept" });
+});
+rematchDeclineBtn.addEventListener("click", () => {
+  rematchBar.classList.add("hidden");
+  send({ type: "rematchDecline" });
+});
+
 scoreBtn.addEventListener("click", () => {
   renderScoreboard();
   scorePanel.classList.remove("hidden");

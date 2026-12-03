@@ -32,6 +32,7 @@ async function initAccount() {
 }
 
 let currentGame = "gomoku";
+let lastLbHtml = "";
 
 async function loadLeaderboard(game = currentGame) {
   currentGame = game;
@@ -86,7 +87,10 @@ async function loadLeaderboard(game = currentGame) {
     });
 
     html += "</tbody></table>";
-    lbEl.innerHTML = html;
+    if (html !== lastLbHtml) {
+      lastLbHtml = html;
+      lbEl.innerHTML = html;
+    }
   } catch (e) {
     lbEl.innerHTML = '<p class="lb-empty">排行榜加载失败，请刷新重试</p>';
   }
@@ -208,9 +212,57 @@ function roomRow(r) {
   return row;
 }
 
-// 每 20 秒刷新一次，页面回到前台也刷新
+// 每 20 秒刷新一次房间列表，页面回到前台也刷新
 loadRooms();
 setInterval(loadRooms, 20000);
+// 排行榜里的"观战"必须在房间解散后立刻消失，单独 15 秒轮询一次
+setInterval(() => { if (!document.hidden) loadLeaderboard(); }, 15000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) loadRooms();
+  if (!document.hidden) { loadRooms(); loadLeaderboard(); }
+});
+
+// ===== 首页提示：房间解散/失效后回到主页时告知原因 =====
+function showHomeNotice(text) {
+  let node = document.getElementById("homeToast");
+  if (!node) {
+    node = document.createElement("div");
+    node.id = "homeToast";
+    node.className = "home-toast";
+    node.setAttribute("role", "status");
+    document.body.appendChild(node);
+  }
+  node.textContent = text;
+  node.classList.add("show");
+  clearTimeout(showHomeNotice.timer);
+  showHomeNotice.timer = setTimeout(() => node.classList.remove("show"), 4200);
+}
+
+(function readHomeNotice() {
+  const params = new URLSearchParams(location.search);
+  let text = "";
+  if (params.get("closed")) text = "房间已解散，已回到主页";
+  else if (params.get("gone")) text = "这个房间已经结束或不存在了";
+  if (!text) return;
+  showHomeNotice(text);
+  // 去掉参数，刷新页面不会重复提示
+  history.replaceState(null, "", location.pathname + location.hash);
+})();
+
+// 观战按钮：先确认房间还在，再跳转；已结束就当场提示并刷新榜单
+lbEl.addEventListener("click", async (e) => {
+  const link = e.target.closest(".lb-live-btn");
+  if (!link) return;
+  e.preventDefault();
+  const room = new URL(link.href, location.href).searchParams.get("room") || "";
+  try {
+    const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
+    if (res.status === 401) { location.href = "/auth"; return; }
+    const data = await res.json();
+    if (data && data.exists) {
+      location.href = link.href;
+      return;
+    }
+  } catch (err) { /* 网络失败时按房间已结束处理 */ }
+  showHomeNotice("这局已经结束了，观战入口已关闭");
+  loadLeaderboard();
 });

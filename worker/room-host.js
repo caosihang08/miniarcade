@@ -42,6 +42,11 @@ export function hostInfo(state) {
 // 解散：通知所有人、关闭连接、删房间号与 DO 存储
 export async function dissolveRoom(room, state, text) {
   room._dissolving = true;
+  // 先把"在局"标记清掉：排行榜的观战入口必须立刻消失，
+  // 否则房间号被回收后会指向一个不存在的房间。
+  try {
+    if (typeof room.clearLive === "function") await room.clearLive(state);
+  } catch (e) { /* 统计失败不影响解散 */ }
   room.broadcast({ type: "roomClosed", text });
   for (const ws of room.ctx.getWebSockets()) {
     try { ws.close(1000, "roomClosed"); } catch (e) { /* 已断 */ }

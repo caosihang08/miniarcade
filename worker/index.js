@@ -123,7 +123,9 @@ async function handleRequest(request, env) {
     const game = normalizeGame(url.searchParams.get("game"));
     const { results } = await env.DB.prepare(
       `SELECT gs.name, gs.wins, gs.losses, gs.draws, gs.rating, u.uid,
-              CASE WHEN gs.active_at > ? THEN gs.active_room ELSE '' END AS active_room
+              CASE WHEN gs.active_at > ?
+                        AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id = gs.active_room)
+                   THEN gs.active_room ELSE '' END AS active_room
        FROM game_stats gs LEFT JOIN users u ON u.user_id = gs.user_id
        WHERE gs.game = ?
        ORDER BY gs.rating DESC, gs.wins DESC, gs.updated_at DESC LIMIT 10`

@@ -187,6 +187,68 @@ export default async function run() {
     closeAll([a, b, gw]);
   }
 
+  // ---- 8) 机器人接住快捷语 ----
+  {
+    const { ws } = await openBotRoom("gomoku", "normal");
+    send(ws, { type: "say", id: "thanks" });
+    const reply = await waitFor(() => {
+      const m = last(ws, "say");
+      return m && m.player === 2 ? m : null;
+    }, 4000);
+    check("电脑按回复表接话（承让 → 承让）", reply?.text === "承让", JSON.stringify(reply || {}));
+
+    // 真人发言本身有 1.5 秒冷却，等过了再发第二条
+    await wait(1600);
+    // 真人发言本身有 1.5 秒冷却，等过了再发第二条
+    await wait(1600);
+    send(ws, { type: "say", emoji: "🎉" });
+    const emoji = await waitFor(() => {
+      return ws.msgs.find((m) => m.type === "say" && m.player === 2 && m.kind === "emoji") || null;
+    }, 5000);
+    check("电脑会回表情", emoji?.emoji === "🎉", JSON.stringify(emoji || {}));
+    closeAll([ws]);
+  }
+
+  // ---- 9) 人机对局：电脑接受再来一局（同房间重开） ----
+  {
+    const { ws, room } = await openBotRoom("gomoku", "easy");
+    send(ws, { type: "resign" });
+    const finished = await waitFor(() => last(ws, "result"), 6000);
+    check("认输后对局结束", !!finished, JSON.stringify(finished || {}));
+
+    const before = last(ws, "state")?.roomId || room;
+    send(ws, { type: "restartRequest" });
+    const restarted = await waitFor(() => {
+      const st = last(ws, "state");
+      return st && st.phase === "playing" && st.moveCount === 0 ? st : null;
+    }, 6000);
+    check("电脑自动接受再来一局", !!restarted, JSON.stringify(last(ws, "error")));
+    check("重开仍在原房间（房间号不变）", restarted?.roomId === before, `${restarted?.roomId} vs ${before}`);
+    const emptyBoard = (restarted?.board || []).every((row) => row.every((v) => v === 0));
+    check("重开后棋盘已清空", emptyBoard);
+    closeAll([ws]);
+  }
+
+  // ---- 10) 房间解散：观战入口消失、连接被关闭 ----
+  {
+    const host = await register(unique("dh"), "解散房主");
+    const guest = await register(unique("dg"), "解散客人");
+    const r = await get("/api/room/new?game=gomoku&private=1", { cookie: host.cookie });
+    const room = r.data.room;
+    const a = await connect(host.cookie, room);
+    const b = await connect(guest.cookie, room, { mode: "spectate" });
+    await wait(500);
+    send(a, { type: "leave" });
+    const closed = await waitFor(() => last(a, "roomClosed"), 6000);
+    const closedB = await waitFor(() => last(b, "roomClosed"), 6000);
+    check("解散会通知房主与观战者", !!closed && !!closedB, `${!!closed}/${!!closedB}`);
+    await wait(400);
+    const chk = await get(`/api/room/check?room=${room}`, { cookie: host.cookie });
+    check("解散后房间号立即失效（排行榜不会再出现观战入口）", chk.data?.exists === false,
+      JSON.stringify(chk.data));
+    closeAll([a, b]);
+  }
+
   // ---- 7) 难度配置持久化与房间回显 ----
   {
     const user = await register(unique("ai"), "难度测试");

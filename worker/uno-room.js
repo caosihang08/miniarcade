@@ -13,7 +13,8 @@ import {
 } from "./room-host.js";
 import {
   ai, levelFromHeaders, ensureBot, addBot, removeBot, botLevelAt,
-  isBot, isBotPid, BotScheduler
+  isBot, isBotPid, BotScheduler,
+  othersAllBots, firstBotSeat, scheduleBotReply, botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
 
 const MAX_SEATS = 12;                       // 兼容聚会场景：最多 12 人同房
@@ -123,6 +124,9 @@ export class UnoRoom extends DurableObject {
     switch (data.type) {
       case "start": await this.handleStart(ws, a, state); break;
       case "addBot": await this.handleBot(ws, a, state, data, true); break;
+      case "rematch": await this.handleRematch(ws, a, state); break;
+      case "rematchAccept": await this.handleRematchAccept(ws, a, state); break;
+      case "rematchDecline": await this.handleRematchDecline(ws, a, state); break;
       case "removeBot": await this.handleBot(ws, a, state, data, false); break;
       case "play": await this.handlePlay(ws, a, state, data); break;
       case "draw": await this.handleDraw(ws, a, state); break;
@@ -192,13 +196,66 @@ export class UnoRoom extends DurableObject {
     if (seated.length < 2) return this.err(ws, "至少两人到齐才能开始");
     if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以开始游戏");
 
+    await this.beginGame(state);
+    this.broadcast({ type: "system", text: "游戏开始，每人 7 张牌" });
+  }
+
+  // 开一局（首次开始与再来一局共用）
+  async beginGame(state) {
+    state.rematchBy = 0;
     this.startGame(state);
     await this.setState(state);
     await this.markLive(state);
     await this.broadcastState(state);
     this.broadcast({ type: "started" });
-    this.broadcast({ type: "system", text: "游戏开始，每人 7 张牌" });
+    botGreeting(this, state);
     this.kickBot();
+  }
+
+  // ===== 再来一局：有电脑时直接开，有真人时按请求/同意走 =====
+  async handleRematch(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "观战者不能邀请重开");
+    if (state.phase !== PHASE.FINISHED) return this.err(ws, "本局还没结束");
+    const seat = state.seats[String(a.player)];
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
+    if (state.rematchBy && state.rematchBy !== a.player) return this.err(ws, "已经有人在邀请了");
+
+    state.rematchBy = a.player;
+    await this.setState(state);
+    this.broadcast({
+      type: "rematchRequested",
+      by: a.player,
+      name: a.name,
+      bot: othersAllBots(state, a.player)
+    });
+
+    if (othersAllBots(state, a.player)) {
+      const botSeat = firstBotSeat(state, a.player);
+      setTimeout(async () => {
+        const st = await this.getState();
+        if (st.phase !== PHASE.FINISHED || st.rematchBy !== a.player) return;
+        await this.beginGame(st);
+        if (botSeat) botRematchLine(this, st, botSeat);
+      }, 750);
+    }
+  }
+
+  async handleRematchAccept(ws, a, state) {
+    if (a.player === 0) return;
+    if (state.phase !== PHASE.FINISHED) return this.err(ws, "本局还没结束");
+    if (!state.rematchBy) return this.err(ws, "当前没有邀请");
+    if (state.rematchBy === a.player) return this.err(ws, "需要等对方同意");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
+    await this.beginGame(state);
+    this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
+  }
+
+  async handleRematchDecline(ws, a, state) {
+    if (a.player === 0) return;
+    if (!state.rematchBy || state.rematchBy === a.player) return;
+    state.rematchBy = 0;
+    await this.setState(state);
+    this.broadcast({ type: "rematchDeclined", text: "对方拒绝了重开邀请" });
   }
 
   startGame(state) {
@@ -607,6 +664,7 @@ export class UnoRoom extends DurableObject {
 
   // ===== 局内快捷发言 =====
   async handleSay(ws, a, data) {
+    const state = await this.getState();
     const resolved = resolveSay(data);
     if (!resolved) return this.err(ws, "这条消息不可用");
     const now = Date.now();
@@ -622,6 +680,7 @@ export class UnoRoom extends DurableObject {
       type: "say", player: a.player, name: a.name, uid: a.uid || "",
       kind: resolved.kind, text: resolved.text || "", emoji: resolved.emoji || "", tone: resolved.tone || ""
     });
+    scheduleBotReply(this, state, a.player, resolved);
   }
 
   // ===== 结束与结算 =====
@@ -652,6 +711,7 @@ export class UnoRoom extends DurableObject {
       });
       this.broadcast({ type: "system", text: `${this.seatName(state, winnerSeat)} 出完手牌，本局结束` });
 
+      botFinishLine(this, state, winnerSeat);
       await this.recordResult(state, winnerSeat);
       await this.broadcastState(state);
     } catch (e) {
@@ -1211,6 +1271,7 @@ export class UnoRoom extends DurableObject {
       you: seat,              // 告诉每个连接自己坐在几号位
       phase: state.phase,
       players: this.getPlayerList(state),
+      rematchBy: state.rematchBy || 0,
       turn: state.turn,
       direction: state.direction,
       currentColor: state.currentColor,

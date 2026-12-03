@@ -118,3 +118,103 @@ export class BotScheduler {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
   }
 }
+
+// ===== 机器人的"社交"能力 =====
+// 目标：像真人一样有基本回应，但不刷屏、不影响对局节奏。
+// 只回快捷语白名单里的内容，回复表按语义选一句，同一条消息最多回一次。
+
+const REPLY_BY_TEXT = {
+  "GG，打得不错": "GG，打得不错",
+  "好运": "好运",
+  "这步妙啊": "过奖了",
+  "承让": "承让",
+  "再来一局？": "再来一局！",
+  "手滑了": "没事，继续",
+  "好局，佩服": "好局，佩服",
+  "让我想想": "不着急，慢慢来",
+  "不着急，慢慢来": "好",
+  "轮到你咯": "马上",
+  "看好了": "看好了",
+  "就差一点": "还早呢",
+  "这局稳了": "别急，下完再说",
+  "运气不错嘛": "运气不错嘛",
+  "ez": "😎",
+  "下一局见": "下一局见"
+};
+
+export function othersAllBots(state, seat) {
+  const seated = Object.keys(state.seats || {})
+    .map(Number)
+    .filter((n) => n > 0 && state.seats[String(n)]);
+  const rest = seated.filter((n) => n !== Number(seat));
+  return rest.length > 0 && rest.every((n) => isBot(state, n));
+}
+
+export function firstBotSeat(state, exceptSeat) {
+  return botSeats(state).find((n) => n !== Number(exceptSeat) && state.seats[String(n)]) || 0;
+}
+
+// 机器人发言：走和真人完全一样的广播结构，前端不用区分
+// emoji 回复要和文字回复分开：前端靠 kind 决定用气泡还是大号表情
+export function sayAsBot(room, state, seat, text, kind) {
+  const s = state.seats[String(seat)];
+  if (!s || !isBot(state, seat) || !text) return;
+  const isEmoji = kind === "emoji";
+  room.broadcast({
+    type: "say",
+    player: seat,
+    name: s.name,
+    uid: "",
+    kind: isEmoji ? "emoji" : "text",
+    text: isEmoji ? "" : text,
+    emoji: isEmoji ? text : "",
+    tone: "friendly"
+  });
+}
+
+export function replyTextFor(resolved) {
+  if (!resolved) return "";
+  if (resolved.kind === "emoji") return resolved.emoji || "";
+  return REPLY_BY_TEXT[resolved.text] || "";
+}
+
+// 真人说完话后，让一台电脑隔 0.6–1.2 秒回一句（带房间级节流，避免多人房刷屏）
+export function scheduleBotReply(room, state, fromSeat, resolved, delay) {
+  const text = replyTextFor(resolved);
+  if (!text) return false;
+  const seat = firstBotSeat(state, fromSeat);
+  if (!seat) return false;
+  // 不丢消息：和上一条间隔不足 1.2 秒时，顺延到冷却结束再回，
+  // 否则玩家连着发两条，第二条会被静默吞掉。
+  const now = Date.now();
+  const last = room._lastBotChatAt || 0;
+  const gap = Math.max(0, 1200 - (now - last));
+  room._lastBotChatAt = now + gap;
+  const kind = resolved.kind === "emoji" ? "emoji" : "text";
+  setTimeout(() => { sayAsBot(room, state, seat, text, kind); }, gap + (delay || 700));
+  return true;
+}
+
+// 开局打招呼：只在有电脑的房间里说一句，避免每局都吵
+export function botGreeting(room, state) {
+  const seat = firstBotSeat(state, 0);
+  if (!seat) return;
+  setTimeout(() => { sayAsBot(room, state, seat, "开局了，多指教"); }, 1200);
+}
+
+// 终局礼貌语：赢的电脑说"承让"，输的电脑说"好局，佩服"
+export function botFinishLine(room, state, winnerSeat) {
+  const seats = botSeats(state).filter((n) => state.seats[String(n)]);
+  if (!seats.length) return;
+  setTimeout(() => {
+    for (const seat of seats) {
+      sayAsBot(room, state, seat, seat === winnerSeat ? "承让" : "好局，佩服");
+    }
+  }, 900);
+}
+
+// 电脑答应重开时说一句
+export function botRematchLine(room, state, seat) {
+  if (!isBot(state, seat)) return;
+  setTimeout(() => { sayAsBot(room, state, seat, "再来一局！"); }, 600);
+}

@@ -47,7 +47,18 @@ const cancelHostLeaveBtn = el("cancelHostLeaveBtn");
 const scorePanel = el("scorePanel");
 const scoreRows = el("scoreRows");
 const closeScoreBtn = el("closeScoreBtn");
+const rematchBar = el("rematchBar");
+const rematchText = el("rematchText");
+const rematchAcceptBtn = el("rematchAcceptBtn");
+const rematchDeclineBtn = el("rematchDeclineBtn");
+const rematchBtn = el("rematchBtn");
+const rematchBtn2 = el("rematchBtn2");
+const rematchHint = el("rematchHint");
 const roleChoice = el("roleChoice");
+const chatBtn = el("chatBtn");
+const chatPanel = el("chatPanel");
+const chatGrid = el("chatGrid");
+const closeChatBtn = el("closeChatBtn");
 
 let board = null;
 let ws = null;
@@ -63,6 +74,7 @@ let pieces = {};
 let turn = 0;
 let turnSeq = 0;
 let homeShow = null;
+let rematchBy2 = 0;
 let dice = 0;
 let needPass = false;
 let winner = 0;
@@ -73,10 +85,14 @@ let manualLeave = false;
 let wasKicked = false;
 let pendingLeave = false;
 let reconnectTimer = null;
+let reconnectAttempts = 0;
 let noticeTimer = null;
 let boardReady = false;
 let canStart = false;
 let feed = null;
+let chatOptions = null;
+let chatTab = "text";
+let sayCooldownUntil = 0;
 let feedSeeded = false;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -265,7 +281,12 @@ function connect(roomId, mode) {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
   ws = new WebSocket(url);
-  ws.onopen = () => { statusEl.textContent = "已连接"; };
+  let openedOnce = false;
+  ws.onopen = () => {
+    openedOnce = true;
+    reconnectAttempts = 0;
+    statusEl.textContent = "已连接";
+  };
   ws.onmessage = (ev) => {
     let data;
     try { data = JSON.parse(ev.data); } catch (e) { return; }
@@ -273,8 +294,24 @@ function connect(roomId, mode) {
   };
   ws.onclose = () => {
     if (manualLeave || wasKicked || pendingLeave) return;
+    if (!openedOnce) {
+      // 握手就失败：房间号不存在或已回收，继续重连没有意义
+      statusEl.textContent = "进入房间失败";
+      if (new URLSearchParams(location.search).get("room")) {
+        location.replace("/?gone=1");
+      } else {
+        lobbyMsg.textContent = "进入房间失败：房间可能已被回收，请重新建房或让房主重发邀请链接";
+      }
+      return;
+    }
+    if (reconnectAttempts >= 10) {
+      statusEl.textContent = "重连失败，请回主页重新加入";
+      return;
+    }
     statusEl.textContent = "连接断开，正在重连…";
-    reconnectTimer = setTimeout(() => connect(currentRoom, intentMode), 1200);
+    const delay = Math.min(1000 * Math.pow(1.4, reconnectAttempts), 6000);
+    reconnectAttempts += 1;
+    reconnectTimer = setTimeout(() => connect(currentRoom, intentMode), delay);
   };
   ws.onerror = () => { /* close 统一处理 */ };
 }
@@ -345,6 +382,7 @@ function handleMessage(data) {
       break;
     case "finished":
       scoreboard = data.scoreboard || [];
+      if (rematchBtn2 && mySeat > 0) rematchBtn2.classList.remove("hidden");
       if (feed && data.winner) feed.push("win", `${nameOf(data.winner)} 四辆大运全部进地道，拿下第一`);
       renderScoreboard();
       scorePanel.classList.remove("hidden");
@@ -355,9 +393,31 @@ function handleMessage(data) {
         } else if (window.MiniArcadeSound) MiniArcadeSound.lose();
       }
       break;
+    case "rematchRequested":
+      rematchBy2 = data.by || 0;
+      if (rematchBy2 && rematchBy2 !== mySeat) {
+        rematchText.textContent = `${nameOf(rematchBy2)} 邀请再来一局`;
+        rematchBar.classList.remove("hidden");
+      } else {
+        rematchBar.classList.add("hidden");
+        if (rematchHint) rematchHint.textContent = data.bot ? "电脑接受了邀请，马上开始…" : "已发出邀请，等待对方…";
+        if (rematchBtn) rematchBtn.disabled = true;
+      }
+      break;
+    case "rematchDeclined":
+      rematchBy2 = 0;
+      rematchBar.classList.add("hidden");
+      if (rematchHint) rematchHint.textContent = "对方拒绝了邀请";
+      if (rematchBtn) rematchBtn.disabled = false;
+      break;
     case "started":
       if (window.MiniArcadeSound) MiniArcadeSound.start();
       scorePanel.classList.add("hidden");
+      rematchBy2 = 0;
+      rematchBar.classList.add("hidden");
+      if (rematchHint) rematchHint.textContent = "";
+      if (rematchBtn) rematchBtn.disabled = false;
+      if (rematchBtn2) { rematchBtn2.disabled = false; rematchBtn2.classList.add("hidden"); }
       // 中途加入时可能迟到收到 started，此时战报已有内容，不能清空重来
       if (feed && !(feedSeeded && phase === "playing")) {
         feed.clear();
@@ -373,6 +433,9 @@ function handleMessage(data) {
     case "seatChanged":
       if (window.MiniArcadeSound) MiniArcadeSound.seat();
       break;
+    case "say":
+      showBubble(data);
+      break;
     case "presence":
       if (data.name && data.name !== (currentUser && currentUser.displayName)) {
         if (window.MiniArcadeSound) {
@@ -386,6 +449,13 @@ function handleMessage(data) {
       showNotice(`房主已转交给 ${data.hostName || "新玩家"}`, "info");
       break;
     case "roomClosed":
+      manualLeave = true;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      try { if (ws) ws.close(); } catch (e) { /* 已关 */ }
+      scorePanel.classList.add("hidden");
+      location.replace("/?closed=1");
+      break;
     case "left":
       manualLeave = true;
       clearTimeout(reconnectTimer);
@@ -394,7 +464,7 @@ function handleMessage(data) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       scorePanel.classList.add("hidden");
-      lobbyMsg.textContent = data.type === "left" ? "已离开房间" : (data.text || "房间已解散");
+      lobbyMsg.textContent = "已离开房间";
       break;
     case "kicked":
       wasKicked = true;
@@ -424,6 +494,7 @@ function applyState(s) {
   needPass = !!s.needPass;
   winner = s.winner || 0;
   scoreboard = s.scoreboard || [];
+  rematchBy2 = s.rematchBy || 0;
   lastAction = s.lastAction || "";
   canStart = !!s.canStart;
 
@@ -610,6 +681,26 @@ confirmHostLeaveBtn.addEventListener("click", () => {
 });
 el("leaveBtn").addEventListener("click", () => { if (isHost()) openHostLeave(); else requestLeave(""); });
 closeScoreBtn.addEventListener("click", () => scorePanel.classList.add("hidden"));
+function inviteRematch() {
+  if (mySeat === 0 || phase !== "finished") return;
+  send({ type: "rematch" });
+  if (rematchHint) rematchHint.textContent = "已发出邀请，等待对方…";
+  rematchBtn.disabled = true;
+  rematchBtn2.disabled = true;
+}
+rematchBtn.addEventListener("click", inviteRematch);
+rematchBtn2.addEventListener("click", () => {
+  scorePanel.classList.remove("hidden");
+  inviteRematch();
+});
+rematchAcceptBtn.addEventListener("click", () => {
+  rematchBar.classList.add("hidden");
+  send({ type: "rematchAccept" });
+});
+rematchDeclineBtn.addEventListener("click", () => {
+  rematchBar.classList.add("hidden");
+  send({ type: "rematchDecline" });
+});
 document.querySelectorAll("#roleChoice .role-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     intentMode = btn.dataset.role === "spectate" ? "spectate" : "play";
@@ -623,6 +714,91 @@ async function copy(text, msg) {
 }
 el("copyRoomBtn").addEventListener("click", () => copy(currentRoom, "房间号已复制"));
 el("copyLinkBtn").addEventListener("click", () => copy(location.href, "邀请链接已复制"));
+
+
+// ===== 局内快捷发言 =====
+async function loadChatOptions() {
+  try {
+    const res = await fetch("/api/chat/options");
+    chatOptions = await res.json();
+    renderChatGrid();
+  } catch (e) { /* 忽略 */ }
+}
+
+function renderChatGrid() {
+  if (!chatOptions || !chatGrid) return;
+  chatGrid.innerHTML = "";
+  if (chatTab === "text") {
+    for (const item of chatOptions.texts) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chat-item tone-" + (item.tone || "neutral");
+      b.textContent = item.text;
+      b.addEventListener("click", () => sendSay(item));
+      chatGrid.appendChild(b);
+    }
+  } else {
+    for (const emoji of chatOptions.emojis) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chat-item chat-emoji";
+      b.textContent = emoji;
+      b.addEventListener("click", () => sendSay(emoji));
+      chatGrid.appendChild(b);
+    }
+  }
+}
+
+function sendSay(item) {
+  const wait = sayCooldownUntil - Date.now();
+  if (wait > 0) { showNotice(`说太快了，${Math.ceil(wait / 1000)} 秒后再试`, "error"); return; }
+  if (typeof item === "string") send({ type: "say", emoji: item });
+  else send({ type: "say", id: item.id });
+  sayCooldownUntil = Date.now() + ((chatOptions && chatOptions.minIntervalMs) || 1500);
+  chatPanel.classList.add("hidden");
+}
+
+// 气泡浮在棋盘下沿，不挡路线
+function showBubble(msg) {
+  const layer = document.querySelector(".ludo-stage");
+  if (!layer) return;
+  if (window.MiniArcadeSettings && !MiniArcadeSettings.get("chatBubble")) return;
+  const b = document.createElement("div");
+  b.className = "bubble ludo-bubble " + (msg.player === mySeat ? "right" : "left");
+  const who = document.createElement("span");
+  who.className = "bubble-name";
+  who.textContent = msg.name;
+  const body = document.createElement("span");
+  body.className = "bubble-body" + (msg.kind === "emoji" ? " bubble-emoji" : "");
+  body.textContent = msg.kind === "emoji" ? msg.emoji : msg.text;
+  b.append(who, body);
+  if (msg.uid) {
+    b.classList.add("clickable");
+    b.addEventListener("click", () => { location.href = "profile.html?uid=" + encodeURIComponent(msg.uid); });
+  }
+  layer.appendChild(b);
+  setTimeout(() => {
+    b.classList.add("fade-out");
+    setTimeout(() => b.remove(), 420);
+  }, 2600);
+}
+
+if (chatBtn) {
+  chatBtn.addEventListener("click", () => {
+    const opening = chatPanel.classList.contains("hidden");
+    chatPanel.classList.toggle("hidden", !opening);
+    if (opening) { chatOptions ? renderChatGrid() : loadChatOptions(); }
+  });
+}
+if (closeChatBtn) closeChatBtn.addEventListener("click", () => chatPanel.classList.add("hidden"));
+document.querySelectorAll(".chat-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    chatTab = tab.dataset.tab;
+    document.querySelectorAll(".chat-tab").forEach((t) => t.classList.toggle("active", t === tab));
+    renderChatGrid();
+  });
+});
+loadChatOptions();
 
 // ===== 启动 =====
 async function requireLogin() {

@@ -10,7 +10,8 @@ import {
 } from "./room-host.js";
 import {
   ai, levelFromHeaders, ensureBot, addBot, removeBot, botLevelAt,
-  isBot, isBotPid, BotScheduler
+  isBot, isBotPid, BotScheduler,
+  othersAllBots, firstBotSeat, scheduleBotReply, botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
 
 const SIZE = 15;
@@ -111,8 +112,10 @@ export class GameRoom extends DurableObject {
     server.send(JSON.stringify({
       type: "welcome",
       player,
+      roomId: state.roomId,
       phase: state.phase,
       board: state.board,
+      moveCount: state.moveCount || 0,
       currentPlayer: state.currentPlayer,
       winner: state.winner,
       winLine: state.winLine,
@@ -321,12 +324,44 @@ export class GameRoom extends DurableObject {
 
     state.restartRequestedBy = player;
     await this.setState(state);
+
+    // 对手全是电脑：不用等，直接替它同意
+    if (othersAllBots(state, player)) {
+      const botSeat = firstBotSeat(state, player);
+      this.broadcast({
+        type: "restartRequested",
+        by: player,
+        byName: name,
+        bot: true,
+        text: `${name} 邀请再来一局`
+      });
+      setTimeout(async () => {
+        const st = await this.getState();
+        if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== player) return;
+        await this.applyRestart(st);
+        if (botSeat) botRematchLine(this, st, botSeat);
+      }, 750);
+      return;
+    }
+
     this.broadcast({
       type: "restartRequested",
       by: player,
       byName: name,
       text: `${name} 请求再来一局，等待对方同意`
     });
+  }
+
+  // 真正把棋盘重置并开一局（人类同意 / 电脑自动同意 都走这里）
+  async applyRestart(state) {
+    this.resetBoard(state);
+    await this.setState(state);
+    if (state.phase === PHASE.PLAYING) await this.markLive(state);
+    await this.broadcastState();
+    this.broadcast({ type: "started" });
+    this.broadcast({ type: "system", text: "新的一局开始了" });
+    botGreeting(this, state);
+    if (state.phase === PHASE.PLAYING && isBot(state, state.currentPlayer)) this.scheduleBotMove();
   }
 
   async handleRestartAccept(ws, a, state) {
@@ -337,14 +372,8 @@ export class GameRoom extends DurableObject {
     if (state.restartRequestedBy === player) return this.err(ws, "需要等对方同意");
     if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "座位已失效");
 
-    this.resetBoard(state);
-    await this.setState(state);
-    if (state.phase === PHASE.PLAYING) await this.markLive(state);
-    if (state.phase === PHASE.PLAYING && isBot(state, state.currentPlayer)) this.scheduleBotMove();
-    await this.broadcastState();
-    this.broadcast({ type: "started" });
+    await this.applyRestart(state);
     this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
-    if (isBot(state, state.currentPlayer)) this.scheduleBotMove();
   }
 
   async handleRestartDecline(ws, a, state) {
@@ -679,6 +708,8 @@ export class GameRoom extends DurableObject {
     if (this.ctx.getWebSockets().length > 0) return;
 
     const roomId = state.roomId || "";
+    // 清掉在局标记，防止排行榜继续给出已回收房间的观战入口
+    await this.clearLive(state);
     // 清空房间状态，避免号码被重新分配时残留旧棋局
     await this.ctx.storage.deleteAll();
 
@@ -692,6 +723,7 @@ export class GameRoom extends DurableObject {
 
   // ===== 战绩 + 积分 + 棋谱（一次事务写入）=====
   async recordResult(state, winner, isDraw, reason) {
+    botFinishLine(this, state, winner);
     const db = this.env.DB;
     if (!db) return;
     const seats = state.seats;
@@ -840,6 +872,8 @@ export class GameRoom extends DurableObject {
       emoji: resolved.emoji || "",
       tone: resolved.tone || ""
     });
+    // 有电脑在场时，按回复表接一句（只回白名单内容，房间级节流）
+    scheduleBotReply(this, state, a.player, resolved);
   }
 
   // ===== 工具方法 =====
@@ -946,6 +980,7 @@ export class GameRoom extends DurableObject {
     if (state.phase !== PHASE.WAITING || this.seatedCount(state) !== 2) return false;
     state.phase = PHASE.PLAYING;
     this.startClock(state);
+    botGreeting(this, state);
     return true;
   }
 
@@ -998,8 +1033,10 @@ export class GameRoom extends DurableObject {
     const state = await this.getState();
     this.broadcast({
       type: "state",
+      roomId: state.roomId,
       phase: state.phase,
       board: state.board,
+      moveCount: state.moveCount || 0,
       currentPlayer: state.currentPlayer,
       winner: state.winner,
       winLine: state.winLine,

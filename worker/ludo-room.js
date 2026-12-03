@@ -11,8 +11,10 @@ import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRo
 import { initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom } from "./room-host.js";
 import {
   ai, levelFromHeaders, ensureBot, addBot, removeBot, botLevelAt,
-  isBot, isBotPid, BotScheduler
+  isBot, isBotPid, BotScheduler,
+  othersAllBots, firstBotSeat, scheduleBotReply, botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
+import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
 
 const MAX_SEATS = 4;
 const SEATS = [1, 2, 3, 4];
@@ -124,11 +126,15 @@ export class LudoRoom extends DurableObject {
 
     switch (data.type) {
       case "start": await this.handleStart(ws, a, state); break;
+      case "rematch": await this.handleRematch(ws, a, state); break;
+      case "rematchAccept": await this.handleRematchAccept(ws, a, state); break;
+      case "rematchDecline": await this.handleRematchDecline(ws, a, state); break;
       case "addBot": await this.handleBot(ws, a, state, data, true); break;
       case "removeBot": await this.handleBot(ws, a, state, data, false); break;
       case "roll": await this.handleRoll(ws, a, state); break;
       case "move": await this.handleMove(ws, a, state, data); break;
       case "pass": await this.handlePass(ws, a, state); break;
+      case "say": await this.handleSay(ws, a, state, data); break;
       case "sit":
       case "takeSeat": await this.handleSit(ws, a, state, data); break;
       case "stand": await this.handleStand(ws, a, state); break;
@@ -189,6 +195,12 @@ export class LudoRoom extends DurableObject {
     if (seats.length < 2) return this.err(ws, "至少两人到齐才能开始");
     if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以开始游戏");
 
+    await this.beginGame(state, a);
+  }
+
+  async beginGame(state, a) {
+    const seats = this.seatedSeats(state);
+    state.rematchBy = 0;
     state.phase = PHASE.PLAYING;
     state.turn = seats[0];
     state.dice = 0;
@@ -222,7 +234,51 @@ export class LudoRoom extends DurableObject {
     await this.broadcastState(state);
     this.broadcast({ type: "started" });
     this.broadcast({ type: "system", text: "对局开始，掷出 6 派大运出发" });
+    botGreeting(this, state);
     this.kickBot();
+  }
+
+  // ===== 再来一局：电脑自动同意，真人按邀请/同意走 =====
+  async handleRematch(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "观战者不能邀请重开");
+    if (state.phase !== PHASE.FINISHED) return this.err(ws, "本局还没结束");
+    if (state.seats[String(a.player)]?.pid !== a.pid) return this.err(ws, "座位已失效");
+    if (state.rematchBy && state.rematchBy !== a.player) return this.err(ws, "已经有人在邀请了");
+
+    state.rematchBy = a.player;
+    await this.setState(state);
+    this.broadcast({
+      type: "rematchRequested", by: a.player, name: a.name,
+      bot: othersAllBots(state, a.player)
+    });
+
+    if (othersAllBots(state, a.player)) {
+      const botSeat = firstBotSeat(state, a.player);
+      setTimeout(async () => {
+        const st = await this.getState();
+        if (st.phase !== PHASE.FINISHED || st.rematchBy !== a.player) return;
+        await this.beginGame(st, a);
+        if (botSeat) botRematchLine(this, st, botSeat);
+      }, 750);
+    }
+  }
+
+  async handleRematchAccept(ws, a, state) {
+    if (a.player === 0) return;
+    if (state.phase !== PHASE.FINISHED) return this.err(ws, "本局还没结束");
+    if (!state.rematchBy) return this.err(ws, "当前没有邀请");
+    if (state.rematchBy === a.player) return this.err(ws, "需要等对方同意");
+    if (state.seats[String(a.player)]?.pid !== a.pid) return this.err(ws, "座位已失效");
+    await this.beginGame(state, a);
+    this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
+  }
+
+  async handleRematchDecline(ws, a, state) {
+    if (a.player === 0) return;
+    if (!state.rematchBy || state.rematchBy === a.player) return;
+    state.rematchBy = 0;
+    await this.setState(state);
+    this.broadcast({ type: "rematchDeclined", text: "对方拒绝了重开邀请" });
   }
 
   // ===== 掷骰：服务端权威 =====
@@ -361,6 +417,26 @@ export class LudoRoom extends DurableObject {
     this.kickBot();
   }
 
+  // ===== 局内快捷发言：白名单 + 防刷屏，与另外两款游戏一致 =====
+  async handleSay(ws, a, state, data) {
+    const resolved = resolveSay(data);
+    if (!resolved) return this.err(ws, "这条消息不可用");
+    const now = Date.now();
+    if (now - (a.lastSayAt || 0) < SAY_MIN_INTERVAL_MS) return this.err(ws, "说太快了，缓一缓");
+
+    let windowStart = a.sayWindowStart || 0;
+    let count = a.sayCount || 0;
+    if (!windowStart || now - windowStart > 60000) { windowStart = now; count = 0; }
+    if (count >= SAY_MAX_PER_MIN) return this.err(ws, "发言太频繁，休息一下");
+
+    ws.serializeAttachment({ ...a, lastSayAt: now, sayWindowStart: windowStart, sayCount: count + 1 });
+    this.broadcast({
+      type: "say", player: a.player, name: a.name, uid: a.uid || "",
+      kind: resolved.kind, text: resolved.text || "", emoji: resolved.emoji || "", tone: resolved.tone || ""
+    });
+    scheduleBotReply(this, state, a.player, resolved);
+  }
+
   // 未开局时按座位顺序重排阵营；补电脑/换座后调用，避免颜色与座位对不上
   assignFactions(state) {
     const order = this.seatedSeats(state);
@@ -427,6 +503,7 @@ export class LudoRoom extends DurableObject {
     }));
 
     this.recordEvent(state, { t: "win", seat: winnerSeat });
+    botFinishLine(this, state, winnerSeat);
     await this.setState(state);
     this.broadcast({ type: "finished", winner: winnerSeat, scoreboard: state.scoreboard });
     this.broadcast({ type: "system", text: `${this.seatName(state, winnerSeat)} 全员进地道，本局结束` });
@@ -602,8 +679,15 @@ export class LudoRoom extends DurableObject {
     if (await this.hostVacancy(state)) return;
     if (this.ctx.getWebSockets().length > 0) return;
     if (state.phase === PHASE.PLAYING) this.abortGame(state, "全员掉线，本局作废");
+    const roomId = state.roomId || "";
     await this.clearLive(state);
     await this.ctx.storage.deleteAll();
+    // 与其他两种房间一致：号码必须从 rooms 表删掉，否则首页/排行榜会留下幽灵房间
+    if (roomId && this.env.DB) {
+      try {
+        await this.env.DB.prepare("DELETE FROM rooms WHERE room_id = ?").bind(roomId).run();
+      } catch (e) { /* 忽略 */ }
+    }
   }
 
   // ===== 工具 =====
@@ -814,6 +898,7 @@ export class LudoRoom extends DurableObject {
       factions: state.factions || {},
       pieces: state.pieces || {},
       turn: state.turn,
+      rematchBy: state.rematchBy || 0,
       turnSeq: state.turnSeq || 0,
       homeShow: state.homeShow || null,
       dice: state.dice || 0,
@@ -873,7 +958,7 @@ export class LudoRoom extends DurableObject {
       phase: PHASE.WAITING, roomId: "",
       seats: Object.fromEntries(SEATS.map((n) => [String(n), null])),
       factions: {}, pieces: {}, turn: 1, dice: 0, needPass: false, sixStreak: 0,
-      turnSeq: 0, homeShow: null,
+      turnSeq: 0, homeShow: null, rematchBy: 0,
       winner: 0, ranks: [], scoreboard: [], history: [], replay: null,
       lastAction: "", startedAt: 0, finishedAt: 0,
       hostPid: "", hostUid: "", hostName: ""

@@ -3939,3 +3939,11 @@ html[data-motion="reduced"] *::after {
   .home-confetti i { opacity: .55; }
 }
 .feed-solo { max-width: 560px; margin: 16px auto 0; }
+
+/* 结算面板里的"邀请再来一局" */
+.score-actions {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 14px 0 4px;
+}
+.score-actions .score-hint { margin: 0; flex: 1 1 200px; }
+.score-actions .btn { flex: 0 0 auto; }

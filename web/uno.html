@@ -94,6 +94,12 @@
       <section id="feed" class="feed feed-uno" aria-label="战报"></section>
       </div>
 
+      <div id="rematchBar" class="request-bar hidden">
+        <span id="rematchText">对方邀请再来一局</span>
+        <button id="rematchAcceptBtn" class="btn btn-small">同意</button>
+        <button id="rematchDeclineBtn" class="btn btn-small btn-ghost">拒绝</button>
+      </div>
+
       <div class="uno-actions">
         <button id="startBtn" class="btn hidden">开始游戏</button>
         <button id="drawBtn" class="btn btn-ghost hidden">摸牌</button>
@@ -189,6 +195,10 @@
         </div>
         <p id="scoreSummary" class="score-summary"></p>
         <div id="scoreRows" class="score-rows"></div>
+        <div class="score-actions">
+          <button id="rematchBtn" class="btn">邀请再来一局</button>
+          <p id="rematchHint" class="score-hint"></p>
+        </div>
         <p class="score-hint">名次按剩余张数排出（同张数比经典 UNO 手牌分），名次越高名次分越多；压制、效率、纪律再做一次零和加分。全体加减守恒，冠军至少 +1、末位至少 -1。</p>
       </div>
     </div>

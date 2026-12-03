@@ -6,6 +6,10 @@ export const WS_BASE = BASE.replace(/^http/, "ws");
 
 // 固定一个公网 IP 头，模拟"同一网络下的玩家"
 const IP = "203.0.113.10";
+// 注册每个账号换一个测试 IP：服务端按 IP 限制 30 个/小时，
+// 全套测试会创建二十多个账号，固定 IP 会把自己限流。
+let ipSeq = 0;
+const nextIp = () => "203.0.113." + (10 + (++ipSeq % 200));
 
 let pass = 0;
 let fail = 0;
@@ -69,7 +73,8 @@ function cookieOf(res) {
 }
 
 export async function register(username, displayName = "测试", password = "Test#2026abc", opts = {}) {
-  const r = await post("/api/register", { username, displayName, password }, opts);
+  const r = await post("/api/register", { username, displayName, password },
+    { ...opts, ip: opts.ip || nextIp() });
   return { ...r, username, password };
 }
 

@@ -177,6 +177,8 @@ function connect(roomId, name, mode) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "进入房间失败：房间可能已被回收（空房间约 1 分钟后释放），请重新建房或让房主重发邀请链接";
+      // 从邀请链接/观战入口来的，直接回主页并提示，避免用户对着一个失效房间反复重试
+      if (new URLSearchParams(location.search).get("room")) location.replace("/?gone=1");
       return;
     }
     statusEl.textContent = "连接断开，正在重连…";
@@ -260,10 +262,9 @@ function handleMessage(data) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
       try { if (ws) ws.close(); } catch (e) { /* 已关 */ }
-      gameRoom.classList.add("hidden");
-      lobby.classList.remove("hidden");
-      lobbyMsg.textContent = data.text || "房间已解散";
       MiniArcadeSound.leave();
+      // 房间已解散：玩家和观战者统一回主页，不在废弃房间里停留
+      location.replace("/?closed=1");
       break;
     case "left":
       manualLeave = true;
@@ -325,7 +326,7 @@ function handleMessage(data) {
       break;
     case "restartRequested":
       restartRequestedBy = data.by;
-      showNotice(data.text, "info");
+      showNotice(data.bot ? "电脑接受了邀请，新的一局马上开始" : data.text, "info");
       updateRequestUI();
       break;
     case "restartDeclined":
@@ -653,7 +654,7 @@ function updateControlsUI() {
   const seated = myPlayer !== 0;
 
   restartBtn.classList.toggle("hidden", phase !== "finished" || !seated);
-  restartBtn.textContent = restartRequestedBy === myPlayer ? "已请求，等待对方…" : "请求再来一局";
+  restartBtn.textContent = restartRequestedBy === myPlayer ? "已邀请，等待对方…" : "邀请再来一局";
   restartBtn.disabled = !!restartRequestedBy;
 
   const canUndo = playing && seated && lastMove
