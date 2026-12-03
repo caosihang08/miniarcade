@@ -8,7 +8,7 @@
 //  2. iOS 17+ 可用 navigator.audioSession.type = "playback" 绕过侧边静音拨片。
 //  3. 如果 Web Audio 仍被挂起（部分 App 内置浏览器），降级到 <audio> 播放
 //     运行时生成的 WAV，保证至少能听到声音。
-const MiniArcadeSound = (() => {
+window.MiniArcadeSound = (() => {
   let audioCtx = null;
   let unlocked = false;
   let fbEl = null;
@@ -310,5 +310,3 @@ const MiniArcadeSound = (() => {
     lose() { play("lose", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.12, 0.13, 0.2, vol)); }
   };
 })();
-
-window.MiniArcadeSound = MiniArcadeSound;

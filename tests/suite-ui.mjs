@@ -171,9 +171,9 @@ export default async function run() {
   check("数据库结构：有 user_prefs、无遗留 players 表",
     schema.includes("user_prefs") && !/CREATE TABLE IF NOT EXISTS players/.test(schema));
 
-  // 11) 音效只保留一份实现，三个游戏页都加载共享模块
-  const audioPages = ["gomoku.html", "multiplayer.html", "uno.html"];
-  check("三个游戏页都加载了 sound.js",
+  // 11) 音效只保留一份实现；设置里的「音效自检」在任何页面都能用
+  const audioPages = ["index.html", "gomoku.html", "multiplayer.html", "uno.html", "profile.html", "replay.html", "auth.html"];
+  check("所有页面都加载了 sound.js（自检处处可用）",
     audioPages.every((f) => read(path.join("web", f)).includes("sound.js")), audioPages.join(","));
   const dupAudio = fs.readdirSync("web").filter((f) => f.endsWith(".js") && f !== "sound.js")
     .filter((f) => read(path.join("web", f)).includes("createOscillator"));
