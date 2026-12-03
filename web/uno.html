@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 联机 UNO</title>
-  <link rel="stylesheet" href="style.css?v=20261203t">
-  <script src="settings.js?v=20261203t"></script>
+  <link rel="stylesheet" href="style.css?v=20261203u">
+  <script src="settings.js?v=20261203u"></script>
 </head>
 <body>
   <div class="app uno-app">
@@ -65,6 +65,7 @@
       </button>
 
       <!-- 牌桌：对手 → 中央牌堆 → 自己手牌 -->
+      <div class="uno-layout">
       <div class="uno-table">
         <div id="opponents" class="opponents"></div>
 
@@ -89,6 +90,8 @@
           </div>
           <div id="hand" class="hand"></div>
         </div>
+      </div>
+      <section id="feed" class="feed feed-uno" aria-label="战报"></section>
       </div>
 
       <div class="uno-actions">
@@ -191,13 +194,14 @@
     </div>
   </div>
 
-  <script src="boot-check.js?v=20261203t"></script>
-  <script src="scoreboard.js?v=20261203t"></script>
-  <script src="guide.js?v=20261203t"></script>
-  <script src="nav.js?v=20261203t"></script>
-  <script src="sound.js?v=20261203t"></script>
-  <script src="ai-core.js?v=20261203t"></script>
-  <script src="room-ui.js?v=20261203t"></script>
-  <script src="uno.js?v=20261203t"></script>
+  <script src="boot-check.js?v=20261203u"></script>
+  <script src="scoreboard.js?v=20261203u"></script>
+  <script src="guide.js?v=20261203u"></script>
+  <script src="nav.js?v=20261203u"></script>
+  <script src="sound.js?v=20261203u"></script>
+  <script src="ai-core.js?v=20261203u"></script>
+  <script src="room-ui.js?v=20261203u"></script>
+  <script src="feed.js?v=20261203u"></script>
+  <script src="uno.js?v=20261203u"></script>
 </body>
 </html>

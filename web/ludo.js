@@ -61,6 +61,8 @@ let playersList = [];
 let factions = {};
 let pieces = {};
 let turn = 0;
+let turnSeq = 0;
+let homeShow = null;
 let dice = 0;
 let needPass = false;
 let winner = 0;
@@ -74,6 +76,8 @@ let reconnectTimer = null;
 let noticeTimer = null;
 let boardReady = false;
 let canStart = false;
+let feed = null;
+let feedSeeded = false;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -97,8 +101,16 @@ function cellAt(pos, faction) {
   return boardApi ? boardApi.cellAt(pos, faction) : null;
 }
 
-function personSvg(faction, year, size) {
-  return MiniArcadeLudoBoard.personSvg(board, faction, year, size);
+function personSvg(faction, year, size, mood) {
+  return MiniArcadeLudoBoard.personSvg(board, faction, year, size, mood);
+}
+
+// 进地道后只在地道展示一个回合：turnSeq 前进一格就收回营地
+function homeShowing() {
+  if (!homeShow) return null;
+  const turns = board && board.homeShowTurns !== undefined ? board.homeShowTurns : 1;
+  const age = (turnSeq || 0) - (homeShow.seq || 0);
+  return age <= turns ? homeShow : null;
 }
 
 function truckSvg(faction) {
@@ -111,25 +123,89 @@ function pieceLabel(seat, idx) {
   return f.name + ["大一", "大二", "大三", "大四"][idx];
 }
 
+function nameOf(seat) {
+  const p = playersList.find((x) => x.player === seat);
+  return p ? p.name : "玩家" + seat;
+}
+
+// 地道舞台：刚进地道的棋子在这里欢呼一个回合
+function renderHomeStage(seat, faction, idx) {
+  const stage = boardApi && boardApi.homeStage;
+  if (!stage) return;
+  const bits = Array.from({ length: 10 }, (_, i) =>
+    `<i style="--x:${(i * 37) % 100}%;--d:${(i % 5) * 0.11}s;--r:${(i % 2 ? 1 : -1) * 28}deg"></i>`).join("");
+  stage.innerHTML = `
+    <span class="home-beam" aria-hidden="true"></span>
+    <span class="home-person" title="${pieceLabel(seat, idx)} · 已进地道">
+      ${personSvg(faction, idx, 34, "cheer")}
+    </span>
+    <span class="home-confetti" aria-hidden="true">${bits}</span>
+    <span class="home-caption">地道！</span>`;
+  stage.classList.add("is-on");
+}
+
+// 营地凯旋席：展示完一个回合的棋子收回出发点，举手庆祝表示"已完成"
+function renderCampCheer(faction, seat, idx, nth) {
+  const row = boardApi && boardApi.camps && boardApi.camps[faction];
+  if (!row) return;
+  const fig = document.createElement("span");
+  fig.className = "camp-cheer-item";
+  fig.style.setProperty("--i", String(nth - 1));
+  fig.title = pieceLabel(seat, idx) + " · 已进地道";
+  fig.innerHTML = personSvg(faction, idx, 16, "cheer");
+  row.appendChild(fig);
+  let badge = row.querySelector(".camp-cheer-n");
+  if (!badge) {
+    badge = document.createElement("b");
+    badge.className = "camp-cheer-n";
+    row.appendChild(badge);
+  }
+  badge.textContent = "凯旋 " + nth;
+}
+
 function renderPieces() {
   if (!boardReady) return;
   boardEl.querySelectorAll(".ludo-piece").forEach((n) => n.remove());
+  const camps = boardApi.camps || {};
+  Object.keys(camps).forEach((k) => { if (camps[k]) camps[k].textContent = ""; });
+  if (boardApi.homeStage) {
+    boardApi.homeStage.textContent = "";
+    boardApi.homeStage.classList.remove("is-on");
+  }
+
   const occupied = new Map();
+  const show = homeShowing();
+  const cheer = {};
+
   for (const seat of [1, 2, 3, 4]) {
     const faction = factions[String(seat)] ?? 0;
     (pieces[String(seat)] || []).forEach((pos, idx) => {
+      if (!pos) return;
+
+      // 已进地道：先在中央门楼展示一个回合，之后收回营地凯旋席
+      if (pos.z === "home") {
+        if (show && show.seat === seat && show.piece === idx) {
+          renderHomeStage(seat, faction, idx);
+        } else {
+          cheer[faction] = (cheer[faction] || 0) + 1;
+          renderCampCheer(faction, seat, idx, cheer[faction]);
+        }
+        return;
+      }
+
       const cell = cellAt(pos, faction);
       if (!cell) return;
       const key = cellKey(cell.dataset.r, cell.dataset.c);
       const n = occupied.get(key) || 0;
       occupied.set(key, n + 1);
       const wrap = document.createElement("div");
-      wrap.className = "ludo-piece tone-" + faction + (pos.z === "home" ? " in-home" : "");
+      wrap.className = "ludo-piece tone-" + faction + (pos.z === "base" ? " is-idle" : "");
       wrap.style.setProperty("--stack", String(n));
       wrap.dataset.seat = String(seat);
       wrap.dataset.piece = String(idx);
-      wrap.innerHTML = personSvg(faction, idx, pos.z === "base" ? 29 : 27);
-      wrap.title = pieceLabel(seat, idx) + (pos.z === "home" ? " · 已进地道" : "");
+      wrap.innerHTML = personSvg(faction, idx, pos.z === "base" ? 29 : 27,
+        pos.z === "base" ? "idle" : "march");
+      wrap.title = pieceLabel(seat, idx) + (pos.z === "base" ? " · 校门待发，掷 6 出发" : "");
       if (mySeat === seat && phase === "playing" && dice) wrap.classList.add("movable");
       wrap.addEventListener("click", () => onPieceClick(idx));
       cell.appendChild(wrap);
@@ -237,8 +313,13 @@ function handleMessage(data) {
       break;
     case "rolled":
       if (window.MiniArcadeSound) MiniArcadeSound.dice();
-      if (data.burned) showNotice("连掷三个 6，本回合作废", "error");
-      else showNotice(`掷出 ${data.value}${data.needPass ? " · 无棋可走，请过牌" : " · 选一位大运出发"}`, "info");
+      if (data.burned) {
+        showNotice("连掷三个 6，本回合作废", "error");
+        if (feed) feed.push("info", `${nameOf(data.seat)} 连掷三个 6，回合作废`);
+      } else {
+        showNotice(`掷出 ${data.value}${data.needPass ? " · 无棋可走，请过牌" : " · 选一位大运出发"}`, "info");
+        if (feed && data.value === 6) feed.push("six", `${nameOf(data.seat)} 掷出 6，再来一次`);
+      }
       break;
     case "moved":
       if (data.effects && data.effects.some((e) => e.t === "truck")) {
@@ -250,17 +331,21 @@ function handleMessage(data) {
       const isTruck = !!(data.effects && data.effects.some((e) => e.t === "truck"));
       flyTruck(data.from, data.to, factions[String(data.seat)] ?? 0,
         isTruck ? "truck" : "move", data.piece);
+      if (feed && isTruck) feed.push("truck", `${nameOf(data.seat)} 的大运一路直达 12 格`);
       break;
     case "captured":
       if (window.MiniArcadeSound) MiniArcadeSound.capture();
       showNotice("撞上了！对手大运回营", "info");
+      if (feed) feed.push("capture", `${nameOf(data.by)} 撞下 ${nameOf(data.victim)} 的大运`, { tag: "再来一次" });
       break;
     case "arrived":
       if (window.MiniArcadeSound) MiniArcadeSound.didao();
       showNotice("地地道道地道~ 到位！", "info");
+      if (feed) feed.push("home", `${nameOf(data.seat)} 的大运进地道！`, { tag: "地地道道" });
       break;
     case "finished":
       scoreboard = data.scoreboard || [];
+      if (feed && data.winner) feed.push("win", `${nameOf(data.winner)} 四辆大运全部进地道，拿下第一`);
       renderScoreboard();
       scorePanel.classList.remove("hidden");
       if (mySeat !== 0) {
@@ -273,6 +358,12 @@ function handleMessage(data) {
     case "started":
       if (window.MiniArcadeSound) MiniArcadeSound.start();
       scorePanel.classList.add("hidden");
+      // 中途加入时可能迟到收到 started，此时战报已有内容，不能清空重来
+      if (feed && !(feedSeeded && phase === "playing")) {
+        feed.clear();
+        feed.push("start", "对局开始，掷出 6 才能派大运出发");
+        feedSeeded = true;
+      }
       break;
     case "seat":
       mySeat = data.player;
@@ -327,12 +418,21 @@ function applyState(s) {
   factions = s.factions || {};
   pieces = s.pieces || {};
   turn = s.turn;
+  turnSeq = s.turnSeq || 0;
+  homeShow = s.homeShow || null;
   dice = s.dice || 0;
   needPass = !!s.needPass;
   winner = s.winner || 0;
   scoreboard = s.scoreboard || [];
   lastAction = s.lastAction || "";
   canStart = !!s.canStart;
+
+  if (phase !== "playing") feedSeeded = false;
+  if (feed && !feedSeeded && phase === "playing") {
+    feedSeeded = true;
+    feed.push("info", "对局进行中，从这一刻开始记录战报");
+    if (lastAction) feed.push("info", lastAction);
+  }
 
   renderPlayers();
   renderPieces();
@@ -563,6 +663,12 @@ el("joinBtn").addEventListener("click", async () => {
 (async () => {
   try { await loadBoard(); buildBoard(); }
   catch (e) { lobbyMsg.textContent = "棋盘加载失败，请刷新页面"; return; }
+  if (window.MiniArcadeFeed) {
+    feed = MiniArcadeFeed.create(el("feed"), {
+      visible: 6,
+      empty: "开局后，掷出 6、吃子、进地道这些关键时刻会记在这里"
+    });
+  }
   if (!(await requireLogin())) return;
   const params = new URLSearchParams(location.search);
   const invite = params.get("room");

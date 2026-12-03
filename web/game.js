@@ -12,6 +12,14 @@ const boardEl = document.getElementById("board");
 const statusEl = document.getElementById("status");
 const restartBtn = document.getElementById("restart");
 const soundToggleBtn = document.getElementById("soundToggle");
+const feedEl = document.getElementById("feed");
+const feed = feedEl && window.MiniArcadeFeed
+  ? MiniArcadeFeed.create(feedEl, {
+      visible: 5,
+      empty: "成四、获胜、重开这些关键时刻会记在这里"
+    })
+  : null;
+
 const vsBotEl = document.getElementById("vsBot");
 const botLevelEl = document.getElementById("botLevel");
 const botSideEl = document.getElementById("botSide");
@@ -209,6 +217,13 @@ function applyMove(row, col, player) {
     else wins.white++;
     saveWins();
     statusEl.textContent = (player === 1 ? "黑棋" : "白棋") + " 获胜！";
+    if (feed) {
+      const who = player === 1 ? "黑棋" : "白棋";
+      const bot = vsBotEl && vsBotEl.checked;
+      feed.push("win", bot
+        ? (player === 1 ? "你执黑五子连珠，拿下这局" : "电脑执白五子连珠，这局它赢了")
+        : `${who}五子连珠，获胜`);
+    }
     updatePanels();
     drawBoard();
     MiniArcadeSound.win();
@@ -263,6 +278,10 @@ restartBtn.addEventListener("click", () => {
   initBoard();
   updatePanels();
   drawBoard();
+  if (feed) {
+    feed.clear();
+    feed.push("start", "新的一局开始，黑棋先行");
+  }
 });
 
 // 人机选项：与联机页共用同一份难度偏好

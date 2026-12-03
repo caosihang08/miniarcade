@@ -320,6 +320,7 @@ export class LudoRoom extends DurableObject {
 
     // 只有真正停在 home 才算抵达；点位超出会回弹到归家道，不能播报"进地道"
     if (to.z === "home") {
+      state.homeShow = { seat, piece: idx, seq: state.turnSeq || 0 };
       this.broadcast({ type: "arrived", seat, piece: idx });
     }
 
@@ -373,6 +374,8 @@ export class LudoRoom extends DurableObject {
     const at = seats.indexOf(from);
     state.turn = seats[(at + 1) % seats.length];
     state.sixStreak = 0;
+    // 每次换手算一个"回合"，地道里的展示棋靠它判断何时收回营地
+    state.turnSeq = (state.turnSeq || 0) + 1;
   }
 
   // ===== 终局与结算 =====
@@ -756,7 +759,10 @@ export class LudoRoom extends DurableObject {
         });
       }
     }
-    if (pick.events.some((e) => e.t === "home")) this.broadcast({ type: "arrived", seat, piece: idx });
+    if (pick.to.z === "home") {
+      state.homeShow = { seat, piece: idx, seq: state.turnSeq || 0 };
+      this.broadcast({ type: "arrived", seat, piece: idx });
+    }
 
     const done = pieces.every((p) => p && p.z === "home");
     state.dice = 0;
@@ -808,6 +814,8 @@ export class LudoRoom extends DurableObject {
       factions: state.factions || {},
       pieces: state.pieces || {},
       turn: state.turn,
+      turnSeq: state.turnSeq || 0,
+      homeShow: state.homeShow || null,
       dice: state.dice || 0,
       needPass: !!state.needPass,
       winner: state.winner || 0,
@@ -865,6 +873,7 @@ export class LudoRoom extends DurableObject {
       phase: PHASE.WAITING, roomId: "",
       seats: Object.fromEntries(SEATS.map((n) => [String(n), null])),
       factions: {}, pieces: {}, turn: 1, dice: 0, needPass: false, sixStreak: 0,
+      turnSeq: 0, homeShow: null,
       winner: 0, ranks: [], scoreboard: [], history: [], replay: null,
       lastAction: "", startedAt: 0, finishedAt: 0,
       hostPid: "", hostUid: "", hostName: ""

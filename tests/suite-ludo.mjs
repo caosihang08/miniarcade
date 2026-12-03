@@ -14,6 +14,7 @@ export default async function run() {
   check("外圈 52 格、四家营地与归家道齐全",
     TRACK.length === 52 && BASES.length === 4 && LANES.length === 4
     && LANES.every((l) => l.length === 5), LANES.map((l) => l.length).join("/"));
+  check("地道展示回合数随棋盘规则下发", info.homeShowTurns === 1, String(info.homeShowTurns));
   check("四家阵营名与颜色齐全",
     FACTIONS.length === 4 && FACTIONS.map((f) => f.name).join("/") === "清华/北大/人大/北理");
   check("每家起飞点都是同色格",
@@ -82,6 +83,14 @@ export default async function run() {
     last(a, "welcome")?.player === 1 && last(b, "welcome")?.player === 2
     && last(a, "state")?.factions?.["1"] === 0 && last(b, "state")?.factions?.["2"] === 1,
     `${last(a, "welcome")?.player}/${last(b, "welcome")?.player}`);
+
+  check("开局前快照带地道展示字段",
+    last(a, "state")?.turnSeq === 0 && last(a, "state")?.homeShow === null,
+    JSON.stringify({ turnSeq: last(a, "state")?.turnSeq, homeShow: last(a, "state")?.homeShow }));
+
+  check("开局前快照带地道展示字段",
+    last(a, "state")?.turnSeq === 0 && last(a, "state")?.homeShow === null,
+    JSON.stringify({ turnSeq: last(a, "state")?.turnSeq, homeShow: last(a, "state")?.homeShow }));
 
   const spect = await connect((await register(unique("ldC"), "围观丙")).cookie, room, { mode: "spectate" });
   await wait(400);

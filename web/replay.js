@@ -221,14 +221,16 @@ function renderGomoku() {
 // ===== 老北京飞行棋回放 =====
 function buildLudoStates(replay) {
   const init = replay.initial || {};
-  let cur = { pieces: clone(init.pieces || {}), turn: 0, last: null, winner: 0 };
+  let cur = { pieces: clone(init.pieces || {}), turn: 0, last: null, winner: 0, homeShow: null };
   const out = [clone(cur)];
   for (const ev of replay.events || []) {
+    cur.homeShow = null;   // 地道展示只保留一步，下一步收回营地
     if (ev.t === "takeoff" || ev.t === "move") {
       const key = String(ev.seat);
       if (!cur.pieces[key]) cur.pieces[key] = [];
       cur.pieces[key][ev.piece] = clone(ev.to);
       cur.turn = ev.seat;
+      if (ev.to && ev.to.z === "home") cur.homeShow = { seat: ev.seat, piece: ev.piece };
     } else if (ev.t === "capture") {
       const key = String(ev.victim);
       if (cur.pieces[key]) cur.pieces[key][ev.piece] = { z: "base", i: ev.piece };
@@ -264,16 +266,43 @@ function renderLudo() {
   // 与游戏页共用同一份棋盘美术，回放不会出现"另一种棋盘"
   const mounted = MiniArcadeLudoBoard.mount(root, ludoBoardInfo, { flat: true });
   const cells = mounted.cells;
+  const camps = mounted.camps || {};
+  const stage = mounted.homeStage;
+  Object.keys(camps).forEach((k) => { if (camps[k]) camps[k].textContent = ""; });
+  if (stage) { stage.textContent = ""; stage.classList.remove("is-on"); }
   const cellCounts = {};
+  const cheerful = {};
   for (const seat of [1, 2, 3, 4]) {
     const faction = (cur.factions && cur.factions[String(seat)]) ?? 0;
     (cur.pieces[String(seat)] || []).forEach((pos, idx) => {
       if (!pos) return;
+      if (pos.z === "home") {
+        const onStage = cur.homeShow && cur.homeShow.seat === seat && cur.homeShow.piece === idx;
+        if (onStage && stage) {
+          stage.innerHTML = `<span class="home-beam" aria-hidden="true"></span>
+            <span class="home-person">${MiniArcadeLudoBoard.personSvg(ludoBoardInfo, faction, idx, 34, "cheer")}</span>
+            <span class="home-caption">地道！</span>`;
+          stage.classList.add("is-on");
+        } else {
+          const row = camps[faction];
+          if (row) {
+            cheerful[faction] = (cheerful[faction] || 0) + 1;
+            const fig = document.createElement("span");
+            fig.className = "camp-cheer-item";
+            fig.style.setProperty("--i", String(cheerful[faction] - 1));
+            fig.innerHTML = MiniArcadeLudoBoard.personSvg(ludoBoardInfo, faction, idx, 16, "cheer");
+            row.appendChild(fig);
+            let badge = row.querySelector(".camp-cheer-n");
+            if (!badge) { badge = document.createElement("b"); badge.className = "camp-cheer-n"; row.appendChild(badge); }
+            badge.textContent = "凯旋 " + cheerful[faction];
+          }
+        }
+        return;
+      }
       let coord = null;
       if (pos.z === "track") coord = ludoBoardInfo.track[pos.i];
       else if (pos.z === "lane") coord = ludoBoardInfo.lanes[faction][pos.i];
       else if (pos.z === "base") coord = ludoBoardInfo.bases[faction][pos.i];
-      else if (pos.z === "home") coord = ludoBoardInfo.center;
       if (!coord) return;
       const key = coord[0] + "," + coord[1];
       const cell = cells.get(key);

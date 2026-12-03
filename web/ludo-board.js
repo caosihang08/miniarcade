@@ -22,7 +22,8 @@ const MiniArcadeLudoBoard = (() => {
   const campusOf = (data, f) => CAMPUS[factionOf(data, f).key] || { place: factionOf(data, f).name, motto: "" };
 
   // ===== 四校大运小人：32×40，逐年增加辨识特征 =====
-  function personSvg(data, faction, year, size) {
+  // mood: march（行进，默认）/ idle（校门待发，招手）/ cheer（进了地道，举手欢呼）
+  function personSvg(data, faction, year, size, mood) {
     const f = factionOf(data, faction);
     const y = Math.max(0, Math.min(3, Number(year) || 0));
     const s = size || 30;
@@ -45,6 +46,28 @@ const MiniArcadeLudoBoard = (() => {
             `<path d="M8.5 10.5 16 7l7.5 3.5L16 14z" fill="#1b2230" stroke="#0d1117" stroke-width=".8"/>
              <path d="M16 14v3" stroke="#f2cc60" stroke-width="1.4"/>
              <circle cx="16" cy="17.4" r="1.1" fill="#f2cc60"/>`;
+    let arms;
+    if (mood === "cheer") {
+      // 双手高举：肩膀 → 斜上方，再补一个手掌，像在欢呼
+      arms = `<path d="M9.4 25.6 5.4 20.4M22.6 25.6l4-5.2" stroke="${skin}" stroke-width="2.3" stroke-linecap="round"/>
+        <circle cx="5" cy="19.6" r="1.7" fill="${skin}"/>
+        <circle cx="27" cy="19.6" r="1.7" fill="${skin}"/>
+        <path d="M4.4 20.6 1.8 16.8M27.6 20.6l2.6-3.8" stroke="${f.light}" stroke-width="1.1" stroke-linecap="round" opacity=".8"/>`;
+    } else if (mood === "idle") {
+      // 待发：一只手扶着背包带，另一只手朝外招一下
+      arms = `<path d="M9.2 25.8 6.8 30.2M22.8 25.8l3.4-3.2" stroke="${skin}" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="27" cy="21.8" r="1.5" fill="${skin}"/>`;
+    } else {
+      arms = `<path d="M9.2 25.8 6.6 30.4M22.8 25.8l2.6 4.6" stroke="${skin}" stroke-width="2.2" stroke-linecap="round"/>`;
+    }
+    const sparkles = mood === "cheer"
+      ? `<g class="person-spark">
+           <path d="M4.2 7.6l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z" fill="#ffe9a3"/>
+           <path d="M27.4 10.4l.55 1.5 1.5.55-1.5.55-.55 1.5-.55-1.5-1.5-.55 1.5-.55z" fill="#ffe9a3"/>
+           <circle cx="8.4" cy="4.2" r=".9" fill="#f2cc60"/>
+         </g>`
+      : "";
+
     return `<svg class="ludo-person" viewBox="0 0 32 40" width="${s}" height="${s * 1.25}" role="img" aria-label="${f.name}${YEAR[y]}">
       <ellipse cx="16" cy="37.4" rx="9.5" ry="2.1" fill="rgba(0,0,0,.26)"/>
       <path d="M12.5 33.5h3v4.2h-3zM16.5 33.5h3v4.2h-3z" fill="#222b38"/>
@@ -55,10 +78,13 @@ const MiniArcadeLudoBoard = (() => {
       <path d="M9.6 15.2a6.4 6.4 0 0 1 12.8 0c0-4.6-2.5-7-6.4-7s-6.4 2.4-6.4 7z" fill="${hair}"/>
       <circle cx="13.9" cy="16" r=".85" fill="#2a201a"/>
       <circle cx="18.1" cy="16" r=".85" fill="#2a201a"/>
-      <path d="M14.2 18.4c1.1.9 2.5.9 3.6 0" stroke="#b9755a" stroke-width=".9" fill="none" stroke-linecap="round"/>
+      ${mood === "cheer"
+        ? `<ellipse cx="16" cy="18.7" rx="1.9" ry="1.5" fill="#8c4231"/><path d="M14.6 19.2c.9.6 1.9.6 2.8 0" fill="#e2807a"/>`
+        : `<path d="M14.2 18.4c1.1.9 2.5.9 3.6 0" stroke="#b9755a" stroke-width=".9" fill="none" stroke-linecap="round"/>`}
       <circle cx="16" cy="28.6" r="2.4" fill="#fff" opacity=".95"/>
       <text x="16" y="30.4" text-anchor="middle" font-size="3.6" font-weight="800" fill="${f.dark}">${YEAR_MARK[y]}</text>
-      <path d="M9.2 25.8 6.6 30.4M22.8 25.8l2.6 4.6" stroke="${skin}" stroke-width="2.2" stroke-linecap="round"/>
+      ${arms}
+      ${mood === "cheer" ? sparkles : ""}
       ${prop}
     </svg>`;
   }
@@ -159,6 +185,8 @@ const MiniArcadeLudoBoard = (() => {
     root.style.gridTemplateColumns = "repeat(15, minmax(0, 1fr))";
     root.style.gridTemplateRows = "repeat(15, minmax(0, 1fr))";
     const cells = new Map();
+    const camps = {};
+    let homeStage = null;
 
     // 1) 四块营地底板：先画，压在格子下面
     for (let f = 0; f < 4; f++) {
@@ -178,7 +206,10 @@ const MiniArcadeLudoBoard = (() => {
       const emblem = CAMP_ICON[factionOf(data, f).key] || "";
       camp.innerHTML = `<span class="camp-mark">${(meta.place || "校")[0]}</span>
         <span class="camp-emblem"><svg viewBox="0 0 32 32" width="100%" height="100%" aria-hidden="true">${emblem}</svg></span>
-        <span class="camp-text"><b>${meta.place}</b><small>${meta.motto}</small></span>`;
+        <span class="camp-text"><b>${meta.place}</b><small>${meta.motto}</small></span>
+        <span class="camp-cheer" aria-hidden="true"></span>`;
+      camp.querySelector(".camp-cheer").dataset.f = String(f);
+      camps[f] = camp.querySelector(".camp-cheer");
       root.appendChild(camp);
     }
 
@@ -227,7 +258,8 @@ const MiniArcadeLudoBoard = (() => {
           d.innerHTML = `<span class="base-pad"></span>`;
         } else if (t.type === "center") {
           d.classList.add("center");
-          d.innerHTML = gateSvg();
+          d.innerHTML = gateSvg() + `<div class="ludo-home-stage"></div>`;
+          homeStage = d.querySelector(".ludo-home-stage");
         } else {
           d.classList.add("empty");
         }
@@ -246,7 +278,7 @@ const MiniArcadeLudoBoard = (() => {
       return coords ? cells.get(coords[0] + "," + coords[1]) || null : null;
     }
 
-    return { cells, cellAt };
+    return { cells, cellAt, camps, homeStage };
   }
 
   return { personSvg, truckSvg, gateSvg, mount, campusOf, YEAR };

@@ -99,6 +99,8 @@ async function requireLogin() {
 
 // 游戏状态
 let board = [];
+let feed = null;
+let feedSeeded = false;
 let myPlayer = 0;
 let phase = "waiting";
 let currentPlayer = 1;
@@ -236,6 +238,11 @@ function handleMessage(data) {
       break;
     case "started":
       MiniArcadeSound.start();
+      if (feed && !(feedSeeded && phase === "playing")) {
+        feed.clear();
+        feed.push("start", "新的一局开始，黑棋先行");
+        feedSeeded = true;
+      }
       break;
     case "presence":
       if (data.name && data.name !== currentName) {
@@ -269,11 +276,21 @@ function handleMessage(data) {
       break;
     case "undoDone":
       MiniArcadeSound.undo();
+      if (feed) feed.push("undo", "双方同意，撤回上一手");
       break;
     case "move":
+      if (phase !== "playing") feedSeeded = false;
+      if (feed && !feedSeeded && phase === "playing" && Array.isArray(data.board)) {
+        feedSeeded = true;
+        feed.push("info", "对局进行中，从这一刻开始记录战报");
+      }
       board = data.board;
       currentPlayer = data.currentPlayer;
       lastMove = { row: data.row, col: data.col };
+      if (feed) {
+        const run = longestRun(data.row, data.col, data.player);
+        if (run === 4) feed.push("four", `${data.player === 1 ? "黑棋" : "白棋"}连成四子，下一手就能成五`);
+      }
       pendingCell = null; // 落子已生效，清掉预览
       undoRequestedBy = 0; // 有人落子，悔棋请求作废
       syncClock(data);
@@ -286,6 +303,13 @@ function handleMessage(data) {
       winner = data.winner;
       winLine = data.winLine || [];
       lastResultReason = data.reason || "five";
+      if (feed) {
+        const reason = data.reason || "five";
+        if (winner === 3) feed.push("info", "棋盘已满，本局平局");
+        else if (reason === "resign") feed.push("resign", `${winner === 1 ? "黑棋" : "白棋"}获胜 · 对方认输`);
+        else if (reason === "timeout") feed.push("timeout", `${winner === 1 ? "黑棋" : "白棋"}获胜 · 对方超时`);
+        else feed.push("win", `${winner === 1 ? "黑棋" : "白棋"}五子连珠，获胜`);
+      }
       phase = "finished";
       updateStatus();
       drawBoard();
@@ -533,6 +557,27 @@ function updateSpectatorUI() {
 }
 
 // 状态栏：按阶段区分，长期提示不被报错覆盖
+// 这一手之后四个方向里最长的连子数：用来在战报里提示"连成四子"
+function longestRun(row, col, player) {
+  if (!Array.isArray(board) || !board[row] || !board[row][col]) return 0;
+  const dirs = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  let best = 0;
+  for (const [dr, dc] of dirs) {
+    let n = 1;
+    for (const sign of [1, -1]) {
+      let r = row + dr * sign;
+      let c = col + dc * sign;
+      while (r >= 0 && r < SIZE && c >= 0 && c < SIZE && board[r][c] === player) {
+        n++;
+        r += dr * sign;
+        c += dc * sign;
+      }
+    }
+    if (n > best) best = n;
+  }
+  return best;
+}
+
 function updateStatus() {
   if (phase === "finished") {
     if (winner === 3) statusEl.textContent = "本局平局";
@@ -1071,5 +1116,12 @@ const inviteRoom = params.get("room");
     MiniArcadeGuide.maybeTour("multiplayerLobby", { delay: 700 });
   }
 })();
+
+if (window.MiniArcadeFeed) {
+  feed = MiniArcadeFeed.create(el("feed"), {
+    visible: 6,
+    empty: "开局后，成四、悔棋、认输、超时这些关键时刻会记在这里"
+  });
+}
 
 window.__pageReady = "multiplayer";

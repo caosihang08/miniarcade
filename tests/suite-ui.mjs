@@ -246,6 +246,27 @@ export default async function run() {
     ludoSrc.includes("/api/ludo/rules") && ludoBoardSrc.includes("personSvg")
     && ludoBoardSrc.includes("truckSvg") && ludoBoardSrc.includes("gateSvg")
     && ludoSrc.includes("MiniArcadeLudoBoard.mount"));
+  // 战报栏：三款游戏 + 单机五子棋共用同一份实现
+  const feedSrc = read("web/feed.js");
+  check("战报栏实现完整（折叠早期消息 + 分级高亮）",
+    feedSrc.includes("MiniArcadeFeed") && feedSrc.includes("展开更早")
+    && feedSrc.includes("is-collapsed") && feedSrc.includes("push"));
+  const feedPages = ["web/gomoku.html", "web/multiplayer.html", "web/uno.html", "web/ludo.html"]
+    .filter((p) => !read(p).includes("feed.js"));
+  check("四个对局页都引入战报栏", feedPages.length === 0, feedPages.join(","));
+  const feedHosts = ["web/gomoku.html", "web/multiplayer.html", "web/uno.html", "web/ludo.html"]
+    .filter((p) => !read(p).includes('id="feed"'));
+  check("四个对局页都有战报容器", feedHosts.length === 0, feedHosts.join(","));
+
+  const ludoBoard = read("web/ludo-board.js");
+  check("飞行棋棋子有欢呼/待发两套姿态",
+    ludoBoard.includes('mood === "cheer"') && ludoBoard.includes('mood === "idle"')
+    && ludoBoard.includes("camp-cheer") && ludoBoard.includes("ludo-home-stage"));
+  check("飞行棋进地道后按回合收回营地",
+    read("worker/ludo-room.js").includes("state.homeShow")
+    && read("web/ludo.js").includes("homeShowTurns")
+    && read("web/ludo.js").includes("renderCampCheer"));
+
   const profileJs = read("web/profile.js");
   check("个人主页回放统一跳到 replay.html",
     profileJs.includes('replay.html?id=') && !profileJs.includes("openReplay("));

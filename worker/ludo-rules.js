@@ -135,7 +135,11 @@ export function factionOfSeat(seat, seatedSeats) {
   return idx < 0 ? 0 : idx;
 }
 
+// 进地道后在地道里展示几个回合，再收回营地（前端按这个值判断）
+export const HOME_SHOW_TURNS = 1;
+
 export function boardInfo() {
   return { track: TRACK, starts: STARTS, entries: ENTRIES, lanes: LANES, bases: BASES,
-    center: CENTER, truckCells: TRUCK_CELLS, factions: FACTIONS, laneLen: LANE_LEN };
+    center: CENTER, truckCells: TRUCK_CELLS, factions: FACTIONS, laneLen: LANE_LEN,
+    homeShowTurns: HOME_SHOW_TURNS };
 }

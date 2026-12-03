@@ -132,6 +132,8 @@ let reconnectAttempts = 0;
 let mySeat = 0;
 let phase = "waiting";
 let playersList = [];
+let feed = null;
+let feedSeeded = false;
 let hand = [];
 let topCard = null;   // 注意：不能叫 top，它是 window.top
 let currentColor = "r";
@@ -270,6 +272,11 @@ function handleMessage(data) {
     case "started":
       MiniArcadeSound.start();
       MiniArcadeSound.deal();
+      if (feed && !(feedSeeded && phase === "playing")) {
+        feed.clear();
+        feed.push("start", "牌局开始，每人 7 张");
+        feedSeeded = true;
+      }
       break;
     case "presence":
       if (data.name && data.name !== (currentUser && currentUser.displayName)) {
@@ -303,12 +310,22 @@ function handleMessage(data) {
       lobbyMsg.textContent = "已离开房间";
       closePeek();
       break;
-    case "played":
+    case "played": {
       MiniArcadeSound.flip();
-      if (data.card && data.card.v === "skip") MiniArcadeSound.skip();
-      else if (data.card && data.card.v === "rev") MiniArcadeSound.reverse();
-      else if (data.card && (data.card.v === "d2" || data.card.v === "w4")) MiniArcadeSound.penalty();
+      const who = nameOf(data.seat);
+      const v = data.card && data.card.v;
+      if (v === "skip") MiniArcadeSound.skip();
+      else if (v === "rev") MiniArcadeSound.reverse();
+      else if (v === "d2" || v === "w4") MiniArcadeSound.penalty();
+      if (feed) {
+        if (v === "d2") feed.push("penalty", `${who} 打出 +2，下家摸两张`);
+        else if (v === "w4") feed.push("penalty", `${who} 打出 +4，下家摸四张并换色`);
+        else if (v === "skip") feed.push("info", `${who} 打出跳过，下家轮空`);
+        else if (v === "rev") feed.push("info", `${who} 打出反转`);
+        if (data.win) feed.push("win", `${who} 出完手牌，本局结束`);
+      }
       break;
+    }
     case "drew":
       MiniArcadeSound.draw();
       break;
@@ -317,9 +334,11 @@ function handleMessage(data) {
       break;
     case "unoCalled":
       MiniArcadeSound.uno();
+      if (feed) feed.push("call", `${nameOf(data.seat)} 喊了 UNO！只剩一张`, { tag: "UNO" });
       break;
     case "caught":
       MiniArcadeSound.catch();
+      if (feed) feed.push("penalty", `${nameOf(data.actor)} 抓到 ${nameOf(data.victim)} 没喊 UNO，罚摸两张`);
       break;
     case "shuffled":
       MiniArcadeSound.shuffle();
@@ -359,6 +378,11 @@ function applyState(s) {
   if (s.hostUid !== undefined) hostUid = s.hostUid || "";
   phase = s.phase;
   playersList = s.players || [];
+  if (s.phase !== "playing") feedSeeded = false;
+  if (feed && !feedSeeded && s.phase === "playing") {
+    feedSeeded = true;
+    feed.push("info", "牌局进行中，从这一刻开始记录战报");
+  }
   hand = s.hand || [];
   topCard = s.top;
   currentColor = s.currentColor || "r";
@@ -988,5 +1012,12 @@ if (window.MiniArcadeSettings && el("publicRoom")) {
     MiniArcadeGuide.maybeTour("unoLobby", { delay: 700 });
   }
 })();
+
+if (window.MiniArcadeFeed) {
+  feed = MiniArcadeFeed.create(el("feed"), {
+    visible: 6,
+    empty: "开局后，UNO、+2/+4、抓牌这些关键时刻会记在这里"
+  });
+}
 
 window.__pageReady = "uno";
