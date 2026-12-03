@@ -67,15 +67,19 @@ async function handleRequest(request, env) {
     // private=1 表示私密房间：不在首页列表出现，只能凭房间号或邀请链接进入
     const isPublic = url.searchParams.get("private") === "1" ? 0 : 1;
     const maxPlayers = game === "uno" ? 12 : game === "ludo" ? 4 : 2;
+    // 人机房间：难度存进房间表，朋友用邀请链接进来也能保留 bot
+    const botLevel = ["easy", "normal", "hard"].includes(url.searchParams.get("bot"))
+      ? url.searchParams.get("bot") : "";
     for (let i = 0; i < 8; i++) {
       const roomId = randomRoomId();
       try {
         await env.DB.prepare(
           `INSERT INTO rooms (room_id, game, is_public, host_user_id, host_name,
-                              player_count, max_players, phase, created_at, last_active_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 0, ?, 'waiting', ?, 0, ?)`
-        ).bind(roomId, game, isPublic, host.userId, host.displayName, maxPlayers, now, now).run();
-        return json({ room: roomId, game, isPublic: !!isPublic, maxPlayers });
+                              player_count, max_players, phase, bot_level, created_at, last_active_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 0, ?, 'waiting', ?, ?, 0, ?)`
+        ).bind(roomId, game, isPublic, host.userId, host.displayName, maxPlayers,
+          botLevel, now, now).run();
+        return json({ room: roomId, game, isPublic: !!isPublic, maxPlayers, botLevel });
       } catch (e) {
         // 主键冲突：换一个号重试
       }
@@ -102,14 +106,10 @@ async function handleRequest(request, env) {
     if (!user) return new Response("请先登录", { status: 401 });
     const roomId = url.searchParams.get("room") || "";
     const row = await env.DB.prepare(
-      "SELECT room_id, game FROM rooms WHERE room_id = ?"
+      "SELECT room_id, game, bot_level FROM rooms WHERE room_id = ?"
     ).bind(roomId).first();
-    return json({ exists: !!row, game: row ? (row.game || "gomoku") : "" });
-  }
-
-  // 老北京飞行棋棋盘几何：前端与服务端共用同一份坐标/阵营数据
-  if (pathname === "/api/ludo/rules") {
-    return json(boardInfo());
+    return json({ exists: !!row, game: row ? (row.game || "gomoku") : "",
+      botLevel: row ? (row.bot_level || "") : "" });
   }
 
   // 老北京飞行棋棋盘几何：前端与服务端共用同一份坐标/阵营数据
@@ -194,7 +194,7 @@ async function handleRequest(request, env) {
       return new Response("房间号格式无效", { status: 400 });
     }
     const exists = await env.DB.prepare(
-      "SELECT room_id, game, host_user_id, host_name FROM rooms WHERE room_id = ?"
+      "SELECT room_id, game, host_user_id, host_name, bot_level FROM rooms WHERE room_id = ?"
     ).bind(roomId).first();
     if (!exists) {
       return new Response("房间不存在，请检查房间号", { status: 404 });
@@ -212,6 +212,7 @@ async function handleRequest(request, env) {
     headers.set("X-Game", roomGame);
     headers.set("X-Host-Id", exists.host_user_id || "");
     headers.set("X-Host-Name", encodeURIComponent(exists.host_name || ""));
+    headers.set("X-Bot-Level", exists.bot_level || "");
     const stub = roomGame === "uno" ? env.UNO_ROOM.getByName(roomId)
       : roomGame === "ludo" ? env.LUDO_ROOM.getByName(roomId)
       : env.GAME_ROOM.getByName(roomId);

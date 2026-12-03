@@ -9,6 +9,9 @@ import {
 import { ludoDeltas, gamesPlayed, clampRating, BASE_RATING } from "./rating.js";
 import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
 import { initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom } from "./room-host.js";
+import {
+  ai, levelFromHeaders, ensureBot, isBot, isBotPid, BotScheduler
+} from "./ai-bot.js";
 
 const MAX_SEATS = 4;
 const SEATS = [1, 2, 3, 4];
@@ -16,6 +19,11 @@ const GRACE_MS = 60 * 1000;
 const PHASE = { WAITING: "waiting", PLAYING: "playing", FINISHED: "finished" };
 
 export class LudoRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.bot = new BotScheduler(this);
+  }
+
   // ===== 连接入口 =====
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") {
@@ -37,6 +45,9 @@ export class LudoRoom extends DurableObject {
     state.roomId = roomId;
     initHost(state, request.headers.get("X-Host-Id") || "", "", hostName);
     if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; }
+    // 人机房间：座位 2 放 bot，随后正常按入座顺序分阵营
+    const botLevel = levelFromHeaders(request);
+    if (botLevel) ensureBot(state, 2, botLevel);
     this.expireSeats(state);
 
     await this.ctx.storage.deleteAlarm();
@@ -190,6 +201,7 @@ export class LudoRoom extends DurableObject {
     await this.broadcastState(state);
     this.broadcast({ type: "started" });
     this.broadcast({ type: "system", text: "对局开始，掷出 6 派大运出发" });
+    this.kickBot();
   }
 
   // ===== 掷骰：服务端权威 =====
@@ -213,6 +225,7 @@ export class LudoRoom extends DurableObject {
     this.broadcast({ type: "rolled", seat: a.player, value, needPass: state.needPass });
     this.broadcast({ type: "system", text: `${this.seatName(state, a.player)} 掷出 ${value}` });
     await this.broadcastState(state);
+    this.kickBot();
   }
 
   legalMoves(state, seat, value) {
@@ -285,11 +298,13 @@ export class LudoRoom extends DurableObject {
     if (state.sixStreak > 0 || captured) {
       await this.setState(state);
       await this.broadcastState(state);
+      this.kickBot();
       return;
     }
     this.advanceTurn(state, seat);
     await this.setState(state);
     await this.broadcastState(state);
+    this.kickBot();
   }
 
   async handlePass(ws, a, state) {
@@ -302,6 +317,7 @@ export class LudoRoom extends DurableObject {
     this.advanceTurn(state, a.player);
     await this.setState(state);
     await this.broadcastState(state);
+    this.kickBot();
   }
 
   advanceTurn(state, from) {
@@ -373,7 +389,7 @@ export class LudoRoom extends DurableObject {
     const statements = [];
     for (const seat of seats) {
       const s = state.seats[String(seat)];
-      if (!s || !s.pid) continue;
+      if (!s || !s.pid || isBotPid(s.pid)) continue;
       const d = deltaBySeat.get(seat) || 0;
       const win = seat === winnerSeat ? 1 : 0;
       statements.push(db.prepare(
@@ -387,7 +403,8 @@ export class LudoRoom extends DurableObject {
            updated_at = excluded.updated_at`
       ).bind(s.pid, s.name, win, win ? 0 : 1, clampRating(BASE_RATING + d), now, d));
     }
-    const participants = seats.map((n) => state.seats[String(n)].pid).filter(Boolean);
+    const participants = seats.map((n) => state.seats[String(n)].pid)
+      .filter((pid) => pid && !isBotPid(pid));
     statements.push(db.prepare(
       `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
                           black_name, white_name, winner, reason,
@@ -395,7 +412,8 @@ export class LudoRoom extends DurableObject {
        VALUES (?, ?, 'ludo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       `${state.roomId}-${now}`, state.roomId,
-      state.seats["1"]?.pid || null, state.seats["2"]?.pid || null,
+      state.seats["1"]?.pid && !isBotPid(state.seats["1"].pid) ? state.seats["1"].pid : null,
+      state.seats["2"]?.pid && !isBotPid(state.seats["2"].pid) ? state.seats["2"].pid : null,
       state.seats["1"]?.name || "", state.seats["2"]?.name || "",
       winnerSeat, "didao",
       (state.history || []).length,
@@ -494,7 +512,9 @@ export class LudoRoom extends DurableObject {
   }
 
   playerEntries(state) {
-    return this.seatedSeats(state).map((n) => ({ seat: n, ...state.seats[String(n)] }));
+    return this.seatedSeats(state)
+      .filter((n) => !isBot(state, n))
+      .map((n) => ({ seat: n, ...state.seats[String(n)] }));
   }
 
   releaseSeat(state, a) {
@@ -535,6 +555,133 @@ export class LudoRoom extends DurableObject {
     state.history = state.history || [];
     state.history.push(event);
     if (state.replay && Array.isArray(state.replay.events)) state.replay.events.push(event);
+  }
+
+  // ===== 人机：骰子仍由服务端生成，bot 只选棋子 =====
+  kickBot() {
+    this.bot.schedule(async () => {
+      const state = await this.getState();
+      if (state.phase !== PHASE.PLAYING || !isBot(state, state.turn)) return;
+      await this.botTurn(state);
+      const after = await this.getState();
+      // 掷 6 / 吃子会保留回合，继续让 bot 走；轮到真人就停
+      if (after.phase === PHASE.PLAYING && isBot(after, after.turn)) this.kickBot();
+    }, 380);
+  }
+
+  moveSummary(state, seat, idx) {
+    const faction = state.factions[String(seat)];
+    const pieces = state.pieces[String(seat)] || [];
+    const from = clonePos(pieces[idx]);
+    const walked = from.z === "base" ? null : stepPiece(from, faction, state.dice);
+    const to = walked ? walked.pos : { z: "track", i: STARTS[faction] };
+    const events = walked ? walked.events : [{ t: "takeoff" }];
+    let capture = 0, risk = 0, block = 0;
+    if (to.z === "track") {
+      for (const other of this.seatedSeats(state)) {
+        if (other === seat) continue;
+        for (const op of state.pieces[String(other)] || []) {
+          if (!op || op.z !== "track") continue;
+          if (op.i === to.i) capture++;
+          const dist = (to.i - op.i + 52) % 52;
+          if (dist >= 1 && dist <= 6) risk += (7 - dist) / 7;
+          const ahead = (op.i - to.i + 52) % 52;
+          if (ahead >= 1 && ahead <= 6) block += (7 - ahead) / 7;
+        }
+      }
+    }
+    return {
+      idx, to, from, events,
+      takeoff: from.z === "base",
+      home: to.z === "home",
+      entersLane: to.z === "lane" && from.z !== "lane",
+      jump: events.some((e) => e.t === "jump"),
+      truck: events.some((e) => e.t === "truck"),
+      safe: to.z === "track" && STARTS.includes(to.i),
+      capture, risk, block,
+      progress: progressOf(to, faction) - progressOf(from, faction)
+    };
+  }
+
+  async botTurn(state) {
+    const seat = state.turn;
+    const bot = state.bots[String(seat)];
+    if (!bot) return;
+    if (!state.dice) {
+      const buf = new Uint8Array(1);
+      crypto.getRandomValues(buf);
+      const value = (buf[0] % 6) + 1;
+      state.dice = value;
+      state.sixStreak = value === 6 ? (state.sixStreak || 0) + 1 : 0;
+      state.lastAction = `${bot.name} 掷出 ${value}`;
+      const moves = this.legalMoves(state, seat, value);
+      state.needPass = moves.length === 0;
+      this.recordEvent(state, { t: "roll", seat, value });
+      await this.setState(state);
+      this.broadcast({ type: "rolled", seat, value, needPass: state.needPass });
+      this.broadcast({ type: "system", text: `${bot.name} 掷出 ${value}` });
+      await this.broadcastState(state);
+      return;
+    }
+    if (state.needPass) {
+      this.recordEvent(state, { t: "pass", seat, value: state.dice });
+      state.dice = 0; state.needPass = false;
+      state.lastAction = `${bot.name} 无棋可走，过牌`;
+      this.advanceTurn(state, seat);
+      await this.setState(state);
+      await this.broadcastState(state);
+      return;
+    }
+    const choices = this.legalMoves(state, seat, state.dice)
+      .map((idx) => this.moveSummary(state, seat, idx));
+    const idx = ai().ludoMove({ moves: choices }, bot.level, { seed: Date.now() + seat });
+    const pick = choices.find((m) => m.idx === idx) || choices[0];
+    if (!pick) return;
+    await this.botMove(state, seat, pick, bot.name);
+  }
+
+  async botMove(state, seat, pick, botName) {
+    const faction = state.factions[String(seat)];
+    const pieces = state.pieces[String(seat)];
+    const idx = pick.idx;
+    pieces[idx] = pick.to;
+    this.recordEvent(state, {
+      t: pick.takeoff ? "takeoff" : "move", seat, piece: idx,
+      from: pick.from, to: pick.to, steps: state.dice, effects: pick.events
+    });
+    this.broadcast({ type: "moved", seat, piece: idx, from: pick.from,
+      to: pick.to, steps: state.dice, effects: pick.events });
+
+    let captured = false;
+    if (pick.to.z === "track") {
+      for (const other of this.seatedSeats(state)) {
+        if (other === seat) continue;
+        (state.pieces[String(other)] || []).forEach((op, oi) => {
+          if (op && op.z === "track" && op.i === pick.to.i) {
+            state.pieces[String(other)][oi] = { z: "base", i: oi };
+            captured = true;
+            this.recordEvent(state, { t: "capture", by: seat, victim: other, piece: oi, at: pick.to.i });
+            this.broadcast({ type: "captured", by: seat, victim: other, piece: oi });
+          }
+        });
+      }
+    }
+    if (pick.events.some((e) => e.t === "home")) this.broadcast({ type: "arrived", seat, piece: idx });
+
+    const done = pieces.every((p) => p && p.z === "home");
+    state.dice = 0;
+    state.needPass = false;
+    state.lastAction = captured ? `${botName} 逮住对手，再来一次`
+      : `${botName} 的大运前进${state.sixStreak ? "（额外回合）" : ""}`;
+    if (done) { await this.finishGame(state, seat); return; }
+    if (state.sixStreak > 0 || captured) {
+      await this.setState(state);
+      await this.broadcastState(state);
+      return;
+    }
+    this.advanceTurn(state, seat);
+    await this.setState(state);
+    await this.broadcastState(state);
   }
 
   getPlayerList(state) {
@@ -606,7 +753,7 @@ export class LudoRoom extends DurableObject {
   async markLive(state) {
     const players = this.seatedSeats(state)
       .map((n) => state.seats[String(n)])
-      .filter((s) => s && s.pid);
+      .filter((s) => s && s.pid && !isBotPid(s.pid));
     await markLiveDb(this.env, "ludo", state.roomId, players);
   }
 
@@ -663,7 +810,7 @@ export class LudoRoom extends DurableObject {
     let changed = false;
     for (const n of SEATS) {
       const s = state.seats[String(n)];
-      if (!s || s.connected || !s.disconnectedAt) continue;
+      if (!s || s.isBot || s.connected || !s.disconnectedAt) continue;
       if (now - s.disconnectedAt > GRACE_MS) {
         state.seats[String(n)] = null;
         changed = true;

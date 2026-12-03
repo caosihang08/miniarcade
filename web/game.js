@@ -12,6 +12,12 @@ const boardEl = document.getElementById("board");
 const statusEl = document.getElementById("status");
 const restartBtn = document.getElementById("restart");
 const soundToggleBtn = document.getElementById("soundToggle");
+const vsBotEl = document.getElementById("vsBot");
+const botLevelEl = document.getElementById("botLevel");
+const botSideEl = document.getElementById("botSide");
+let botPlayer = 2;
+let botTimer = null;
+let botThinking = false;
 
 // ===== 胜场统计：存浏览器本地，刷新不丢（联机后改为存云数据库）=====
 const STORAGE_KEY = "miniarcade_gomoku_wins";
@@ -42,7 +48,42 @@ const panelBlack = document.getElementById("panelBlack");
 const panelWhite = document.getElementById("panelWhite");
 
 // 初始化棋盘数据（全部填 0）
+function botEnabled() { return !!(window.MiniArcadeAI && vsBotEl && vsBotEl.checked); }
+
+// 人机开关/难度变化：立刻存偏好、清掉待触发的电脑落子并重开一局
+function onBotConfigChange() {
+  if (window.MiniArcadeAI && vsBotEl) {
+    MiniArcadeAI.setBotConfig("gomoku", {
+      enabled: vsBotEl.checked,
+      level: botLevelEl.value,
+      side: botSideEl.value
+    });
+  }
+  initBoard();
+  updatePanels();
+  drawBoard();
+  scheduleBotMove();
+}
+
+// 轮到电脑：稍作停顿再落子，看起来更像在思考
+function scheduleBotMove() {
+  if (!botEnabled() || gameOver || currentPlayer !== botPlayer) return;
+  if (botTimer) clearTimeout(botTimer);
+  botThinking = true;
+  const name = MiniArcadeAI.profile(botLevelEl.value).name;
+  statusEl.textContent = `电脑（${name}）思考中…`;
+  botTimer = setTimeout(() => {
+    botTimer = null;
+    botThinking = false;
+    if (!botEnabled() || gameOver || currentPlayer !== botPlayer) return;
+    const mv = MiniArcadeAI.gomokuMove(board, botPlayer, botLevelEl.value);
+    if (mv) applyMove(mv.row, mv.col, botPlayer);
+  }, 240 + Math.random() * 180);
+}
+
 function initBoard() {
+  if (botTimer) { clearTimeout(botTimer); botTimer = null; }
+  botThinking = false;
   board = [];
   for (let r = 0; r < SIZE; r++) {
     board[r] = new Array(SIZE).fill(0);
@@ -52,7 +93,11 @@ function initBoard() {
   lastMove = null;
   winLine = [];
   pendingCell = null;
-  statusEl.textContent = "黑棋先手，请落子";
+  botPlayer = botEnabled() && botSideEl.value === "black" ? 1 : 2;
+  const levelName = botEnabled() && botLevelEl ? MiniArcadeAI.profile(botLevelEl.value).name : "";
+  statusEl.textContent = botEnabled()
+    ? (botPlayer === 1 ? `电脑（${levelName}）执黑先手` : `你执黑先手 · 电脑：${levelName}`)
+    : "黑棋先手，请落子";
 }
 
 // 统计当前棋盘上黑白子数量
@@ -123,7 +168,7 @@ function drawBoard() {
 // 单机版：直接把棋子放到本地棋盘
 // 联机版（阶段五）：改成 ws.send(...) 发给服务器
 function sendMove(row, col) {
-  if (gameOver) return;
+  if (gameOver || botThinking || (botEnabled() && currentPlayer === botPlayer)) return;
   if (board[row][col] !== 0) {
     // 点到已有棋子：取消待确认
     if (pendingCell) { pendingCell = null; drawBoard(); }
@@ -174,6 +219,7 @@ function applyMove(row, col, player) {
   statusEl.textContent = (currentPlayer === 1 ? "黑棋" : "白棋") + " 落子";
   updatePanels();
   drawBoard();
+  scheduleBotMove();
 }
 
 // 检查刚落的这颗子是否形成五连
@@ -219,6 +265,19 @@ restartBtn.addEventListener("click", () => {
   drawBoard();
 });
 
+// 人机选项：与联机页共用同一份难度偏好
+if (vsBotEl) {
+  const cfg = window.MiniArcadeAI ? MiniArcadeAI.botConfig("gomoku") : null;
+  if (cfg) {
+    vsBotEl.checked = cfg.enabled;
+    botLevelEl.value = cfg.level;
+    botSideEl.value = cfg.side;
+  }
+  vsBotEl.addEventListener("change", onBotConfigChange);
+  botLevelEl.addEventListener("change", onBotConfigChange);
+  botSideEl.addEventListener("change", onBotConfigChange);
+}
+
 // 音效开关（与首页设置双向同步）
 function syncSoundBtn() {
   soundToggleBtn.textContent = soundOn ? "音效：开" : "音效：关";
@@ -245,6 +304,7 @@ if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("gomoku", { delay: 700 });
 initBoard();
 updatePanels();
 drawBoard();
+scheduleBotMove();
 
 // 触屏确认的小贴士：延后出现，避免和自动引导叠在一起
 setTimeout(() => {

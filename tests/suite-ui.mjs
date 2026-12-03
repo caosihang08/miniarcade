@@ -218,6 +218,29 @@ export default async function run() {
     soundSrc.includes("dice()") && soundSrc.includes("truck()")
     && soundSrc.includes("capture()") && soundSrc.includes("didao()")
     && soundSrc.includes("speechSynthesis") && soundSrc.includes("地地道道地道"));
+  // 14) 人机对战入口与共享 AI 内核
+  const aiSrc = read("web/ai-core.js");
+  const botPages = ["gomoku.html", "multiplayer.html", "uno.html", "ludo.html"];
+  check("四个游戏页都提供人机开关与三档难度",
+    botPages.every((f) => {
+      const src = read(path.join("web", f));
+      return src.includes('id="vsBot"') && src.includes('id="botLevel"')
+        && src.includes("轻松拿捏") && src.includes("旗鼓相当") && src.includes("无法反制")
+        && src.includes("ai-core.js");
+    }), botPages.join("；"));
+  check("AI 内核含三款游戏决策器与难度配置",
+    ["easy", "normal", "hard"].every((k) => aiSrc.includes(k + ":"))
+    && aiSrc.includes("function gomokuMove") && aiSrc.includes("function unoMove")
+    && aiSrc.includes("function ludoMove") && aiSrc.includes("function makeRng"));
+  check("三个联机 DO 都接入 bot 座位与调度",
+    ["game-room.js", "uno-room.js", "ludo-room.js"].every((f) => {
+      const src = read(path.join("worker", f));
+      return src.includes("ensureBot") && src.includes("kickBot") || (f === "game-room.js" && src.includes("scheduleBotMove"));
+    }));
+  check("房间表记录人机难度并注入 WS",
+    read("schema.sql").includes("bot_level") && read("migrate-v12.sql").includes("bot_level")
+    && workerIndex.includes("X-Bot-Level"));
+  check("回放与说明书不含旧文案", !read("web/guide.js").includes("偏好保存在本机浏览器"));
   check("飞行棋前端从服务端取棋盘几何",
     ludoSrc.includes("/api/ludo/rules") && ludoSrc.includes("personSvg")
     && ludoSrc.includes("truckSvg") && ludoSrc.includes("didaoSvg"));

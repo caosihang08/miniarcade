@@ -104,6 +104,7 @@ async function main() {
     "suite-roles.mjs",
     "suite-uno.mjs",
     "suite-ludo.mjs",
+    "suite-ai.mjs",
     "suite-rooms.mjs",
     "suite-social.mjs",
     "suite-security.mjs"

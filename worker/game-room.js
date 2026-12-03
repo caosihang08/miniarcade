@@ -8,6 +8,9 @@ import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRo
 import {
   initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom
 } from "./room-host.js";
+import {
+  ai, levelFromHeaders, ensureBot, isBot, isBotPid, BotScheduler
+} from "./ai-bot.js";
 
 const SIZE = 15;
 const GRACE_MS = 60 * 1000; // 断线后座位保留 60 秒，期间可凭同一 pid 重连认领
@@ -20,6 +23,11 @@ const PHASE = {
 };
 
 export class GameRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.bot = new BotScheduler(this);
+  }
+
   // ===== 连接入口 =====
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") {
@@ -45,7 +53,9 @@ export class GameRoom extends DurableObject {
     state.roomId = roomId;
     initHost(state, request.headers.get("X-Host-Id") || "", "", hostName);
     if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; }
-    this.expireSeats(state); // 清掉超过宽限期的断线座位
+    // 人机房：第一次进房放一个白方 bot，随后按正常两人局自动开局
+    if (levelFromHeaders(request)) ensureBot(state, 2, levelFromHeaders(request));
+    this.expireSeats(state); // 清掉超过宽限期的断线座位（bot 座位不会被清）
 
     // 有人进房 → 取消待触发的回收，并刷新活跃时间
     await this.ctx.storage.deleteAlarm();
@@ -96,6 +106,7 @@ export class GameRoom extends DurableObject {
     }
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
+    if (state.phase === PHASE.PLAYING && isBot(state, state.currentPlayer)) this.scheduleBotMove();
     // 房主已离开且没有其他玩家：直接解散（包括只剩观战者的情况）
     if (await this.hostVacancy(state)) {
       return new Response("房间已解散", { status: 409 });
@@ -261,7 +272,43 @@ export class GameRoom extends DurableObject {
         board: state.board, currentPlayer: state.currentPlayer,
         elapsed: state.elapsed, turnStartedAt: state.turnStartedAt, serverNow: Date.now()
       });
+      if (isBot(state, state.currentPlayer)) this.scheduleBotMove();
     }
+  }
+
+  // ===== 人机落子：与真人走同一套落盘/广播，但跳过 ws 身份校验 =====
+  scheduleBotMove() {
+    this.bot.schedule(async () => {
+      const state = await this.getState();
+      if (state.phase !== PHASE.PLAYING || !isBot(state, state.currentPlayer)) return;
+      const seat = state.currentPlayer;
+      const step = ai().gomokuMove(state.board, seat, state.bots[String(seat)].level);
+      if (!step) return;
+      const other = seat === 1 ? 2 : 1;
+      this.accrue(state, seat);
+      state.board[step.row][step.col] = seat;
+      state.moveCount = (state.moveCount || 0) + 1;
+      state.history.push({ row: step.row, col: step.col, player: seat });
+      state.lastMove = { row: step.row, col: step.col };
+      const line = checkWinner(state.board, step.row, step.col, seat);
+      if (line) {
+        state.winner = seat; state.winLine = line; state.resultReason = "five";
+        state.phase = PHASE.FINISHED; state.turnStartedAt = 0;
+        await this.setState(state);
+        this.broadcast({ type: "move", row: step.row, col: step.col, player: seat,
+          board: state.board, currentPlayer: seat, elapsed: state.elapsed,
+          turnStartedAt: 0, serverNow: Date.now() });
+        this.broadcast({ type: "result", winner: seat, winLine: line, reason: "five" });
+        this.broadcast({ type: "system", text: `电脑：${state.bots[String(seat)].name} 获胜！` });
+        await this.recordResult(state, seat, 0, "five");
+        return;
+      }
+      state.currentPlayer = other;
+      await this.setState(state);
+      this.broadcast({ type: "move", row: step.row, col: step.col, player: seat,
+        board: state.board, currentPlayer: other, elapsed: state.elapsed,
+        turnStartedAt: state.turnStartedAt, serverNow: Date.now() });
+    }, 360);
   }
 
   // ===== 重开：需双方同意 =====
@@ -292,9 +339,11 @@ export class GameRoom extends DurableObject {
     this.resetBoard(state);
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
+    if (state.phase === PHASE.PLAYING && isBot(state, state.currentPlayer)) this.scheduleBotMove();
     await this.broadcastState();
     this.broadcast({ type: "started" });
     this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
+    if (isBot(state, state.currentPlayer)) this.scheduleBotMove();
   }
 
   async handleRestartDecline(ws, a, state) {
@@ -357,6 +406,16 @@ export class GameRoom extends DurableObject {
     if (last.player !== player) return this.err(ws, "只能悔自己刚下的那一步");
     if (state.undoRequestedBy) return this.err(ws, "已有悔棋请求在处理中");
 
+    // 对手是 bot：无需等它同意，直接撤回一步
+    const other = player === 1 ? 2 : 1;
+    if (isBot(state, other)) {
+      this.applyUndo(state);
+      await this.setState(state);
+      await this.broadcastState();
+      this.broadcast({ type: "undoDone" });
+      this.broadcast({ type: "system", text: "已撤回一步（电脑同意）" });
+      return;
+    }
     state.undoRequestedBy = player;
     await this.setState(state);
     await this.broadcastState();
@@ -380,18 +439,24 @@ export class GameRoom extends DurableObject {
       return this.err(ws, "棋局已变化，悔棋请求已失效");
     }
 
-    state.board[last.row][last.col] = 0;
-    state.history.pop();
-    state.moveCount = Math.max(0, (state.moveCount || 1) - 1);
-    state.currentPlayer = state.undoRequestedBy;
-    const prev = state.history[state.history.length - 1] || null;
-    state.lastMove = prev ? { row: prev.row, col: prev.col } : null;
-    state.undoRequestedBy = null;
+    this.applyUndo(state);
     await this.setState(state);
 
     await this.broadcastState();
     this.broadcast({ type: "undoDone" });
     this.broadcast({ type: "system", text: "双方同意，撤回一步" });
+  }
+
+  applyUndo(state) {
+    const last = state.history[state.history.length - 1];
+    if (!last) return;
+    state.board[last.row][last.col] = 0;
+    state.history.pop();
+    state.moveCount = Math.max(0, (state.moveCount || 1) - 1);
+    state.currentPlayer = state.undoRequestedBy || last.player;
+    const prev = state.history[state.history.length - 1] || null;
+    state.lastMove = prev ? { row: prev.row, col: prev.col } : null;
+    state.undoRequestedBy = null;
   }
 
   async handleUndoDecline(ws, a, state) {
@@ -439,6 +504,7 @@ export class GameRoom extends DurableObject {
     }
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
+    if (state.phase === PHASE.PLAYING && isBot(state, state.currentPlayer)) this.scheduleBotMove();
 
     ws.serializeAttachment({ ...a, player: target });
     ws.send(JSON.stringify({ type: "seat", player: target }));
@@ -513,7 +579,10 @@ export class GameRoom extends DurableObject {
 
   playerEntries(state) {
     return [1, 2]
-      .filter((n) => state.seats[String(n)] && state.seats[String(n)].pid)
+      .filter((n) => {
+        const s = state.seats[String(n)];
+        return s && s.pid && !s.isBot && !isBotPid(s.pid);
+      })
       .map((n) => ({ seat: n, ...state.seats[String(n)] }));
   }
 
@@ -613,7 +682,9 @@ export class GameRoom extends DurableObject {
     const white = seats["2"];
     const now = Date.now();
 
-    const seated = [1, 2].map(n => seats[String(n)]).filter(s => s && s.pid);
+    const seated = [1, 2].map(n => seats[String(n)])
+      .filter(s => s && s.pid && !isBotPid(s.pid));
+    const bothSides = [1, 2].every(n => seats[String(n)] && seats[String(n)].pid);
     if (seated.length === 0) return;
     await this.clearLive(state);
 
@@ -636,7 +707,7 @@ export class GameRoom extends DurableObject {
 
     // 积分：胜 1 / 平 0.5 / 负 0，K 值随对局数衰减，赢负至少 ±1
     let delta = 0;
-    if (seated.length === 2 && winner !== 0) {
+    if (bothSides && winner !== 0) {
       const score1 = winner === 1 ? 1 : winner === 2 ? 0 : 0.5;
       const [d1] = gomokuDeltas({
         rating1: ratings[1], rating2: ratings[2],
@@ -648,12 +719,12 @@ export class GameRoom extends DurableObject {
     const statements = [];
     for (const num of [1, 2]) {
       const s = seats[String(num)];
-      if (!s || !s.pid) continue;
+      if (!s || !s.pid || isBotPid(s.pid)) continue;
       const win = winner === num ? 1 : 0;
       const loss = winner !== 0 && winner !== num ? 1 : 0;
       const draw = isDraw ? 1 : 0;
       // 黑方的增减量记为 delta，白方取反
-      const d = (seated.length === 2 && winner !== 0) ? (num === 1 ? delta : -delta) : 0;
+      const d = (bothSides && winner !== 0) ? (num === 1 ? delta : -delta) : 0;
       statements.push(
         db.prepare(
           `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, updated_at)
@@ -681,8 +752,8 @@ export class GameRoom extends DurableObject {
         ).bind(
           `${state.roomId}-${now}`,
           state.roomId,
-          black?.pid || null,
-          white?.pid || null,
+          black && !isBotPid(black.pid) ? black.pid : null,
+          white && !isBotPid(white.pid) ? white.pid : null,
           black?.name || "",
           white?.name || "",
           winner,
@@ -764,7 +835,7 @@ export class GameRoom extends DurableObject {
     let removed = false;
     for (const num of [1, 2]) {
       const s = state.seats[String(num)];
-      if (s && !s.connected && s.disconnectedAt && now - s.disconnectedAt > GRACE_MS) {
+      if (s && !s.isBot && !s.connected && s.disconnectedAt && now - s.disconnectedAt > GRACE_MS) {
         state.seats[String(num)] = null;
         removed = true;
       }

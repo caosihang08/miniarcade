@@ -11,6 +11,9 @@ import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRo
 import {
   initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom
 } from "./room-host.js";
+import {
+  ai, levelFromHeaders, ensureBot, isBot, isBotPid, BotScheduler
+} from "./ai-bot.js";
 
 const MAX_SEATS = 12;                       // 兼容聚会场景：最多 12 人同房
 const SEATS = Array.from({ length: MAX_SEATS }, (_, i) => i + 1);
@@ -25,6 +28,11 @@ const VALUE_NAME = {
 };
 
 export class UnoRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.bot = new BotScheduler(this);
+  }
+
   // ===== 连接入口 =====
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") {
@@ -46,6 +54,9 @@ export class UnoRoom extends DurableObject {
     state.roomId = roomId;
     initHost(state, request.headers.get("X-Host-Id") || "", "", hostName);
     if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; }
+    // 人机房：第一个真人进房时放一个 bot，之后按普通房间流程
+    const botLevel = levelFromHeaders(request);
+    if (botLevel) ensureBot(state, 2, botLevel);
     this.expireSeats(state);
 
     await this.ctx.storage.deleteAlarm();
@@ -168,6 +179,7 @@ export class UnoRoom extends DurableObject {
     await this.broadcastState(state);
     this.broadcast({ type: "started" });
     this.broadcast({ type: "system", text: "游戏开始，每人 7 张牌" });
+    this.kickBot();
   }
 
   startGame(state) {
@@ -306,6 +318,7 @@ export class UnoRoom extends DurableObject {
     this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v }, color: state.currentColor, effect: card.v });
     await this.setState(state);
     await this.broadcastState(state);
+    this.kickBot();
   }
 
   // 功能牌效果 + 轮转；同时记录谁压制了谁，供终局表现分使用
@@ -373,6 +386,7 @@ export class UnoRoom extends DurableObject {
     this.broadcast({ type: "drew", seat, playable: !!playable });
     await this.setState(state);
     await this.broadcastState(state);
+    this.kickBot();
   }
 
   // ===== 摸牌后主动过牌 =====
@@ -390,6 +404,7 @@ export class UnoRoom extends DurableObject {
     this.broadcast({ type: "passed", seat });
     await this.setState(state);
     await this.broadcastState(state);
+    this.kickBot();
   }
 
   // ===== 喊 UNO / 抓 UNO =====
@@ -403,6 +418,7 @@ export class UnoRoom extends DurableObject {
     this.broadcast({ type: "unoCalled", seat });
     await this.setState(state);
     await this.broadcastState(state);
+    this.kickBot();
   }
 
   async handleCatch(ws, a, state) {
@@ -540,7 +556,9 @@ export class UnoRoom extends DurableObject {
   }
 
   playerEntries(state) {
-    return this.seatedSeats(state).map((n) => ({ seat: n, ...state.seats[String(n)] }));
+    return this.seatedSeats(state)
+      .filter((n) => !isBot(state, n))
+      .map((n) => ({ seat: n, ...state.seats[String(n)] }));
   }
 
   releaseSeat(state, a) {
@@ -717,7 +735,7 @@ export class UnoRoom extends DurableObject {
     const statements = [];
     for (const n of seats) {
       const seat = state.seats[String(n)];
-      if (!seat || !seat.pid) continue;
+      if (!seat || !seat.pid || isBotPid(seat.pid)) continue;
       const d = deltaBySeat.get(n) || 0;
       const win = n === winnerSeat ? 1 : 0;
       const loss = n === winnerSeat ? 0 : 1;
@@ -736,7 +754,8 @@ export class UnoRoom extends DurableObject {
     }
 
     // 对局记录（UNO 存出牌序列 + 结算明细，供复盘与统计）
-    const participants = seats.map((n) => state.seats[String(n)].pid).filter(Boolean);
+    const participants = seats.map((n) => state.seats[String(n)].pid)
+      .filter((pid) => pid && !isBotPid(pid));
     statements.push(
       db.prepare(
         `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
@@ -746,8 +765,8 @@ export class UnoRoom extends DurableObject {
       ).bind(
         `${state.roomId}-${now}`,
         state.roomId,
-        state.seats["1"]?.pid || null,
-        state.seats["2"]?.pid || null,
+        state.seats["1"]?.pid && !isBotPid(state.seats["1"].pid) ? state.seats["1"].pid : null,
+        state.seats["2"]?.pid && !isBotPid(state.seats["2"].pid) ? state.seats["2"].pid : null,
         state.seats["1"]?.name || "",
         state.seats["2"]?.name || "",
         winnerSeat,
@@ -775,7 +794,7 @@ export class UnoRoom extends DurableObject {
   async markLive(state) {
     const players = this.seatedSeats(state)
       .map((n) => state.seats[String(n)])
-      .filter((s) => s && s.pid);
+      .filter((s) => s && s.pid && !isBotPid(s.pid));
     await markLiveDb(this.env, "uno", state.roomId, players);
   }
 
@@ -969,7 +988,7 @@ export class UnoRoom extends DurableObject {
     let removed = false;
     for (const n of SEATS) {
       const s = state.seats[String(n)];
-      if (s && !s.connected && s.disconnectedAt && now - s.disconnectedAt > GRACE_MS) {
+      if (s && !s.isBot && !s.connected && s.disconnectedAt && now - s.disconnectedAt > GRACE_MS) {
         state.seats[String(n)] = null;
         if (state.hands) delete state.hands[String(n)];
         removed = true;
@@ -1020,6 +1039,127 @@ export class UnoRoom extends DurableObject {
   }
 
   // 每个人的手牌不同：分别下发
+  // ===== 人机：bot 用与真人相同的规则效果，只是跳过 ws 身份校验 =====
+  kickBot() {
+    this.bot.schedule(async () => {
+      const state = await this.getState();
+      if (state.phase !== PHASE.PLAYING || !isBot(state, state.turn)) return;
+      await this.botTurn(state);
+      // 摸到可出的牌时 bot 仍是当前回合，下一拍继续决策；轮到真人就停
+      const after = await this.getState();
+      if (after.phase === PHASE.PLAYING && isBot(after, after.turn)) this.kickBot();
+    }, 420);
+  }
+
+  // 只用公开信息给 bot 记牌：弃牌堆 + 历史出牌 + 摸牌次数
+  seenCounts(state) {
+    const seen = { __count: (state.discard || []).length };
+    for (const c of state.discard || []) if (seen[c.c] !== undefined) seen[c.c]++;
+    for (const ev of state.history || []) {
+      if (ev.t === "draw") seen.__count++;
+      if (ev.t === "play" && ev.card) {
+        seen.__count++;
+        if (seen[ev.card.c] !== undefined) seen[ev.card.c]++;
+      }
+    }
+    return seen;
+  }
+
+  async botTurn(state) {
+    const seat = state.turn;
+    const bot = state.bots[String(seat)];
+    if (!bot) return;
+    const hand = state.hands[String(seat)] || [];
+    const counts = Object.fromEntries(
+      this.seatedSeats(state).map((n) => [n, (state.hands?.[String(n)] || []).length])
+    );
+    const next = this.nextSeat(state, seat, 1);
+    const view = {
+      hand,
+      top: state.discard[state.discard.length - 1] || null,
+      currentColor: state.currentColor,
+      handCounts: counts,
+      nextCount: counts[next] || 0,
+      canW4: !hand.some((c) => c.c === state.currentColor),
+      canPass: state.hasDrawn === seat,
+      seen: this.seenCounts(state)
+    };
+    const decision = ai().unoMove(view, bot.level, { seed: Date.now() + seat });
+    if (decision.type === "play") {
+      const card = hand.find((c) => c.i === decision.cardId);
+      if (card) await this.botPlay(state, seat, card, decision.color, bot.name);
+    } else if (decision.type === "pass") {
+      state.hasDrawn = 0;
+      state.turn = this.nextSeat(state, seat, 1);
+      state.lastAction = `${bot.name} 选择过牌`;
+      this.recordEvent(state, { t: "pass", seat, turn: state.turn });
+      this.broadcast({ type: "passed", seat });
+    } else {
+      await this.botDraw(state, seat, bot.name);
+    }
+    await this.setState(state);
+    await this.broadcastState(state);
+  }
+
+  async botDraw(state, seat, botName) {
+    const card = this.drawCards(state, seat, 1)[0];
+    this.perfOf(state, seat).draws += 1;
+    const top = state.discard[state.discard.length - 1];
+    const playable = card && isPlayable(card, top, state.currentColor)
+      && !(card.v === "w4" && (state.hands[String(seat)] || []).some((c) => c.c === state.currentColor));
+    state.hasDrawn = playable ? seat : 0;
+    state.lastAction = `${botName} 摸了一张牌`;
+    if (!playable) {
+      state.turn = this.nextSeat(state, seat, 1);
+      state.lastAction += "，无法出牌，轮到下家";
+    }
+    this.recordEvent(state, {
+      t: "draw", seat, card: card ? { ...card } : null,
+      turn: state.turn, hasDrawn: state.hasDrawn === seat
+    });
+    this.broadcast({ type: "drew", seat, playable: !!playable });
+  }
+
+  async botPlay(state, seat, card, color, botName) {
+    const hand = state.hands[String(seat)] || [];
+    const idx = hand.findIndex((c) => c.i === card.i);
+    if (idx < 0) return;
+    state.currentColor = card.c === "w" && COLORS.includes(color) ? color : card.c;
+    hand.splice(idx, 1);
+    this.perfOf(state, seat).plays += 1;
+    state.discard.push(card);
+    state.history.push({ seat, card: { c: card.c, v: card.v }, color: state.currentColor });
+    state.hasDrawn = 0;
+    state.lastAction = `${botName} 打出 ${cardName(card)}`;
+    if (state.unoPending && state.unoPending.seat !== seat) state.unoPending = null;
+
+    if (hand.length === 0) {
+      this.recordEvent(state, {
+        t: "play", seat, card: { ...card }, color: state.currentColor,
+        turn: 0, dir: state.direction, draws: [], skipped: [], win: true
+      });
+      this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v },
+        color: state.currentColor, effect: card.v, win: true });
+      this.bot.clear();
+      await this.finishGame(state, seat);
+      return;
+    }
+    state.unoPending = hand.length === 1 ? { seat, at: Date.now(), called: true } : null;
+    if (hand.length === 1) {
+      this.perfOf(state, seat).unoCalls += 1;
+      this.recordEvent(state, { t: "uno", seat });
+      this.broadcast({ type: "unoCalled", seat });
+    }
+    const effects = this.applyEffect(state, card, seat);
+    this.recordEvent(state, {
+      t: "play", seat, card: { ...card }, color: state.currentColor,
+      turn: state.turn, dir: state.direction,
+      draws: effects.draws, skipped: effects.skipped
+    });
+    this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v },
+      color: state.currentColor, effect: card.v });
+  }
+
   snapshotFor(state, seat) {
     const hand = seat ? (state.hands?.[String(seat)] || []) : [];
     return {

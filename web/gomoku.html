@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 五子棋</title>
-  <link rel="stylesheet" href="style.css?v=20261203r">
-  <script src="settings.js?v=20261203r"></script>
+  <link rel="stylesheet" href="style.css?v=20261203s">
+  <script src="settings.js?v=20261203s"></script>
 </head>
 <body>
   <div class="app">
@@ -48,15 +48,33 @@
       </aside>
     </div>
 
+    <div class="bot-bar">
+      <label class="bot-toggle"><input type="checkbox" id="vsBot"> 人机对战</label>
+      <label class="bot-select">难度
+        <select id="botLevel">
+          <option value="easy">轻松拿捏</option>
+          <option value="normal" selected>旗鼓相当</option>
+          <option value="hard">无法反制</option>
+        </select>
+      </label>
+      <label class="bot-select">我执
+        <select id="botSide">
+          <option value="black">电脑执黑（电脑先手）</option>
+          <option value="white" selected>我执黑（我先手）</option>
+        </select>
+      </label>
+    </div>
+
     <div class="controls">
       <button id="restart" class="btn">重新开始</button>
       <button id="soundToggle" class="btn btn-ghost">音效：开</button>
     </div>
   </div>
-  <script src="board-touch.js?v=20261203r"></script>
-  <script src="guide.js?v=20261203r"></script>
-  <script src="nav.js?v=20261203r"></script>
-  <script src="sound.js?v=20261203r"></script>
-  <script src="game.js?v=20261203r"></script>
+  <script src="board-touch.js?v=20261203s"></script>
+  <script src="guide.js?v=20261203s"></script>
+  <script src="nav.js?v=20261203s"></script>
+  <script src="sound.js?v=20261203s"></script>
+  <script src="ai-core.js?v=20261203s"></script>
+  <script src="game.js?v=20261203s"></script>
 </body>
 </html>

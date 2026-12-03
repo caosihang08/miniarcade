@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   player_count INTEGER NOT NULL DEFAULT 0,
   max_players INTEGER NOT NULL DEFAULT 2,
   phase TEXT NOT NULL DEFAULT 'waiting',
+  bot_level TEXT NOT NULL DEFAULT '',          -- 人机难度：'' | easy | normal | hard
   created_at INTEGER NOT NULL,
   last_active_at INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0

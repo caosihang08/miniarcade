@@ -3492,3 +3492,36 @@ html[data-motion="reduced"] *::after {
   z-index: 4;
 }
 .replay-ludo-piece.stacked { width: 24px; height: 24px; font-size: 12px; box-shadow: 0 0 0 2px rgba(242,204,96,.7), 0 2px 5px rgba(0,0,0,.5); }
+
+/* ===================================================================
+   人机对战入口（2026-12-03）
+   =================================================================== */
+.bot-row { margin-top: 4px; }
+.bot-level-label { margin: 10px 0 5px; }
+.bot-level-select {
+  width: 100%;
+  padding: 9px 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.bot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0 auto 14px;
+  font-size: 13px;
+  color: #9aa4af;
+}
+.bot-bar label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.bot-bar input[type="checkbox"] { width: 15px; height: 15px; accent-color: #2ea043; }
+.bot-bar select {
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #c9d1d9;
+  font-size: 12.5px;
+}
+.bot-bar select:focus-visible { outline: 2px solid rgba(88, 166, 255, 0.75); }

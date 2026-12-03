@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 联机 UNO</title>
-  <link rel="stylesheet" href="style.css?v=20261203r">
-  <script src="settings.js?v=20261203r"></script>
+  <link rel="stylesheet" href="style.css?v=20261203s">
+  <script src="settings.js?v=20261203s"></script>
 </head>
 <body>
   <div class="app uno-app">
@@ -22,6 +22,16 @@
           <button type="button" class="role-btn active" data-role="play">加入对局</button>
           <button type="button" class="role-btn" data-role="spectate">仅观战</button>
         </div>
+        <label class="check-row bot-row">
+          <input id="vsBot" type="checkbox">
+          <span>人机对战（电脑陪练，按下面难度匹配实力）</span>
+        </label>
+        <label class="field-label bot-level-label" for="botLevel">电脑难度</label>
+        <select id="botLevel" class="field-input bot-level-select">
+          <option value="easy">轻松拿捏 · 热身与练习</option>
+          <option value="normal" selected>旗鼓相当 · 认真才有胜算</option>
+          <option value="hard">无法反制 · 深层搜索与算杀</option>
+        </select>
         <label class="check-row">
           <input id="publicRoom" type="checkbox" checked>
           <span>公开房间（显示在首页房间列表；取消后只能凭房间号或邀请链接进入）</span>
@@ -181,12 +191,13 @@
     </div>
   </div>
 
-  <script src="boot-check.js?v=20261203r"></script>
-  <script src="scoreboard.js?v=20261203r"></script>
-  <script src="guide.js?v=20261203r"></script>
-  <script src="nav.js?v=20261203r"></script>
-  <script src="sound.js?v=20261203r"></script>
-  <script src="room-ui.js?v=20261203r"></script>
-  <script src="uno.js?v=20261203r"></script>
+  <script src="boot-check.js?v=20261203s"></script>
+  <script src="scoreboard.js?v=20261203s"></script>
+  <script src="guide.js?v=20261203s"></script>
+  <script src="nav.js?v=20261203s"></script>
+  <script src="sound.js?v=20261203s"></script>
+  <script src="ai-core.js?v=20261203s"></script>
+  <script src="room-ui.js?v=20261203s"></script>
+  <script src="uno.js?v=20261203s"></script>
 </body>
 </html>

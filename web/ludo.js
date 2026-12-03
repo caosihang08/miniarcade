@@ -1,3 +1,12 @@
+const vsBotEl = document.getElementById("vsBot");
+const botLevelEl = document.getElementById("botLevel");
+if (window.MiniArcadeAI && vsBotEl) {
+  const saved = MiniArcadeAI.botConfig("ludo");
+  vsBotEl.checked = saved.enabled;
+  botLevelEl.value = saved.level;
+}
+function syncBotLevel() { if (botLevelEl) botLevelEl.disabled = !vsBotEl.checked; }
+if (vsBotEl) { vsBotEl.addEventListener("change", syncBotLevel); syncBotLevel(); }
 // ===== 老北京飞行棋前端 =====
 // 棋盘几何由服务端 /api/ludo/rules 下发，保证与规则判定共用同一份坐标。
 // 所有判定由 DO 完成，这里只负责展示与交互。
@@ -613,7 +622,10 @@ async function requireLogin() {
 
 el("createBtn").addEventListener("click", async () => {
   if (!nameInput.value.trim()) return;
-  const res = await fetch("/api/room/new?game=ludo" + (publicRoom.checked ? "" : "&private=1"));
+    const botLevel = vsBotEl && vsBotEl.checked ? botLevelEl.value : "";
+  if (botLevel && window.MiniArcadeAI) MiniArcadeAI.setBotConfig("ludo", { enabled: true, level: botLevel });
+  const botPart = botLevel ? "&bot=" + encodeURIComponent(botLevel) : "";
+  const res = await fetch("/api/room/new?game=ludo" + (publicRoom.checked ? "" : "&private=1") + botPart);
   const data = await res.json();
   if (!data.room) { lobbyMsg.textContent = data.error || "建房失败"; return; }
   lobbyMsg.textContent = "";

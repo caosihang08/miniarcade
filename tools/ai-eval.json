@@ -1,0 +1,112 @@
+{
+  "at": "2026-12-03T11:59:10.858Z",
+  "matrix": {
+    "gomoku": {
+      "normal>easy": {
+        "games": 6,
+        "wins": 5,
+        "draws": 1,
+        "rate": 0.833
+      },
+      "hard>easy": {
+        "games": 6,
+        "wins": 6,
+        "draws": 0,
+        "rate": 1
+      },
+      "hard>normal": {
+        "games": 6,
+        "wins": 6,
+        "draws": 0,
+        "rate": 1
+      }
+    },
+    "uno": {
+      "normal>easy": {
+        "games": 60,
+        "wins": 35,
+        "draws": 0,
+        "rate": 0.583
+      },
+      "hard>easy": {
+        "games": 60,
+        "wins": 31,
+        "draws": 0,
+        "rate": 0.517
+      },
+      "hard>normal": {
+        "games": 60,
+        "wins": 34,
+        "draws": 0,
+        "rate": 0.567
+      }
+    },
+    "ludo": {
+      "normal>easy": {
+        "games": 6,
+        "wins": 5,
+        "draws": 0,
+        "rate": 0.833
+      },
+      "hard>easy": {
+        "games": 6,
+        "wins": 4,
+        "draws": 0,
+        "rate": 0.667
+      },
+      "hard>normal": {
+        "games": 6,
+        "wins": 6,
+        "draws": 0,
+        "rate": 1
+      }
+    }
+  },
+  "tuning": {
+    "d4-b12000": {
+      "depth": 4,
+      "budget": 12000,
+      "width": 16,
+      "noise": 0.05,
+      "games": 4,
+      "wins": 4,
+      "draws": 0,
+      "rate": 1,
+      "msPerGame": 1148
+    },
+    "d3-b6000": {
+      "depth": 3,
+      "budget": 6000,
+      "width": 16,
+      "noise": 0.02,
+      "games": 4,
+      "wins": 1,
+      "draws": 2,
+      "rate": 0.25,
+      "msPerGame": 5892
+    },
+    "d4-b6000": {
+      "depth": 4,
+      "budget": 6000,
+      "width": 12,
+      "noise": 0.08,
+      "games": 4,
+      "wins": 4,
+      "draws": 0,
+      "rate": 1,
+      "msPerGame": 921
+    }
+  },
+  "tuned": {
+    "key": "d4-b6000",
+    "depth": 4,
+    "budget": 6000,
+    "width": 12,
+    "noise": 0.08,
+    "games": 4,
+    "wins": 4,
+    "draws": 0,
+    "rate": 1,
+    "msPerGame": 921
+  }
+}

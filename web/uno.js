@@ -1,3 +1,12 @@
+const vsBotEl = document.getElementById("vsBot");
+const botLevelEl = document.getElementById("botLevel");
+if (window.MiniArcadeAI && vsBotEl) {
+  const saved = MiniArcadeAI.botConfig("uno");
+  vsBotEl.checked = saved.enabled;
+  botLevelEl.value = saved.level;
+}
+function syncBotLevel() { if (botLevelEl) botLevelEl.disabled = !vsBotEl.checked; }
+if (vsBotEl) { vsBotEl.addEventListener("change", syncBotLevel); syncBotLevel(); }
 // ===== 联机 UNO 前端 =====
 const el = (id) => document.getElementById(id);
 
@@ -786,7 +795,10 @@ createBtn.addEventListener("click", async () => {
   createBtn.disabled = true;
   lobbyMsg.textContent = "正在分配房间号…";
   try {
-    const res = await fetch("/api/room/new?game=uno" + (isPublic ? "" : "&private=1"));
+      const botLevel = vsBotEl && vsBotEl.checked ? botLevelEl.value : "";
+  if (botLevel && window.MiniArcadeAI) MiniArcadeAI.setBotConfig("uno", { enabled: true, level: botLevel });
+  const botPart = botLevel ? (isPublic ? "?bot=" : "&bot=") + encodeURIComponent(botLevel) : "";
+  const res = await fetch("/api/room/new?game=uno" + (isPublic ? "" : "&private=1") + botPart);
     const data = await res.json();
     if (!data.room) throw new Error(data.error || "分配失败");
     lobbyMsg.textContent = "";
