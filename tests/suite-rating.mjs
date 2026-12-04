@@ -2,7 +2,7 @@
 import { check } from "./lib.mjs";
 import {
   gomokuDeltas, unoDeltas, unoStandings, unoCardPoints,
-  kFactor, clampRating
+  kFactor, clampRating, botVirtualRating, botGameFactor, settleWithBots
 } from "../worker/rating.js";
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
@@ -138,6 +138,28 @@ export default async function run() {
   // ===== 边界 =====
   check("单人局不结算", sum(unoDeltas({ ratings: [1000], games: [0], winnerIndex: 0 })) === 0);
   check("积分下限 100", clampRating(80) === 100 && clampRating(1000) === 1000);
+
+  // ===== 含人机的对局 =====
+  check("人机虚拟分按难度取值（不随对局变化）",
+    botVirtualRating("easy") === 900 && botVirtualRating("normal") === 1000
+    && botVirtualRating("hard") === 1100 && botVirtualRating("") === 1000,
+    `${botVirtualRating("easy")}/${botVirtualRating("normal")}/${botVirtualRating("hard")}`);
+  check("纯真人对局不衰减",
+    botGameFactor(2, 2) === 1 && botGameFactor(4, 4) === 1, `${botGameFactor(2, 2)}/${botGameFactor(4, 4)}`);
+  check("真人越少积分变动越小且有下限",
+    botGameFactor(1, 2) > botGameFactor(1, 4) && botGameFactor(1, 4) >= 0.4 && botGameFactor(0, 4) >= 0.4,
+    `${botGameFactor(1, 2)}/${botGameFactor(1, 4)}/${botGameFactor(0, 4)}`);
+
+  const mixed = settleWithBots([20, -20], [false, true], 1, 2);
+  check("人机参与计算但不落库（保留表现分）",
+    mixed.applied[1] === 0 && mixed.display[1] === -20
+    && mixed.applied[0] > 0 && mixed.applied[0] < 20,
+    `applied=${mixed.applied.join(",")} display=${mixed.display.join(",")}`);
+  const keepSign = settleWithBots([1, -1], [false, true], 1, 4);
+  check("衰减到 0 时仍保留胜负方向",
+    keepSign.applied[0] === 1 && keepSign.applied[1] === 0, keepSign.applied.join(","));
+  const pure = settleWithBots([18, -18], [false, false], 2, 2);
+  check("纯真人对局折算后不变", pure.applied[0] === 18 && pure.applied[1] === -18, pure.applied.join(","));
 
   // 随机不变量：零和、冠军最多、末位最少、全为整数
   let bad = 0;

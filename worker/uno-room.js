@@ -4,7 +4,7 @@
 import { RoomCore } from "./room-core.js";
 import {
   unoDeltas, unoStandings, unoCardPoints, gamesPlayed, clampRating,
-  BASE_RATING, RATING_FLOOR
+  BASE_RATING, RATING_FLOOR, botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots
 } from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import {
@@ -565,18 +565,17 @@ export class UnoRoom extends RoomCore {
     });
     const standings = unoStandings(players);
 
-    // 含电脑的牌局不计积分：电脑不进场，真人之间也无法保证零和（尤其电脑赢时）。
-    const hasBot = players.some((p) => isBotPid(p.pid));
-    const humanPlayers = hasBot ? [] : players.filter((p) => p.pid && !isBotPid(p.pid));
-    const humanStandings = humanPlayers.length >= 2 ? unoStandings(humanPlayers) : [];
+    // 人机没有账号、不进榜，但必须一起参与名次与表现分计算，
+    // 否则只剩真人时会出现"所有人都加分"或"所有人都减分"。
+    const humans = players.filter((p) => p.pid && !isBotPid(p.pid));
 
     // 读真人座位的当前积分与已赛局数（新手期分变动更大）
     const ratingMap = new Map();
     const gamesMap = new Map();
     const db = this.env.DB;
-    if (db && humanPlayers.length) {
+    if (db && humans.length) {
       try {
-        const ids = humanPlayers.map((p) => p.pid);
+        const ids = humans.map((p) => p.pid);
         const ph = ids.map(() => "?").join(",");
         const { results } = await db.prepare(
           `SELECT user_id, rating, wins, losses, draws FROM game_stats
@@ -590,24 +589,34 @@ export class UnoRoom extends RoomCore {
     }
 
     const deltaBySeat = new Map();
+    const displayBySeat = new Map();
     const beforeBySeat = new Map();
-    if (humanStandings.length >= 2) {
-      const ratings = humanStandings.map((p) => ratingMap.get(p.pid) ?? BASE_RATING);
-      const gameCounts = humanStandings.map((p) => gamesMap.get(p.pid) ?? 0);
-      const deltas = unoDeltas({ ratings, games: gameCounts, standings: humanStandings });
-      humanStandings.forEach((p, i) => {
-        deltaBySeat.set(p.seat, deltas[i] || 0);
-        beforeBySeat.set(p.seat, ratings[i]);
+    // 至少要有一个真人；全人机对局不算分（防刷分）
+    const rated = humans.length >= 1 && standings.length >= 2;
+    if (rated) {
+      const botFlags = standings.map((s) => isBotPid(s.pid));
+      const ratings = standings.map((s, i) => botFlags[i]
+        ? botVirtualRating(botLevelAt(state, s.seat))
+        : (ratingMap.get(s.pid) ?? BASE_RATING));
+      const gameCounts = standings.map((s, i) => botFlags[i]
+        ? BOT_VIRTUAL_GAMES
+        : (gamesMap.get(s.pid) ?? 0));
+      const deltas = unoDeltas({ ratings, games: gameCounts, standings });
+      const { applied, display } = settleWithBots(deltas, botFlags, humans.length, standings.length);
+      standings.forEach((s, i) => {
+        deltaBySeat.set(s.seat, applied[i] || 0);
+        displayBySeat.set(s.seat, display[i] || 0);
+        if (!botFlags[i]) beforeBySeat.set(s.seat, ratings[i]);
       });
     }
-    const rated = humanStandings.length >= 2;
 
     // 按名次排序后下发；uid 用于前端在最近对局里找到自己
     return standings
       .map((s) => {
+        const bot = isBotPid(s.pid);
         const has = deltaBySeat.has(s.seat);
         const before = beforeBySeat.get(s.seat);
-        const delta = has ? deltaBySeat.get(s.seat) : 0;
+        const delta = bot ? (displayBySeat.get(s.seat) || 0) : (has ? deltaBySeat.get(s.seat) : 0);
         return {
           seat: s.seat,
           name: s.name,
@@ -627,11 +636,11 @@ export class UnoRoom extends RoomCore {
           efficiency: s.efficiency,
           discipline: s.discipline,
           merit: s.merit,
-          isBot: isBotPid(s.pid),
-          rated: has && rated,
-          ratingBefore: has ? before : null,
+          isBot: bot,
+          rated: !bot && has && rated,
+          ratingBefore: before === undefined ? null : before,
           delta,
-          ratingAfter: has ? Math.max(RATING_FLOOR, before + delta) : null
+          ratingAfter: before === undefined ? null : Math.max(RATING_FLOOR, before + delta)
         };
       })
       .sort((a, b) => a.rank - b.rank);
@@ -644,6 +653,12 @@ export class UnoRoom extends RoomCore {
     if (seats.length === 0) return;
 
     await this.clearLive(state);
+    // 全是人机的对局：不计积分、不写战绩、不留对局记录
+    const humanSeats = seats.filter((n) => {
+      const s = state.seats[String(n)];
+      return s && s.pid && !isBotPid(s.pid);
+    });
+    if (!humanSeats.length) return;
     const now = Date.now();
     const scoreboard = Array.isArray(state.scoreboard) ? state.scoreboard : [];
     const deltaBySeat = new Map(scoreboard.map((r) => [r.seat, r.delta || 0]));

@@ -517,6 +517,17 @@ function handleMessage(data) {
   }
 }
 
+// 背景音乐跟着对局阶段走：重连、晚进房、再来一局都能自动接上
+function syncBgm() {
+  const S = window.MiniArcadeSound;
+  if (!S || !S.bgmStart) return;
+  if (phase === "playing") {
+    if (!S.bgmPlaying()) S.bgmStart("ludo");
+  } else if (S.bgmPlaying()) {
+    S.bgmStop();
+  }
+}
+
 function applyState(s) {
   const wasPlaying = phase === "playing";
   mySeat = s.you;
@@ -547,6 +558,7 @@ function applyState(s) {
   renderPieces();
   renderTurn();
   renderFleet();
+  syncBgm();
   if (seatPanel && !seatPanel.classList.contains("hidden")) renderSeatPanel();
   if (phase === "playing" && !wasPlaying && window.MiniArcadeGuide) {
     MiniArcadeGuide.hintOnce("ludo", "dice", "掷出 6 才能派一位大运从校门出发；同色格跳 4 格，专属站台开 12 格。");
@@ -652,7 +664,9 @@ function renderScoreboard() {
     main.append(name, sub);
     const delta = document.createElement("span");
     delta.className = "score-delta " + (r.delta > 0 ? "up" : r.delta < 0 ? "down" : "");
-    delta.textContent = (r.delta > 0 ? "+" : "") + (r.delta || 0);
+    // 人机没有账号：只展示这一局的表现分，不产生实际加减分
+    delta.textContent = (r.isBot ? "表现 " : "") + (r.delta > 0 ? "+" : "") + (r.delta || 0);
+    if (r.isBot) delta.title = "电脑没有账号，只参与名次计算，不计入积分";
     row.append(rank, main, delta);
     scoreRows.appendChild(row);
   });

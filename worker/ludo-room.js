@@ -6,7 +6,10 @@ import {
   TRACK, STARTS, ENTRIES, LANES, BASES, CENTER, TRUCK_CELLS, FACTIONS,
   stepPiece, coordFor, sameCell, clonePos, progressOf, boardInfo
 } from "./ludo-rules.js";
-import { ludoDeltas, gamesPlayed, clampRating, BASE_RATING } from "./rating.js";
+import {
+  ludoDeltas, gamesPlayed, clampRating, BASE_RATING,
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots
+} from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import {
   ai, botLevelAt,
@@ -410,13 +413,19 @@ export class LudoRoom extends RoomCore {
     const order = [winnerSeat, ...rest];
     state.ranks = order;
 
-    // 含电脑的对局不计积分：电脑不进场，真人之间也无法保证零和（尤其电脑夺冠时）
-    const hasBot = seats.some((seat) => isBotPid(state.seats[String(seat)]?.pid || ""));
-    const humans = hasBot ? [] : order.filter((seat) => !isBotPid(state.seats[String(seat)]?.pid || ""));
+    // 人机没有账号、不进榜，但必须一起参与名次计算：
+    // 人机用固定虚拟分（按难度），只有真人才会落库；全人机对局不算分。
+    const botFlags = order.map((seat) => isBotPid(state.seats[String(seat)]?.pid || ""));
+    const humans = order.filter((_, i) => !botFlags[i]);
     const ratings = [];
     const games = [];
-    for (const seat of humans) {
-      const pid = state.seats[String(seat)]?.pid || "";
+    for (let i = 0; i < order.length; i++) {
+      if (botFlags[i]) {
+        ratings.push(botVirtualRating(botLevelAt(state, order[i])));
+        games.push(BOT_VIRTUAL_GAMES);
+        continue;
+      }
+      const pid = state.seats[String(order[i])]?.pid || "";
       try {
         const row = await this.env.DB.prepare(
           "SELECT rating, wins, losses, draws FROM game_stats WHERE game = 'ludo' AND user_id = ?"
@@ -428,19 +437,27 @@ export class LudoRoom extends RoomCore {
         games.push(0);
       }
     }
-    const humanRanks = humans.map((_, i) => i + 1);
-    const deltas = humans.length >= 2
-      ? ludoDeltas({ ratings, games, ranks: humanRanks })
-      : new Array(humans.length).fill(0);
-    const deltaBySeat = new Map(humans.map((seat, i) => [seat, deltas[i] || 0]));
+    const ranks = order.map((_, i) => i + 1);
+    const rated = humans.length >= 1 && order.length >= 2;
+    const applied = [];
+    const display = [];
+    if (rated) {
+      const deltas = ludoDeltas({ ratings, games, ranks });
+      const settled = settleWithBots(deltas, botFlags, humans.length, order.length);
+      applied.push(...settled.applied);
+      display.push(...settled.display);
+    } else {
+      applied.push(...new Array(order.length).fill(0));
+      display.push(...new Array(order.length).fill(0));
+    }
 
     state.scoreboard = order.map((seat, i) => ({
       seat,
       name: state.seats[String(seat)]?.name || "玩家",
       rank: i + 1,
-      isBot: isBotPid(state.seats[String(seat)]?.pid || ""),
-      rated: humans.length >= 2 && deltaBySeat.has(seat),
-      delta: deltaBySeat.get(seat) || 0,
+      isBot: botFlags[i],
+      rated: rated && !botFlags[i],
+      delta: display[i] || 0,
       done: i === 0
     }));
 
@@ -459,6 +476,12 @@ export class LudoRoom extends RoomCore {
     const seats = this.seatedSeats(state);
     if (!seats.length) return;
     await this.clearLive(state);
+    // 全是人机的对局：不计积分、不写战绩、不留对局记录
+    const humanSeats = seats.filter((n) => {
+      const s = state.seats[String(n)];
+      return s && s.pid && !isBotPid(s.pid);
+    });
+    if (!humanSeats.length) return;
     const now = Date.now();
     const scoreboard = state.scoreboard || [];
     const deltaBySeat = new Map(scoreboard.map((r) => [r.seat, r.delta || 0]));

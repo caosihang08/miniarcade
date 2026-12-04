@@ -222,12 +222,18 @@ export default async function run() {
   check("地道语音走「录音文件 → 语音合成 → 合成音」三级兜底",
     soundSrc.includes('didao: "audio/didao.wav"') && soundSrc.includes("playFile(\"didao\"")
     && soundSrc.includes("speechSynthesis") && soundSrc.includes('arp(ctx, [523, 659, 523]'));
-  check("飞行棋背景音乐接入（循环 + 跟随设置音量）",
-    soundSrc.includes('ludo: "audio/ludo-bgm.m4a"') && soundSrc.includes("bgmStart")
+  check("飞行棋背景音乐接入（循环 + 跟随设置音量 + 多音源兜底）",
+    soundSrc.includes('"audio/ludo-bgm.m4a"') && soundSrc.includes("bgmStart")
     && soundSrc.includes("bgmStop") && soundSrc.includes("loop = true")
     && read("web/ludo.js").includes('bgmStart("ludo")') && read("web/ludo.js").includes("bgmStop()"));
+  check("背景音乐被自动播放策略拦截时会在下一次手势重试",
+    soundSrc.includes("onNextGesture") && soundSrc.includes("NotAllowedError")
+    && soundSrc.includes("bgmState") && read("web/ludo.js").includes("syncBgm"));
+  check("地道语音被拦截或解码失败时自动降级",
+    soundSrc.includes("fallbackOnce") && soundSrc.includes('addEventListener("error"'));
   check("地道语音文件与背景音乐文件已就位",
     fs.existsSync("web/audio/didao.wav") && fs.existsSync("web/audio/ludo-bgm.m4a")
+    && fs.existsSync("web/audio/ludo-bgm.mp3")
     && read("web/_headers").includes("/audio/*"));
   // 贴图：只给大面积元素（棋盘灰砖 / 地道门楼 / 首页背景 / UNO 牌面），棋子图标按钮仍是 SVG/CSS
   const imgFiles = ["board-brick.jpg", "ludo-gate.jpg", "home-bg.jpg",
@@ -321,6 +327,13 @@ export default async function run() {
     lbSql.includes("LIMIT 20") && lbSql.includes("NOT LIKE 'bot:%'")
     && read("worker/room-db.js").includes("isBotPid")
     && read("web/index.html").includes("前 20 名真人玩家"));
+  const ratingSrc = read("worker/rating.js");
+  check("含人机的对局：人机参与计算但不落库",
+    ratingSrc.includes("settleWithBots") && ratingSrc.includes("botVirtualRating")
+    && read("worker/game-room.js").includes("settleWithBots")
+    && read("worker/uno-room.js").includes("settleWithBots")
+    && read("worker/ludo-room.js").includes("settleWithBots")
+    && read("web/scoreboard.js").includes("表现分"));
   check("首页会校验观战入口并轮询排行榜",
     read("web/home.js").includes('"/api/room/check?room="')
     && read("web/home.js").includes("setInterval(() => { if (!document.hidden) loadLeaderboard(); }"));

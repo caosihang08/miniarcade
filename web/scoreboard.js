@@ -85,7 +85,10 @@ const MiniArcadeScoreboard = {
       delta.className = d >= 0 ? "score-plus" : "score-minus";
       delta.textContent = MiniArcadeScoreboard.signed(d);
       const after = document.createElement("span");
-      after.textContent = `${r.ratingAfter ?? r.ratingBefore ?? 1000} 分`;
+      // 人机没有账号：只展示这一局的表现分，不产生实际加减分
+      after.textContent = r.isBot
+        ? "表现分 · 不计分"
+        : `${r.ratingAfter ?? r.ratingBefore ?? 1000} 分`;
       deltaBox.append(delta, after);
 
       row.append(rank, main, deltaBox);

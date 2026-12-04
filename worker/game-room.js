@@ -2,7 +2,7 @@
 // 负责：显式阶段状态机、座位（绑稳定 playerId）、断线重连、
 //       落子校验、胜负/平局判定、战绩写入、消息广播
 import { RoomCore } from "./room-core.js";
-import { gomokuDeltas, gamesPlayed, clampRating } from "./rating.js";
+import { gomokuDeltas, gamesPlayed, clampRating, BASE_RATING, botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots } from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import {
   ai, botLevelAt,
@@ -487,17 +487,24 @@ export class GameRoom extends RoomCore {
 
     const seated = [1, 2].map(n => seats[String(n)])
       .filter(s => s && s.pid && !isBotPid(s.pid));
-    // 含电脑的对局不计积分：两侧都必须是真人（与 UNO / 飞行棋一致）
-    const bothSides = [1, 2].every(n => {
-      const s = seats[String(n)];
-      return s && s.pid && !isBotPid(s.pid);
-    });
+    // 全是人机的对局：不计积分、不写战绩、不留棋谱（防止无限刷人机）
     if (seated.length === 0) return;
     await this.clearLive(state);
 
-    // 读当前积分（没有记录按 1000 起算）
-    const ratings = { 1: 1000, 2: 1000 };
-    const gamesCount = { 1: 0, 2: 0 };
+    // 两侧都参与计算：真人取库里积分，人机取固定虚拟分（按难度），但只有真人会落库
+    const side = [1, 2].map((n) => {
+      const s = seats[String(n)];
+      const bot = !!(s && s.pid && isBotPid(s.pid));
+      return {
+        num: n,
+        s,
+        bot,
+        rating: bot ? botVirtualRating(botLevelAt(state, n)) : BASE_RATING,
+        games: bot ? BOT_VIRTUAL_GAMES : 0
+      };
+    });
+
+    // 读真人座位的当前积分与已赛局数（没有记录按 1000 起算）
     try {
       const ids = seated.map(s => s.pid);
       const ph = ids.map(() => "?").join(",");
@@ -507,32 +514,37 @@ export class GameRoom extends RoomCore {
       ).bind(...ids).all();
       for (const r of results || []) {
         const games = gamesPlayed(r);
-        if (black && r.user_id === black.pid) { ratings[1] = r.rating ?? 1000; gamesCount[1] = games; }
-        if (white && r.user_id === white.pid) { ratings[2] = r.rating ?? 1000; gamesCount[2] = games; }
+        for (const p of side) {
+          if (!p.bot && p.s && p.s.pid === r.user_id) {
+            p.rating = r.rating ?? BASE_RATING;
+            p.games = games;
+          }
+        }
       }
     } catch (e) { /* 读失败就按初始分算，不影响战绩写入 */ }
 
     // 积分：胜 1 / 平 0.5 / 负 0，K 值随对局数衰减，赢负至少 ±1
     // 注意 winner === 0 表示平局（handleMove 传 0），必须走 0.5 分支
-    let delta = 0;
-    if (bothSides) {
+    const seatReady = side.every(p => p.s && p.s.pid);
+    let applied = [0, 0];
+    if (seatReady) {
       const score1 = winner === 1 ? 1 : winner === 2 ? 0 : 0.5;
-      const [d1] = gomokuDeltas({
-        rating1: ratings[1], rating2: ratings[2],
-        score1, games1: gamesCount[1], games2: gamesCount[2]
+      const [d1, d2] = gomokuDeltas({
+        rating1: side[0].rating, rating2: side[1].rating,
+        score1, games1: side[0].games, games2: side[1].games
       });
-      delta = d1;
+      applied = settleWithBots([d1, d2], [side[0].bot, side[1].bot], seated.length, 2).applied;
     }
 
     const statements = [];
-    for (const num of [1, 2]) {
-      const s = seats[String(num)];
-      if (!s || !s.pid || isBotPid(s.pid)) continue;
+    for (const p of side) {
+      const s = p.s;
+      if (!s || !s.pid || p.bot) continue;
+      const num = p.num;
       const win = winner === num ? 1 : 0;
       const loss = winner !== 0 && winner !== num ? 1 : 0;
       const draw = isDraw ? 1 : 0;
-      // 黑方的增减量记为 delta，白方取反（平局时 delta 已按 0.5 分算好）
-      const d = bothSides ? (num === 1 ? delta : -delta) : 0;
+      const d = applied[num - 1];
       statements.push(
         db.prepare(
           `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, updated_at)
@@ -544,7 +556,7 @@ export class GameRoom extends RoomCore {
              draws = draws + excluded.draws,
              rating = MAX(100, rating + ?),
              updated_at = excluded.updated_at`
-        ).bind(s.pid, s.name, win, loss, draw, clampRating(1000 + d), now, d)
+        ).bind(s.pid, s.name, win, loss, draw, clampRating(BASE_RATING + d), now, d)
       );
     }
 

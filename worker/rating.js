@@ -270,3 +270,54 @@ export function ludoDeltas({ ratings = [], games = [], ranks = [] } = {}) {
 export function clampRating(rating) {
   return Math.max(RATING_FLOOR, Math.round(rating));
 }
+
+// ===== 含人机的对局 =====
+// 人机没有账号、不进排行榜，但必须参与名次与表现分计算：
+//  1. 全是人机的对局：不计算积分，也不写任何战绩（防止刷人机）
+//  2. 人机用固定的"虚拟分"按难度取值，不随对局变化 → 反复刷同一台电脑不会越刷越高
+//  3. 真人占比越低，积分变动越小 → 人机越多，刷分收益越低
+//  4. 算完后只给真人落库；人机的变动只作为"表现分"展示，不产生实际加减
+
+export const BOT_VIRTUAL_RATING = { easy: 900, normal: 1000, hard: 1100 };
+// 人机按老手的 K 值（16）参与，避免新手被人机一把打穿
+export const BOT_VIRTUAL_GAMES = 30;
+
+export function botVirtualRating(level) {
+  return BOT_VIRTUAL_RATING[String(level || "").toLowerCase()] ?? BASE_RATING;
+}
+
+/** 真人占比 → 积分变动系数：纯真人 1；1 真人 + 1 人机 0.7；1 真人 + 3 人机 0.55；下限 0.4 */
+export function botGameFactor(humans, total) {
+  if (!total || humans >= total) return 1;
+  const ratio = Math.max(0, humans) / total;
+  return Math.max(0.4, Math.min(1, 0.4 + 0.6 * ratio));
+}
+
+/**
+ * 把"全员（含人机）"算出的变动折算成最终结果。
+ * @param {number[]} deltas 与参与者一一对应的原始变动
+ * @param {boolean[]} isBot  参与者是否人机
+ * @param {number} humans    真人数量
+ * @param {number} total     参与者总数
+ * @returns {{ applied: number[], display: number[], factor: number }}
+ *   applied：只对真人生效（人机恒为 0，不落库）
+ *   display：结算展示用，真人显示折算后的值，人机显示原始表现分
+ */
+export function settleWithBots(deltas, isBot, humans, total) {
+  const factor = botGameFactor(humans, total);
+  const applied = [];
+  const display = [];
+  deltas.forEach((d, i) => {
+    const raw = Number(d) || 0;
+    if (isBot[i]) {
+      applied.push(0);
+      display.push(Math.round(raw));
+      return;
+    }
+    let v = Math.round(raw * factor);
+    if (v === 0 && raw !== 0) v = raw > 0 ? 1 : -1;   // 保留方向：赢至少 +1、输至少 -1
+    applied.push(v);
+    display.push(v);
+  });
+  return { applied, display, factor };
+}
