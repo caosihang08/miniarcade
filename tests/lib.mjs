@@ -80,7 +80,7 @@ export async function register(username, displayName = "测试", password = "Tes
 
 // 建一个房间号（需已登录）
 export async function createRoom(cookie) {
-  const r = await get("/api/room/new", { cookie });
+  const r = await post("/api/room/new", {}, { cookie });
   return r.data.room;
 }
 

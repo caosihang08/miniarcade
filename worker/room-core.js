@@ -460,11 +460,22 @@ export class RoomCore extends DurableObject {
   // ===== 房间号延迟回收 =====
   // 有人断开时无条件安排一次回收检查；alarm 里既清过期座位，也决定是否回收房间号
   async scheduleReclaim() {
-    await this.ctx.storage.setAlarm(Date.now() + this.cfg().graceMs + 5000);
+    await this.armAlarmAt(Date.now() + this.cfg().graceMs + 5000);
+  }
+
+  // 一个 DO 同时只能有一个 alarm：只把时间往前提，不覆盖更早的排程
+  async armAlarmAt(t) {
+    const cur = await this.ctx.storage.getAlarm();
+    if (cur == null || t < cur) await this.ctx.storage.setAlarm(t);
   }
 
   async alarm() {
-    const state = await this.getState();
+    let state = await this.getState();
+
+    // 子类可在这里补做被中断的收尾（例如结算重试）；返回 true 表示状态已变，需要重新读取
+    if (typeof this.onAlarm === "function" && await this.onAlarm(state)) {
+      state = await this.getState();
+    }
 
     // 关键：alarm 除了回收房间，还必须清理过期座位，
     // 否则"对手掉线、自己留在房间"的人会永远卡在等待

@@ -54,7 +54,11 @@ async function handleRequest(request, env) {
   if (socialResponse) return socialResponse;
 
   // 分配新房间号：写入 D1 rooms 表，主键冲突则重试
+  // 只接受 POST：GET 会改状态，而 SameSite=Lax 允许跨站顶层 GET 导航带 Cookie（CSRF）
   if (pathname === "/api/room/new") {
+    if (request.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
+    }
     const host = await getCurrentUser(request, env);
     if (!host) return new Response("请先登录", { status: 401 });
     // 兜底：清理 24 小时无活跃的孤儿房间号

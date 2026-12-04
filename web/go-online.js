@@ -816,7 +816,7 @@ createBtn.addEventListener("click", async () => {
   createBtn.disabled = true;
   lobbyMsg.textContent = "正在分配房间号…";
   try {
-    const res = await fetch("/api/room/new?game=go" + (isPublic ? "" : "&private=1"));
+    const res = await fetch("/api/room/new?game=go" + (isPublic ? "" : "&private=1"), { method: "POST" });
     const data = await res.json();
     if (!data.room) throw new Error(data.error || "分配失败");
     lobbyMsg.textContent = "";

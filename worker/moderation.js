@@ -54,6 +54,23 @@ function normalize(raw) {
     .trim();
 }
 
+// 只用于匹配：NFKC 把全角字母数字与标点折成半角（ｈｔｔｐｓ → https、１３８ → 138），
+// 堵住"全角绕过关键词"。输出仍用原文，避免把中文全角标点（，！？）改成半角。
+function foldForMatch(text) {
+  return text.normalize("NFKC").toLowerCase();
+}
+
+// 打码用的模式：ASCII 字符同时匹配半角与全角形式（傻b / 傻ｂ / 傻B 都要能打码）
+function flexPattern(word) {
+  return [...word].map((ch) => {
+    const code = ch.codePointAt(0);
+    if (code >= 0x21 && code <= 0x7e) {
+      return `[${escapeReg(ch)}${escapeReg(String.fromCharCode(code + 0xfee0))}]`;
+    }
+    return escapeReg(ch);
+  }).join("");
+}
+
 function maskWord(word) {
   const chars = [...word];
   if (chars.length <= 1) return "*";
@@ -70,17 +87,17 @@ export function screenMessage(raw) {
   if (!text) return { ok: false, reason: "写点什么再发吧" };
   if ([...text].length > MAX_LEN) return { ok: false, reason: `留言最多 ${MAX_LEN} 字` };
 
-  if (LINK_PATTERNS.some((re) => re.test(text))) {
+  const folded = foldForMatch(text);
+  if (LINK_PATTERNS.some((re) => re.test(folded))) {
     return { ok: false, reason: "留言里不能带链接或网址" };
   }
-  if (CONTACT_PATTERNS.some((re) => re.test(text))) {
+  if (CONTACT_PATTERNS.some((re) => re.test(folded))) {
     return { ok: false, reason: "留言里不能留联系方式" };
   }
-  const lower = text.toLowerCase();
-  if (AD_WORDS.some((w) => lower.includes(w.toLowerCase()))) {
+  if (AD_WORDS.some((w) => folded.includes(w.toLowerCase()))) {
     return { ok: false, reason: "请不要发布广告或推广内容" };
   }
-  if (BLOCK_WORDS.some((w) => lower.includes(w))) {
+  if (BLOCK_WORDS.some((w) => folded.includes(w))) {
     return { ok: false, reason: "这条内容不太合适，换个说法吧" };
   }
 
@@ -88,10 +105,10 @@ export function screenMessage(raw) {
   let cleaned = text;
   let masked = false;
   for (const w of MILD_WORDS) {
-    if (cleaned.toLowerCase().includes(w)) {
-      cleaned = cleaned.replace(new RegExp(escapeReg(w), "gi"), maskWord(w));
-      masked = true;
-    }
+    if (!folded.includes(w)) continue;
+    const next = cleaned.replace(new RegExp(flexPattern(w), "gi"), maskWord(w));
+    if (next !== cleaned) masked = true;
+    cleaned = next;
   }
 
   return { ok: true, text: cleaned, masked };

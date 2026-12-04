@@ -1,5 +1,5 @@
 {
-  "version": "20261205b",
+  "version": "20261205c",
   "note": "带 ?v= 的资源清单与内容指纹。改了 web/ 下任何 JS / CSS / 图片 / 音频后必须运行 node tools/bump-version.mjs <新版本号>，否则 tests/suite-ui.mjs 会失败。",
   "files": {
     "ai-core.js": "a62e8e662319335bd81615b1a6ee213e",
@@ -13,10 +13,10 @@
     "game.js": "453e5a264371b25991f9e07b299076c3",
     "go-board.js": "99397787c1448c222ccff9ed175dc298",
     "go-core.js": "88bd4b2dd1eb5de94e26e78087215ee8",
-    "go-online.js": "02068c7964a41806ec779e5ffbe0b5f4",
+    "go-online.js": "588c5ca25b767b3a86b0e90d60339036",
     "go.js": "013a6a65a6f36d9f162c2c70ae1a5c4c",
-    "guide.js": "39a9ca3029ff6366038fc63f2f3fe5ce",
-    "home.js": "dd025156ed53ae85dae71c8314f28311",
+    "guide.js": "a26e11aafa491e0b0001472032863f9d",
+    "home.js": "35db0c00b30e108230ff4f9ec92fc7f0",
     "img/board-brick.jpg": "b41e5dbd300608f5a2ccdb7a0fa195dd",
     "img/card-face-b.jpg": "1e08afb22f85bb62e641d851268a8b4d",
     "img/card-face-g.jpg": "94b6efadafeb9422741470bd9ecb5f2e",
@@ -28,16 +28,16 @@
     "img/ludo-gate.jpg": "d74276bb188dd5305def118756e9082f",
     "img/uno-felt.jpg": "c25f9a7eedab29ef4ac1c46ae3d4ca24",
     "ludo-board.js": "6b605074951c9e681b43a7827765cdbf",
-    "ludo.js": "da0963878c422e6c251cb50f53948d29",
-    "multiplayer.js": "04aa82f99f5b6e8c88b5ac9b3af5a7f2",
+    "ludo.js": "29dd3fa580db6aef6b404a29d8baa233",
+    "multiplayer.js": "5df84e159bc5b071677e7905a05f58e4",
     "nav.js": "ab388a89137e5a1f759801cfcae66790",
     "profile.js": "b968b81d8ed86cd0b3e1d0c8a63cc024",
     "replay.js": "5de5a03ae41f40d3cac79bb59a8cfeb1",
     "room-ui.js": "1f8bf003154989ab764462c493f435ee",
     "scoreboard.js": "f07beb7416307b3554f5b6ffca826ab8",
-    "settings.js": "847d7a4c67247387e83d78cd26384c3c",
-    "sound.js": "925341c829b4116085638b1d18398e8a",
-    "style.css": "ed4721a6de96f077499ad7ce625425d8",
-    "uno.js": "ccbb2c7138efe5d5812d01842c730672"
+    "settings.js": "06f0944530e72aad7e9692b124bbf930",
+    "sound.js": "4d368e593806ff42f61957f0f48dcac3",
+    "style.css": "eb60378af3c5dbd85a7ff60bf5ee7b76",
+    "uno.js": "b7193d9c3a05cb0cdf15dfc4e85e4087"
   }
 }

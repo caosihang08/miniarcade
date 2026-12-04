@@ -1,5 +1,5 @@
 // UNO：发牌、轮次、出牌合法性、整局跑通、积分与记录
-import { check, register, get, connect, last, wait, unique, closeAll, BASE } from "./lib.mjs";
+import { check, register, get, post, connect, last, wait, unique, closeAll, BASE } from "./lib.mjs";
 
 function playable(card, top, color) {
   if (!card) return false;
@@ -46,7 +46,7 @@ export default async function run() {
   const B = await register(unique("unB"), "UNO乙");
   check("两个 UNO 账号就绪", A.status === 200 && B.status === 200);
 
-  const roomRes = await get("/api/room/new?game=uno", { cookie: A.cookie });
+  const roomRes = await post("/api/room/new?game=uno", {}, { cookie: A.cookie });
   const room = roomRes.data.room;
   check("分配到的房间属于 UNO", /^\d{6}$/.test(room || "") && roomRes.data.game === "uno", String(room));
 

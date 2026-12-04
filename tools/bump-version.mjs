@@ -52,8 +52,17 @@ export function immutableFiles() {
   for (const r of rules) {
     if (!r.headers.some((h) => /immutable/i.test(h))) continue;
     if (noCache.has(r.route)) continue;
-    if (r.route === "/*.css") {
-      for (const f of fs.readdirSync(WEB)) if (f.endsWith(".css")) files.add(f);
+    const byExt = r.route.match(/^\/\*(\.[A-Za-z0-9]+)$/);   // "/*.css"
+    const byDir = r.route.match(/^\/(.+)\/\*$/);              // "/img/*"、"/audio/*"
+    if (byExt) {
+      for (const f of fs.readdirSync(WEB)) if (f.endsWith(byExt[1])) files.add(f);
+    } else if (byDir) {
+      const dir = byDir[1];
+      const abs = path.join(WEB, dir);
+      if (!fs.existsSync(abs)) continue;
+      for (const f of fs.readdirSync(abs, { withFileTypes: true })) {
+        if (f.isFile()) files.add(`${dir}/${f.name}`);
+      }
     } else if (r.route.startsWith("/") && !r.route.includes("*")) {
       files.add(r.route.slice(1));
     } else {

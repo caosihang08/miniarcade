@@ -141,11 +141,29 @@ async function loadStats() {
   }
 }
 
-// 排行榜游戏切换
-document.querySelectorAll(".lb-tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".lb-tab").forEach((t) => t.classList.toggle("active", t === tab));
-    loadLeaderboard(tab.dataset.game);
+// 排行榜游戏切换：tablist 语义要同步 aria-selected / tabindex / 面板的 aria-labelledby，
+// 并支持左右方向键在页签间移动（键盘用户不必 Tab 穿过四个按钮）
+const lbTabs = [...document.querySelectorAll(".lb-tab")];
+const lbPanel = document.getElementById("leaderboard");
+function selectLbTab(tab) {
+  lbTabs.forEach((t) => {
+    const on = t === tab;
+    t.classList.toggle("active", on);
+    t.setAttribute("aria-selected", on ? "true" : "false");
+    t.tabIndex = on ? 0 : -1;
+  });
+  if (lbPanel && tab.id) lbPanel.setAttribute("aria-labelledby", tab.id);
+  loadLeaderboard(tab.dataset.game);
+}
+lbTabs.forEach((tab, i) => {
+  tab.addEventListener("click", () => selectLbTab(tab));
+  tab.addEventListener("keydown", (e) => {
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = lbTabs[(i + step + lbTabs.length) % lbTabs.length];
+    next.focus();
+    selectLbTab(next);
   });
 });
 

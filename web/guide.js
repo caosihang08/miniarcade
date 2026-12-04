@@ -778,7 +778,6 @@ const MiniArcadeGuide = (() => {
       tour.spot = null;
       tour.card = null;
     }
-    document.documentElement.classList.remove("guide-open");
   }
 
   function stopTour(markCurrentSeen) {
@@ -926,7 +925,6 @@ const MiniArcadeGuide = (() => {
     tour.root = root;
     tour.spot = spot;
     tour.card = card;
-    document.documentElement.classList.add("guide-open");
 
     window.addEventListener("resize", relayoutCurrent);
     window.addEventListener("scroll", relayoutCurrent, true);

@@ -436,24 +436,6 @@ const MiniArcadeSettings = (() => {
     return row;
   }
 
-  // 有些页面（首页、个人主页）历史上没引入 sound.js；这里做一次懒加载兜底，
-  // 保证“音效自检”在任何页面都可用。已加载的页面走同步路径，不破坏手势解锁。
-  let soundLoading = null;
-  function ensureSound() {
-    if (window.MiniArcadeSound) return Promise.resolve(window.MiniArcadeSound);
-    if (soundLoading) return soundLoading;
-    soundLoading = new Promise((resolve) => {
-      const self = [...document.scripts].find((s) => /settings\.js/.test(s.src || ""));
-      const qs = self && self.src.includes("?") ? self.src.slice(self.src.indexOf("?")) : "";
-      const tag = document.createElement("script");
-      tag.src = "sound.js" + qs;
-      tag.onload = () => resolve(window.MiniArcadeSound || null);
-      tag.onerror = () => resolve(null);
-      document.head.appendChild(tag);
-    });
-    return soundLoading;
-  }
-
   // 音效自检：显示真实 AudioContext 状态，并用兼容模式兜底发声
   function audioTestRow() {
     const row = h("div", "settings-row settings-row-stack");
@@ -481,28 +463,14 @@ const MiniArcadeSettings = (() => {
 
     const label = { running: "running（正常）", suspended: "suspended（被挂起）", closed: "closed", none: "未初始化" };
     const cur = window.MiniArcadeSound ? MiniArcadeSound.state() : null;
-    if (cur) {
-      status.textContent = `当前状态：${label[cur.state] || cur.state}${cur.unlocked ? " · 已解锁" : ""}`;
-    } else {
-      status.textContent = "当前状态：正在加载音效模块…";
-      ensureSound().then((snd) => {
-        if (!status.isConnected) return;
-        status.textContent = snd
-          ? "当前状态：已就绪，点「播放测试音」试试"
-          : "音效模块加载失败，请刷新页面后再试";
-      });
-    }
+    status.textContent = cur
+      ? `当前状态：${label[cur.state] || cur.state}${cur.unlocked ? " · 已解锁" : ""}`
+      : "当前状态：音效模块未加载，请刷新页面后再试";
 
     btn.addEventListener("click", async () => {
-      // 还没加载好：先加载，提示再点一次（保证下一次点击仍在手势同步栈里）
+      // 所有页面都直接引入了 sound.js，这里不会有"还在加载"的状态
       if (!window.MiniArcadeSound) {
-        status.textContent = "正在加载音效模块，请再点一次…";
-        ensureSound().then((snd) => {
-          if (!status.isConnected) return;
-          status.textContent = snd
-            ? "音效模块已加载，请再点一次「播放测试音」"
-            : "音效模块加载失败，请刷新页面后再试";
-        });
+        status.textContent = "音效模块未加载，请刷新页面后再试";
         return;
       }
       const r = await MiniArcadeSound.test();

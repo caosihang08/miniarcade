@@ -139,9 +139,11 @@ export default async function run() {
     && Object.values(last(a, "state").pieces).every((list) => list.every((p) => p.z === "base")),
     last(a, "state")?.phase);
 
-  // 轮流掷骰，直到甲掷出 6 并派出一枚大运
+  // 轮流掷骰，直到甲掷出 6 并派出一枚大运。
+  // 循环上限放宽到 400 次：每轮固定 55ms 节奏，机器繁忙时会有消息被服务端忽略，
+  // 160 次偶尔不够用（出现过一次全 base 的抖动），放宽后概率降到可忽略。
   let tookOff = false;
-  for (let i = 0; i < 160 && !tookOff; i++) {
+  for (let i = 0; i < 400 && !tookOff; i++) {
     const s = last(a, "state");
     if (!s || s.phase !== "playing") break;
     const atA = s.turn === 1;

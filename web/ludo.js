@@ -901,7 +901,7 @@ el("createBtn").addEventListener("click", async () => {
   if (!nameInput.value.trim()) return;
   const isPublic = !publicRoom || publicRoom.checked;
   if (window.MiniArcadeSettings) MiniArcadeSettings.set("autoPublic", isPublic);
-  const res = await fetch("/api/room/new?game=ludo" + (isPublic ? "" : "&private=1"));
+  const res = await fetch("/api/room/new?game=ludo" + (isPublic ? "" : "&private=1"), { method: "POST" });
   const data = await res.json();
   if (!data.room) { lobbyMsg.textContent = data.error || "建房失败"; return; }
   lobbyMsg.textContent = "";

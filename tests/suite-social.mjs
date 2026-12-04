@@ -76,11 +76,19 @@ export default async function run() {
   check("广告被拦下", ad.status === 400, JSON.stringify(ad.data));
   const contact = await post("/api/board/" + uidB, { content: "我微信 abc123" }, { cookie: A.cookie });
   check("联系方式被拦下", contact.status === 400, JSON.stringify(contact.data));
+  const fullLink = await post("/api/board/" + uidB, { content: "看 ｈｔｔｐｓ：／／ｘ．ｅｘａｍｐｌｅ" }, { cookie: A.cookie });
+  check("全角字符不能绕过链接拦截", fullLink.status === 400, JSON.stringify(fullLink.data));
+  const fullPhone = await post("/api/board/" + uidB, { content: "我手机 １３８００１３８０００" }, { cookie: A.cookie });
+  check("全角数字不能绕过联系方式拦截", fullPhone.status === 400, JSON.stringify(fullPhone.data));
 
   const mild = await post("/api/board/" + uidB, { content: "这局真他妈刺激" }, { cookie: A.cookie });
   check("轻度粗俗只打码不拦截",
     mild.status === 200 && mild.data.masked === true && !mild.data.message.content.includes("他妈"),
     JSON.stringify(mild.data.message || {}));
+  const fullMild = await post("/api/board/" + uidB, { content: "这局真傻ｂ" }, { cookie: C.cookie });
+  check("全角字母的轻度粗俗词也会被打码",
+    fullMild.status === 200 && fullMild.data.masked === true && !fullMild.data.message.content.includes("ｂ"),
+    JSON.stringify(fullMild.data.message || {}));
 
   const normal = await post("/api/board/" + uidB, { content: "下次一起下棋" }, { cookie: C.cookie });
   check("正常留言顺利发出", normal.status === 200 && normal.data.masked === false);

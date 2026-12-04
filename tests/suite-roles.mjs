@@ -1,5 +1,5 @@
 // 座位选择 / 房主转移 / 观战看手牌
-import { check, register, get, connect, last, wait, unique, closeAll } from "./lib.mjs";
+import { check, register, get, post, connect, last, wait, unique, closeAll } from "./lib.mjs";
 
 export default async function run() {
   console.log("\n[座位 / 房主 / 观战看牌]");
@@ -12,7 +12,7 @@ export default async function run() {
   const uidB = pb.data.profile.uid;
 
   // ===== 五子棋：观战身份、指定空位、房主转移 =====
-  const room = (await get("/api/room/new", { cookie: A.cookie })).data.room;
+  const room = (await post("/api/room/new", {}, { cookie: A.cookie })).data.room;
   const a = await connect(A.cookie, room, { mode: "play" });
   await wait(250);
   check("房主自动坐 1 号位", last(a, "welcome")?.player === 1, String(last(a, "welcome")?.player));
@@ -43,7 +43,7 @@ export default async function run() {
   await wait(200);
 
   // ===== 房主独自离开：房间解散 =====
-  const room2 = (await get("/api/room/new", { cookie: A.cookie })).data.room;
+  const room2 = (await post("/api/room/new", {}, { cookie: A.cookie })).data.room;
   const d = await connect(A.cookie, room2, { mode: "play" });
   await wait(250);
   d.send(JSON.stringify({ type: "leave" }));
@@ -53,7 +53,7 @@ export default async function run() {
   check("解散后房间号失效", gone.data.exists === false, JSON.stringify(gone.data));
 
   // ===== UNO：观战入座 / 看指定玩家手牌 =====
-  const uroom = (await get("/api/room/new?game=uno", { cookie: A.cookie })).data.room;
+  const uroom = (await post("/api/room/new?game=uno", {}, { cookie: A.cookie })).data.room;
   const ua = await connect(A.cookie, uroom, { mode: "play" });
   await wait(250);
   const ub = await connect(B.cookie, uroom, { mode: "play" });

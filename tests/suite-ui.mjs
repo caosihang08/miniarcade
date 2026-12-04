@@ -414,6 +414,15 @@ export default async function run() {
     read("web/home.js").includes('"/api/room/check?room="')
     && read("web/home.js").includes("setInterval(() => { if (!document.hidden) loadLeaderboard(); }"));
 
+  // 排行榜页签的无障碍语义：只有样式没有 aria 时，读屏软件会把四个按钮当普通按钮
+  const lbHtml = read("web/index.html");
+  check("排行榜页签有 aria-selected / aria-controls，面板是 tabpanel",
+    (lbHtml.match(/role="tab"/g) || []).length === 4
+    && (lbHtml.match(/aria-selected="/g) || []).length === 4
+    && lbHtml.includes('aria-controls="leaderboard"')
+    && lbHtml.includes('role="tabpanel"')
+    && read("web/home.js").includes('setAttribute("aria-selected"'));
+
   // 机器人互动：重开 + 快捷语回复表
   check("机器人有快捷语回复表与自动重开",
     read("worker/ai-bot.js").includes("REPLY_BY_TEXT")

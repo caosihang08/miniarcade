@@ -39,11 +39,13 @@
 /replay
   Cache-Control: no-cache
 
-# 音频与贴图：文件名不变但内容可能替换（用户换录音），所以不长缓存
+# 音频与贴图：现在所有引用都带 ?v= 版本号（style.css 的 url()、sound.js 的路径），
+# 换图/换录音必须跑 node tools/bump-version.mjs，所以可以放心 immutable。
+# 漏了 bump 时 suite-ui 的指纹断言会失败，不会漏到线上。
 /audio/*
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=31536000, immutable
 /img/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=31536000, immutable
 
 # 静态资源长缓存：页面里所有 <script>/<link> 引用都带 ?v= 版本号，改版即换 URL，
 # 所以可以放心 immutable（省掉重复访问时的 304 往返）。

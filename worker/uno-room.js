@@ -197,6 +197,7 @@ export class UnoRoom extends RoomCore {
     state.hands = {};
     state.perf = {};
     state.scoreboard = [];
+    state.settledAt = 0;
     for (const seat of this.seatedSeats(state)) {
       state.hands[String(seat)] = deck.splice(0, HAND_SIZE);
       state.perf[String(seat)] = this.emptyPerf();
@@ -298,7 +299,8 @@ export class UnoRoom extends RoomCore {
     state.hasDrawn = 0;
     state.lastAction = `${a.name} 打出 ${cardName(card)}${card.c === "w" ? ` → ${COLOR_NAME[state.currentColor]}` : ""}`;
 
-    // 抓到别人没喊 UNO 之前，先把上一个未喊的结算掉
+    // 别人出牌后，上一个"没喊 UNO"的窗口直接作废（不罚牌）：
+    // 抓到与否只在下一位出牌之前有效，这是既定设计
     if (state.unoPending && state.unoPending.seat !== seat) {
       state.unoPending = null;
     }
@@ -501,6 +503,7 @@ export class UnoRoom extends RoomCore {
     state.winner = 0;
     state.perf = {};
     state.scoreboard = [];
+    state.settledAt = 0;
     state.replay = null;
     state.lastAction = text;
   }
@@ -531,6 +534,7 @@ export class UnoRoom extends RoomCore {
         return;
       }
       cur.scoreboard = scoreboard;
+      cur.settledAt = Date.now();   // 结算表已落盘：alarm 不再重试，避免重复写战绩
       await this.setState(cur);
 
       this.broadcast({
@@ -545,10 +549,22 @@ export class UnoRoom extends RoomCore {
       await this.recordResult(cur, winnerSeat);
       await this.broadcastState(await this.getState());
     } catch (e) {
-      // 结算异常时允许下一次消息重试，避免房间永久卡在 finished
+      // 结算异常时排一次 alarm 重试：alarm 会检查"已结束但结算表还没落盘"并补做，
+      // 避免房间永久卡在 finished（DO 休眠后 setTimeout 不可靠，所以用 alarm）
       this._settling = false;
+      try { await this.armAlarmAt(Date.now() + 3000); } catch (e2) { /* 排不上就等下一条消息 */ }
       throw e;
     }
+  }
+
+  // alarm 钩子：finishGame 抛异常后房间会停在 finished 且没有结算表，这里补做一次。
+  // 只在 settledAt 还没写时重试，说明上一次失败在写结算表之前，recordResult 没执行过，不会重复写战绩。
+  async onAlarm(state) {
+    if (state.phase !== PHASE.FINISHED || state.settledAt) return false;
+    const winner = Number(state.winner || 0);
+    if (!winner) return false;
+    try { await this.finishGame(state, winner); } catch (e) { /* 仍然失败就等下一次 alarm */ }
+    return true;
   }
 
   // 汇总当局表现 → 名次 → 积分变动，产出可展示的结算表

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 小游戏合集</title>
-  <link rel="stylesheet" href="style.css?v=20261205b">
-  <script src="settings.js?v=20261205b"></script>
+  <link rel="stylesheet" href="style.css?v=20261205c">
+  <script src="settings.js?v=20261205c"></script>
 </head>
 <body class="home">
   <div class="app home-app">
@@ -130,14 +130,14 @@
     <section class="leaderboard-section">
       <h2 class="section-title">玩家排行榜</h2>
       <div class="lb-tabs" role="tablist">
-        <button class="lb-tab active" data-game="gomoku" role="tab">五子棋</button>
-        <button class="lb-tab" data-game="uno" role="tab">UNO</button>
-        <button class="lb-tab" data-game="ludo" role="tab">老北京飞行棋</button>
-        <button class="lb-tab" data-game="go" role="tab">围棋</button>
+        <button class="lb-tab active" id="lbTab-gomoku" data-game="gomoku" role="tab" aria-selected="true" aria-controls="leaderboard">五子棋</button>
+        <button class="lb-tab" id="lbTab-uno" data-game="uno" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">UNO</button>
+        <button class="lb-tab" id="lbTab-ludo" data-game="ludo" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">老北京飞行棋</button>
+        <button class="lb-tab" id="lbTab-go" data-game="go" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">围棋</button>
       </div>
       <p class="section-sub">按积分排序（Elo，初始 1000）· 每项只显示前 20 名真人玩家</p>
       <div id="siteStats" class="site-stats"></div>
-      <div id="leaderboard" class="leaderboard">
+      <div id="leaderboard" class="leaderboard" role="tabpanel" aria-labelledby="lbTab-gomoku" tabindex="0">
         <p class="lb-loading">加载中…</p>
       </div>
     </section>
@@ -146,9 +146,9 @@
       <span>MiniArcade · 从零开始的项目</span>
     </footer>
   </div>
-  <script src="guide.js?v=20261205b"></script>
-  <script src="nav.js?v=20261205b"></script>
-  <script src="sound.js?v=20261205b"></script>
-  <script src="home.js?v=20261205b"></script>
+  <script src="guide.js?v=20261205c"></script>
+  <script src="nav.js?v=20261205c"></script>
+  <script src="sound.js?v=20261205c"></script>
+  <script src="home.js?v=20261205c"></script>
 </body>
 </html>

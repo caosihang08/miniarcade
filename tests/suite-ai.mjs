@@ -1,5 +1,5 @@
 // 人机对战：决策单测 + 三种房间的真实 bot 链路
-import { check, register, get, connect, last, send, wait, unique, closeAll } from "./lib.mjs";
+import { check, register, get, post, connect, last, send, wait, unique, closeAll } from "./lib.mjs";
 import "../web/ai-core.js";
 
 const ai = globalThis.MiniArcadeAI;
@@ -17,7 +17,7 @@ async function waitFor(fn, ms = 5000, step = 100) {
 // 建房不再指定人机难度：进房后由房主在座位面板给空位「＋电脑」
 async function openBotRoom(game, level) {
   const user = await register(unique("ai"), "人机测试");
-  const r = await get(`/api/room/new?game=${game}&private=1`, { cookie: user.cookie });
+  const r = await post(`/api/room/new?game=${game}&private=1`, {}, { cookie: user.cookie });
   const ws = await connect(user.cookie, r.data.room);
   await wait(400);
   send(ws, { type: "addBot", seat: 2, level });
@@ -151,7 +151,7 @@ export default async function run() {
   {
     const host = await register(unique("aiH"), "房主");
     const guest = await register(unique("aiG"), "客人");
-    const r = await get("/api/room/new?game=ludo&private=1", { cookie: host.cookie });
+    const r = await post("/api/room/new?game=ludo&private=1", {}, { cookie: host.cookie });
     const room = r.data.room;
     const a = await connect(host.cookie, room);
     await wait(300);
@@ -178,7 +178,7 @@ export default async function run() {
       `${st?.phase} seated=${st?.seatedCount}`);
 
     // 五子棋：房主补一个电脑到 2 号位，应自动开局
-    const g = await get("/api/room/new?game=gomoku&private=1", { cookie: host.cookie });
+    const g = await post("/api/room/new?game=gomoku&private=1", {}, { cookie: host.cookie });
     const gw = await connect(host.cookie, g.data.room);
     await wait(300);
     gw.send(JSON.stringify({ type: "addBot", seat: 2, level: "hard" }));
@@ -244,7 +244,7 @@ export default async function run() {
   {
     const host = await register(unique("dh"), "解散房主");
     const guest = await register(unique("dg"), "解散客人");
-    const r = await get("/api/room/new?game=gomoku&private=1", { cookie: host.cookie });
+    const r = await post("/api/room/new?game=gomoku&private=1", {}, { cookie: host.cookie });
     const room = r.data.room;
     const a = await connect(host.cookie, room);
     const b = await connect(guest.cookie, room, { mode: "spectate" });
@@ -263,7 +263,7 @@ export default async function run() {
   // ---- 7) 建房不再指定人机难度（旧链接的 bot 参数被忽略）----
   {
     const user = await register(unique("ai"), "难度测试");
-    const r = await get("/api/room/new?game=ludo&bot=hard&private=1", { cookie: user.cookie });
+    const r = await post("/api/room/new?game=ludo&bot=hard&private=1", {}, { cookie: user.cookie });
     const chk = await get(`/api/room/check?room=${r.data.room}`, { cookie: user.cookie });
     check("建房忽略 bot 参数且不再回显难度",
       r.data?.botLevel === undefined && chk.data?.botLevel === undefined,
@@ -279,7 +279,7 @@ export default async function run() {
   // ---- 11) 回归：UNO 补电脑后不自动开局，且可继续补第二台不同难度 ----
   {
     const user = await register(unique("aiU"), "UNO 房主");
-    const r = await get("/api/room/new?game=uno&private=1", { cookie: user.cookie });
+    const r = await post("/api/room/new?game=uno&private=1", {}, { cookie: user.cookie });
     const ws = await connect(user.cookie, r.data.room);
     await wait(400);
     send(ws, { type: "addBot", seat: 2, level: "easy" });

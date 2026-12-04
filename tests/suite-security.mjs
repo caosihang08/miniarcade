@@ -39,8 +39,12 @@ export default async function run() {
   const roomCheck = await get("/api/room/check?room=123456");
   check("未登录查房间被拒（401）", roomCheck.status === 401, String(roomCheck.status));
 
-  const roomNew = await get("/api/room/new");
+  const roomNew = await post("/api/room/new", {});
   check("未登录分配房间号被拒（401）", roomNew.status === 401, String(roomNew.status));
+
+  // 分配房间号会改状态，只允许 POST：GET 必须被拒（防跨站顶层导航带 Cookie 触发）
+  const roomNewGet = await get("/api/room/new");
+  check("GET 分配房间号被拒（405）", roomNewGet.status === 405, String(roomNewGet.status));
 
   const recent = await get("/api/games/recent");
   check("未登录查对局记录被拒（401）", recent.status === 401);

@@ -1,5 +1,5 @@
 // 房间可见性与容量：公开/私密房间、首页列表、UNO 12 人座位
-import { check, register, get, connect, wait, unique, closeAll } from "./lib.mjs";
+import { check, register, get, post, connect, wait, unique, closeAll } from "./lib.mjs";
 
 export default async function run() {
   console.log("\n[房间可见性与容量]");
@@ -12,16 +12,16 @@ export default async function run() {
   check("五个账号就绪", [A, B, C, D, E].every((x) => x.status === 200));
 
   // 公开五子棋房
-  const pubG = await get("/api/room/new", { cookie: A.cookie });
+  const pubG = await post("/api/room/new", {}, { cookie: A.cookie });
   check("公开五子棋房创建成功", /^\d{6}$/.test(pubG.data.room || ""), JSON.stringify(pubG.data));
   check("五子棋上限 2 人", pubG.data.maxPlayers === 2, String(pubG.data.maxPlayers));
 
   // 私密 UNO 房
-  const privU = await get("/api/room/new?game=uno&private=1", { cookie: A.cookie });
+  const privU = await post("/api/room/new?game=uno&private=1", {}, { cookie: A.cookie });
   check("私密 UNO 房创建成功", privU.data.isPublic === false, JSON.stringify(privU.data));
 
   // 公开 UNO 房
-  const pubU = await get("/api/room/new?game=uno", { cookie: A.cookie });
+  const pubU = await post("/api/room/new?game=uno", {}, { cookie: A.cookie });
   check("UNO 上限 12 人", pubU.data.maxPlayers === 12, String(pubU.data.maxPlayers));
 
   const list = await get("/api/rooms", { cookie: B.cookie });
