@@ -10,7 +10,7 @@ const read = (p) => fs.readFileSync(p, "utf8");
 const htmlFiles = fs.readdirSync("web").filter((f) => f.endsWith(".html"));
 
 function settingsKeys() {
-  const src = read("web/settings.js");
+  const src = read("web/prefs.js");
   const block = src.slice(src.indexOf("const DEFAULTS = {"));
   const body = block.slice(0, block.indexOf("};"));
   return new Set([...body.matchAll(/^\s{4}([a-zA-Z]+):/gm)].map((m) => m[1]));
@@ -149,6 +149,7 @@ export default async function run() {
 
   // 6) 新手指引子目录包含承诺的选项
   const settingsSrc = read("web/settings.js");
+  const prefsSrc = read("web/prefs.js");
   check("设置里有独立的「新手指引」分组",
     settingsSrc.includes('group("新手指引"') && settingsSrc.includes("首页新手横幅")
     && settingsSrc.includes("进入游戏自动引导") && settingsSrc.includes("局内规则提示")
@@ -174,10 +175,10 @@ export default async function run() {
 
   // 10) 设置跟随账号：客户端有同步逻辑，服务端有对应接口
   check("设置模块包含账号同步逻辑",
-    settingsSrc.includes("/api/prefs") && settingsSrc.includes("syncPrefs")
-    && settingsSrc.includes("pushPrefs"));
+    prefsSrc.includes("/api/prefs") && prefsSrc.includes("syncPrefs")
+    && prefsSrc.includes("pushPrefs"));
   check("未登录时的本地改动会被记住并补传",
-    settingsSrc.includes("miniarcade_prefs_dirty") && settingsSrc.includes("markDirty")
+    prefsSrc.includes("miniarcade_prefs_dirty") && prefsSrc.includes("markDirty")
     && settingsSrc.includes("登录后会把本机设置"));
   check("设置面板显示账号同步状态",
     settingsSrc.includes("已登录 · 跟随账号") && settingsSrc.includes("未登录 · 仅保存在本机")
@@ -219,7 +220,8 @@ export default async function run() {
   // 纯字符串断言查不出"跨模块引用了别人内部函数"这类错误（拆分时真的踩到过一次），这里能拦住。
   const noop = () => {};
   const stubEl = () => ({
-    style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+    style: {}, dataset: {},
+    classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
     setAttribute: noop, removeAttribute: noop, appendChild: noop,
     addEventListener: noop, removeEventListener: noop,
     querySelector: () => null, querySelectorAll: () => [], focus: noop, contains: () => false
@@ -246,15 +248,19 @@ export default async function run() {
   let stubWin = null;
   let stubErr = "";
   try {
-    stubWin = loadInStub(["a11y.js", "guide-data.js", "sound-synth.js", "sound-files.js", "sound.js"]);
+    stubWin = loadInStub(["a11y.js", "prefs.js", "settings.js", "guide-data.js", "sound-synth.js", "sound-files.js", "sound.js"]);
   } catch (e) { stubErr = String((e && e.message) || e); }
   check("拆分出的模块能在最小浏览器桩里依次加载并挂上全局",
     !!stubWin && !stubErr
     && !!stubWin.MiniArcadeA11y && !!stubWin.MiniArcadeGuideData
+    && !!stubWin.MiniArcadePrefs && !!stubWin.MiniArcadeSettings
     && !!stubWin.MiniArcadeSynth && !!stubWin.MiniArcadeSoundFiles && !!stubWin.MiniArcadeSound
     && typeof stubWin.MiniArcadeSound.stone === "function"
     && typeof stubWin.MiniArcadeSound.bgmStart === "function"
-    && typeof stubWin.MiniArcadeSound.test === "function",
+    && typeof stubWin.MiniArcadeSound.test === "function"
+    && typeof stubWin.MiniArcadeSettings.get === "function"
+    && typeof stubWin.MiniArcadeSettings.open === "function"
+    && typeof stubWin.MiniArcadeSettings.syncInfo === "function",
     stubErr);
   check("音效在首次手势里同步解锁（不 await）",
     soundSrc.includes("function unlock") && soundSrc.includes("pointerdown")

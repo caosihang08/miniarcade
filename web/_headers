@@ -97,6 +97,8 @@
   Cache-Control: public, max-age=31536000, immutable
 /scoreboard.js
   Cache-Control: public, max-age=31536000, immutable
+/prefs.js
+  Cache-Control: public, max-age=31536000, immutable
 /settings.js
   Cache-Control: public, max-age=31536000, immutable
 /sound-synth.js
