@@ -238,6 +238,15 @@ const MiniArcadeLudoBoard = (() => {
             d.innerHTML = `<span class="truck-mark">${truckStopSvg(data, t.idx % 4)}</span>`;
             d.title = "大运站台 · 停在这里直达 12 格";
           }
+          // 安全格（起飞点）：任何一方的棋子停在这里都不会被吃
+          if ((data.safeCells || data.starts || []).includes(t.idx)) {
+            d.classList.add("is-safe");
+            d.title = d.title ? `${d.title} · 安全格` : "安全格 · 停在这里不会被吃";
+            const shield = document.createElement("span");
+            shield.className = "safe-mark";
+            shield.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 .8 10.8 2.5v3.9c0 2.6-2 4.4-4.8 5-2.8-.6-4.8-2.4-4.8-5V2.5z" fill="currentColor"/></svg>';
+            d.appendChild(shield);
+          }
           const next = data.track[(t.idx + 1) % data.track.length];
           const ang = Math.atan2(next[0] - r, next[1] - c) * 180 / Math.PI;
           const arrow = document.createElement("span");

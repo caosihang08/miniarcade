@@ -4,7 +4,7 @@
 import { RoomCore } from "./room-core.js";
 import {
   TRACK, STARTS, ENTRIES, LANES, BASES, CENTER, TRUCK_CELLS, FACTIONS,
-  stepPiece, coordFor, sameCell, clonePos, progressOf, boardInfo
+  stepPiece, coordFor, sameCell, clonePos, progressOf, boardInfo, isSafeCell
 } from "./ludo-rules.js";
 import {
   ludoDeltas, gamesPlayed, clampRating, BASE_RATING,
@@ -317,17 +317,20 @@ export class LudoRoom extends RoomCore {
     this.broadcast({ type: "moved", seat, piece: idx, from, to, steps: state.dice, effects });
 
     // 吃子：踩到对方大运，对方回营，己方再来一次
+    // 起飞点是安全格：刚出动的大运停在那里不会被吃，谁也逮不住谁
     let captured = false;
+    let shielded = 0;
     if (to.z === "track") {
+      const safe = isSafeCell(to.i);
       for (const other of this.seatedSeats(state)) {
         if (other === seat) continue;
         (state.pieces[String(other)] || []).forEach((op, oi) => {
-          if (op && op.z === "track" && op.i === to.i) {
-            state.pieces[String(other)][oi] = { z: "base", i: oi };
-            captured = true;
-            this.recordEvent(state, { t: "capture", by: seat, victim: other, piece: oi, at: to.i });
-            this.broadcast({ type: "captured", by: seat, victim: other, piece: oi });
-          }
+          if (!op || op.z !== "track" || op.i !== to.i) return;
+          if (safe) { shielded++; return; }
+          state.pieces[String(other)][oi] = { z: "base", i: oi };
+          captured = true;
+          this.recordEvent(state, { t: "capture", by: seat, victim: other, piece: oi, at: to.i });
+          this.broadcast({ type: "captured", by: seat, victim: other, piece: oi });
         });
       }
     }
@@ -346,6 +349,7 @@ export class LudoRoom extends RoomCore {
     const bits = [];
     if (to.z === "home") bits.push(`大运进地道（${homeCount}/${pieces.length}）`);
     if (captured) bits.push("逮住对手");
+    if (shielded) bits.push("落在安全格，逮不住");
     if (state.sixStreak > 0) bits.push("掷出 6");
     state.lastAction = bits.length
       ? `${this.seatName(state, seat)} ${bits.join("，")}${captured || state.sixStreak > 0 ? "，再来一次" : ""}`

@@ -52,6 +52,12 @@ export const cellColor = (idx) => ((idx % 4) + 4) % 4;
 // 大运站台：每家一个专属同色格，落上去直接开 12 格（替代传统飞行捷径）
 export const TRUCK_CELLS = STARTS.map((s) => (s + 8) % TRACK.length);
 
+// 安全格：四家起飞点。
+// 刚掷出 6 起飞的大运就停在这里，如果这里能被吃，等于白掷一个 6，
+// 所以起飞点一律不能发生吃子（对任何一方都成立）。
+export const SAFE_CELLS = [...STARTS];
+export const isSafeCell = (idx) => SAFE_CELLS.includes(idx);
+
 export const posKey = (pos) => (pos && pos.z) ? `${pos.z}:${pos.i === undefined ? "" : pos.i}` : "base:0";
 export const sameCell = (a, b) => !!a && !!b && a.z === b.z && a.i === b.i;
 
@@ -143,6 +149,6 @@ export const HOME_SHOW_TURNS = 1;
 
 export function boardInfo() {
   return { track: TRACK, starts: STARTS, entries: ENTRIES, lanes: LANES, bases: BASES,
-    center: CENTER, truckCells: TRUCK_CELLS, factions: FACTIONS, laneLen: LANE_LEN,
-    homeShowTurns: HOME_SHOW_TURNS };
+    center: CENTER, truckCells: TRUCK_CELLS, safeCells: SAFE_CELLS, factions: FACTIONS,
+    laneLen: LANE_LEN, homeShowTurns: HOME_SHOW_TURNS };
 }

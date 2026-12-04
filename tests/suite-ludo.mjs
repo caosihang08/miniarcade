@@ -1,6 +1,6 @@
 // 老北京飞行棋：规则单测 + 真实房间联机冒烟
 import {
-  TRACK, STARTS, ENTRIES, LANES, BASES, TRUCK_CELLS, FACTIONS,
+  TRACK, STARTS, ENTRIES, LANES, BASES, TRUCK_CELLS, FACTIONS, SAFE_CELLS, isSafeCell,
   cellColor, stepPiece, coordFor, progressOf, boardInfo
 } from "../worker/ludo-rules.js";
 import { ludoDeltas } from "../worker/rating.js";
@@ -39,6 +39,11 @@ export default async function run() {
   check("大运站台为本校颜色且不重复",
     TRUCK_CELLS.length === 4 && TRUCK_CELLS.every((s, c) => cellColor(s) === c)
     && new Set(TRUCK_CELLS).size === 4, TRUCK_CELLS.join(","));
+  check("起飞点是安全格且随棋盘规则下发",
+    SAFE_CELLS.length === 4 && STARTS.every((s) => SAFE_CELLS.includes(s))
+    && isSafeCell(0) && isSafeCell(13) && !isSafeCell(1) && !isSafeCell(TRUCK_CELLS[0])
+    && (info.safeCells || []).join(",") === SAFE_CELLS.join(","),
+    SAFE_CELLS.join(","));
 
   const hop = stepPiece({ z: "track", i: 3 }, 0, 1);
   check("落在同色格跳 4 格", hop.events.some((e) => e.t === "jump") && hop.pos.i === 8,
