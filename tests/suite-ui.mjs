@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { check } from "./lib.mjs";
+import { immutableFiles, md5, readManifest, MANIFEST_PATH } from "../tools/bump-version.mjs";
 
 const read = (p) => fs.readFileSync(p, "utf8");
 const htmlFiles = fs.readdirSync("web").filter((f) => f.endsWith(".html"));
@@ -456,6 +457,29 @@ export default async function run() {
       return !String(rest[0] || "").trim().startsWith("Cache-Control: no-cache");
     });
   check("每个页面的无后缀路由都不缓存", missing.length === 0, missing.join(","));
+
+  // ===== 静态资源版本号与内容指纹同步（防止"改了 JS/CSS 忘了 bump ?v="）=====
+  // 长缓存是 immutable：同一 URL 会被浏览器与 Cloudflare 边缘缓存一年，只有 ?v= 变了才会重新下载。
+  const immutable = immutableFiles();
+  let manifest = null;
+  try { manifest = readManifest(); } catch (e) { manifest = null; }
+  check("存在资源指纹清单 tools/asset-manifest.json", !!manifest,
+    "运行 node tools/bump-version.mjs <新版本号> 生成");
+  const manifestKeys = manifest ? Object.keys(manifest.files).sort() : [];
+  const unlisted = immutable.filter((f) => !manifestKeys.includes(f));
+  const stale = manifestKeys.filter((f) => !immutable.includes(f));
+  check("清单覆盖全部 immutable 资源", unlisted.length === 0 && stale.length === 0,
+    `未登记：${unlisted.join(",")}；已不在长缓存：${stale.join(",")}`);
+  check("清单版本号与页面 ?v= 一致",
+    !!manifest && versions.size === 1 && manifest.version === [...versions][0],
+    manifest ? `清单=${manifest.version} 页面=${[...versions].join(",")}` : "清单缺失");
+  const changed = manifest ? immutable.filter((f) => manifest.files[f] !== md5(path.join("web", f))) : [];
+  check("immutable 资源内容与清单指纹一致（改了文件必须 bump ?v=）", changed.length === 0,
+    changed.length ? `已改动但未 bump：${changed.join(",")} → 运行 node tools/bump-version.mjs <新版本号>` : "");
+  const unversioned = immutable.filter(
+    (f) => !htmlFiles.some((h) => read(path.join("web", h)).includes(`${f}?v=`))
+  );
+  check("immutable 资源都在页面里带 ?v= 引用（否则会长期跑旧文件）", unversioned.length === 0, unversioned.join(","));
 
   // ===== 说明书与分步引导的同步性（防止"改了功能忘了改说明 / 引导打不开"）=====
   // guideSrc / settingsSrc 在前面已经声明过，这里直接复用

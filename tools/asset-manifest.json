@@ -1,0 +1,29 @@
+{
+  "version": "20261205a",
+  "note": "immutable 长缓存资源的版本号与内容指纹。改了 web/*.js 或 web/*.css 后必须运行 node tools/bump-version.mjs <新版本号>，否则 tests/suite-ui.mjs 会失败。",
+  "files": {
+    "ai-core.js": "a62e8e662319335bd81615b1a6ee213e",
+    "auth.js": "b2b82dac6a142dd0163b9ee51e82c6f0",
+    "board-touch.js": "fb4f9da30695ab230fe16c9fe7e08e2a",
+    "boot-check.js": "4d5e1a1728fd1e7b1544b200de04cc62",
+    "feed.js": "270aedd08af1923ea830653dee790cc1",
+    "game.js": "453e5a264371b25991f9e07b299076c3",
+    "go-board.js": "99397787c1448c222ccff9ed175dc298",
+    "go-online.js": "02068c7964a41806ec779e5ffbe0b5f4",
+    "go.js": "013a6a65a6f36d9f162c2c70ae1a5c4c",
+    "guide.js": "39a9ca3029ff6366038fc63f2f3fe5ce",
+    "home.js": "dd025156ed53ae85dae71c8314f28311",
+    "ludo-board.js": "6b605074951c9e681b43a7827765cdbf",
+    "ludo.js": "da0963878c422e6c251cb50f53948d29",
+    "multiplayer.js": "04aa82f99f5b6e8c88b5ac9b3af5a7f2",
+    "nav.js": "ab388a89137e5a1f759801cfcae66790",
+    "profile.js": "b968b81d8ed86cd0b3e1d0c8a63cc024",
+    "replay.js": "5de5a03ae41f40d3cac79bb59a8cfeb1",
+    "room-ui.js": "1f8bf003154989ab764462c493f435ee",
+    "scoreboard.js": "f07beb7416307b3554f5b6ffca826ab8",
+    "settings.js": "847d7a4c67247387e83d78cd26384c3c",
+    "sound.js": "e936a26fe9d1aaff9fd657b1009e360f",
+    "style.css": "475fddfe5fd399aa5e1db3a1eba6c636",
+    "uno.js": "ccbb2c7138efe5d5812d01842c730672"
+  }
+}
