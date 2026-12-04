@@ -32,8 +32,106 @@ async function initAccount() {
 }
 
 let currentGame = "gomoku";
-let lastLbHtml = "";
 let lbReqSeq = 0;   // 排行榜请求序号：只认最后一次请求的响应，避免切页签/轮询乱序覆盖
+
+const LB_HEAD = ["排名", "玩家", "积分", "胜", "负", "平", "胜率", "对局"];
+
+function lbWatchPage(game) {
+  return game === "uno" ? "uno.html" : game === "ludo" ? "ludo.html" : game === "go" ? "go-online.html" : "multiplayer.html";
+}
+
+// 名字列：昵称可点进主页；是否附带 #UID 由设置决定（重名玩家可手动打开）。
+// 全部用 textContent / createTextNode，不拼 HTML，昵称里的尖括号不会被当成标签。
+function lbNameNodes(p) {
+  const showUid = !window.MiniArcadeSettings || MiniArcadeSettings.get("showUid");
+  if (!p.uid) return [document.createTextNode(String(p.name || ""))];
+  const a = document.createElement("a");
+  a.className = "lb-name-link";
+  a.href = "profile.html?uid=" + encodeURIComponent(p.uid);
+  a.appendChild(document.createTextNode(String(p.name || "")));
+  if (showUid) {
+    const uid = document.createElement("span");
+    uid.className = "lb-uid";
+    uid.textContent = "#" + p.uid;
+    a.appendChild(uid);
+  }
+  return [a];
+}
+
+// 末列：正在对局给出"观战"入口，点进去实时看。
+// 用本次响应的 game（而不是全局 currentGame），避免快速切页签时把观战链接指到别的游戏。
+function lbLiveNodes(p, game) {
+  if (!p.active_room) {
+    const idle = document.createElement("span");
+    idle.className = "lb-idle";
+    idle.textContent = "—";
+    return [idle];
+  }
+  const a = document.createElement("a");
+  a.className = "lb-live-btn";
+  a.href = lbWatchPage(game) + "?room=" + encodeURIComponent(p.active_room);
+  const dot = document.createElement("span");
+  dot.className = "lb-live-dot";
+  a.append(dot, document.createTextNode("观战"));
+  return [a];
+}
+
+function lbBuildTable() {
+  const table = document.createElement("table");
+  table.className = "lb-table";
+  const tr = table.createTHead().insertRow();
+  LB_HEAD.forEach((t, i) => {
+    const th = document.createElement("th");
+    if (i === 0) th.className = "lb-rank";
+    th.textContent = t;
+    tr.appendChild(th);
+  });
+  table.createTBody();
+  return table;
+}
+
+function lbBuildRow() {
+  const tr = document.createElement("tr");
+  for (let i = 0; i < LB_HEAD.length; i++) tr.insertCell();
+  return tr;
+}
+
+// 逐格更新：只改变化的内容，不整块重绘。轮询 15 秒一次，鼠标悬停与键盘焦点不会被打断。
+function lbUpdateRow(tr, p, i, game) {
+  const total = p.wins + p.losses + (p.draws || 0);
+  const rate = total > 0 ? Math.round(p.wins / total * 100) : 0;
+  const rankClass = i === 0 ? "lb-first" : i === 1 ? "lb-second" : i === 2 ? "lb-third" : "";
+  const c = tr.cells;
+  c[0].className = "lb-rank " + rankClass;
+  c[0].textContent = String(i + 1);
+  c[1].replaceChildren(...lbNameNodes(p));
+  c[2].className = "lb-rating";
+  c[2].textContent = String(p.rating ?? 1000);
+  c[3].className = "lb-win";
+  c[3].textContent = String(p.wins);
+  c[4].className = "lb-loss";
+  c[4].textContent = String(p.losses);
+  c[5].textContent = String(p.draws || 0);
+  c[6].textContent = rate + "%";
+  c[7].replaceChildren(...lbLiveNodes(p, game));
+}
+
+function lbEmptyNode() {
+  const box = document.createElement("div");
+  box.className = "lb-empty";
+  // 纯静态图标与文案，不含任何用户数据
+  box.innerHTML = `
+        <span class="lb-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3"/>
+            <path d="M7 5H4v2a3 3 0 0 0 3 3"/><path d="M12 13v4"/><path d="M8.5 20h7"/>
+          </svg>
+        </span>
+        <p class="lb-empty-title">这个项目还没有战绩</p>
+        <p class="lb-empty-sub">开一局，赢下第一场就会出现在这里</p>`;
+  return box;
+}
 
 async function loadLeaderboard(game = currentGame) {
   currentGame = game;
@@ -45,72 +143,30 @@ async function loadLeaderboard(game = currentGame) {
     if (reqId !== lbReqSeq) return;
 
     if (!Array.isArray(data) || data.length === 0) {
-      // 空榜也要更新 lastLbHtml，否则切回有数据的项目时会被判定为"没变化"而不再渲染
-      lastLbHtml = "";
-      lbEl.innerHTML = `
-        <div class="lb-empty">
-          <span class="lb-empty-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
-              stroke-linecap="round" stroke-linejoin="round">
-              <path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3"/>
-              <path d="M7 5H4v2a3 3 0 0 0 3 3"/><path d="M12 13v4"/><path d="M8.5 20h7"/>
-            </svg>
-          </span>
-          <p class="lb-empty-title">这个项目还没有战绩</p>
-          <p class="lb-empty-sub">开一局，赢下第一场就会出现在这里</p>
-        </div>`;
+      lbEl.replaceChildren(lbEmptyNode());
       return;
     }
 
-    let html = '<table class="lb-table"><thead><tr>' +
-      '<th class="lb-rank">排名</th><th>玩家</th><th>积分</th><th>胜</th><th>负</th><th>平</th><th>胜率</th><th>对局</th>' +
-      '</tr></thead><tbody>';
-
-    data.forEach((p, i) => {
-      const total = p.wins + p.losses + (p.draws || 0);
-      const rate = total > 0 ? Math.round(p.wins / total * 100) : 0;
-      const rankClass = i === 0 ? "lb-first" : i === 1 ? "lb-second" : i === 2 ? "lb-third" : "";
-      // 昵称可点进主页；是否附带 #UID 由设置决定（重名玩家可手动打开）
-      const showUid = !window.MiniArcadeSettings || MiniArcadeSettings.get("showUid");
-      const label = p.uid
-        ? `<a class="lb-name-link" href="profile.html?uid=${encodeURIComponent(p.uid)}">${escapeHtml(p.name)}${showUid ? `<span class="lb-uid">#${escapeHtml(p.uid)}</span>` : ""}</a>`
-        : escapeHtml(p.name);
-      // 正在对局：右侧给出"观战"入口，点进去实时看
-      // 用本次响应的 game（而不是全局 currentGame），避免快速切页签时把观战链接指到别的游戏
-      const watchPage = game === "uno" ? "uno.html" : game === "ludo" ? "ludo.html" : game === "go" ? "go-online.html" : "multiplayer.html";
-      const live = p.active_room
-        ? `<a class="lb-live-btn" href="${watchPage}?room=${encodeURIComponent(p.active_room)}"><span class="lb-live-dot"></span>观战</a>`
-        : `<span class="lb-idle">—</span>`;
-      html += `<tr>
-        <td class="lb-rank ${rankClass}">${i + 1}</td>
-        <td>${label}</td>
-        <td class="lb-rating">${p.rating ?? 1000}</td>
-        <td class="lb-win">${p.wins}</td>
-        <td class="lb-loss">${p.losses}</td>
-        <td>${p.draws || 0}</td>
-        <td>${rate}%</td>
-        <td>${live}</td>
-      </tr>`;
-    });
-
-    html += "</tbody></table>";
-    if (html !== lastLbHtml) {
-      lastLbHtml = html;
-      lbEl.innerHTML = html;
+    // 表格只建一次；之后每次轮询都复用同一张表、同一批行，逐格更新
+    let table = lbEl.querySelector("table.lb-table");
+    if (!table) {
+      table = lbBuildTable();
+      lbEl.replaceChildren(table);
     }
+    const tbody = table.tBodies[0];
+    data.forEach((p, i) => {
+      let tr = tbody.rows[i];
+      if (!tr) { tr = lbBuildRow(); tbody.appendChild(tr); }
+      lbUpdateRow(tr, p, i, game);
+    });
+    while (tbody.rows.length > data.length) tbody.deleteRow(-1);
   } catch (e) {
     if (reqId !== lbReqSeq) return;   // 过期请求的失败不该盖掉最新一次的结果
-    // 失败时必须清掉渲染缓存：否则网络恢复后若榜单内容与失败前相同，
-    // "内容没变就不重绘"的判断会让这句错误提示一直挂到数据真的变化为止
-    lastLbHtml = "";
-    lbEl.innerHTML = '<p class="lb-empty">排行榜加载失败，请刷新重试</p>';
+    const tip = document.createElement("p");
+    tip.className = "lb-empty";
+    tip.textContent = "排行榜加载失败，请刷新重试";
+    lbEl.replaceChildren(tip);
   }
-}
-
-function escapeHtml(str) {
-  return String(str).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-  }[c]));
 }
 
 // 站点聚合数据：只显示总量，不含个人信息

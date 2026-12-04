@@ -1,5 +1,5 @@
 {
-  "version": "20261205i",
+  "version": "20261205j",
   "note": "带 ?v= 的资源清单与内容指纹。改了 web/ 下任何 JS / CSS / 图片 / 音频后必须运行 node tools/bump-version.mjs <新版本号>，否则 tests/suite-ui.mjs 会失败。",
   "files": {
     "a11y.js": "4a1cbd2585f1911bb782e9379ac1914f",
@@ -18,7 +18,7 @@
     "go.js": "013a6a65a6f36d9f162c2c70ae1a5c4c",
     "guide-data.js": "8b903b049d7abba35b2c5f5d2f7a7745",
     "guide.js": "0026ac78d9f5568653d25414d916d51a",
-    "home.js": "35db0c00b30e108230ff4f9ec92fc7f0",
+    "home.js": "08c294bc6255c5ef2f834f900f31a25d",
     "img/board-brick.jpg": "b41e5dbd300608f5a2ccdb7a0fa195dd",
     "img/card-face-b.jpg": "1e08afb22f85bb62e641d851268a8b4d",
     "img/card-face-g.jpg": "94b6efadafeb9422741470bd9ecb5f2e",
@@ -39,10 +39,10 @@
     "room-ui.js": "1f8bf003154989ab764462c493f435ee",
     "scoreboard.js": "f07beb7416307b3554f5b6ffca826ab8",
     "settings.js": "cd813c29202cbe4e99a6c0f084361b98",
-    "sound-files.js": "98683c334d6c6bd628b7429a354fc265",
+    "sound-files.js": "1e0eafc3cc00c44ddac16830b8571d92",
     "sound-synth.js": "d2253de2f2835ec27917a38bf09a13d3",
     "sound.js": "7ac0dbcacd72e28a77416c9cbb2e1203",
-    "style.css": "08fb03247b26738985519cb2c80bc23d",
+    "style.css": "12696fdfa3312a9557136a10c86d4db9",
     "uno.js": "b7193d9c3a05cb0cdf15dfc4e85e4087"
   }
 }
