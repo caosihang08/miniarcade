@@ -75,6 +75,8 @@
   Cache-Control: public, max-age=31536000, immutable
 /go.js
   Cache-Control: public, max-age=31536000, immutable
+/guide-data.js
+  Cache-Control: public, max-age=31536000, immutable
 /guide.js
   Cache-Control: public, max-age=31536000, immutable
 /home.js
@@ -96,6 +98,10 @@
 /scoreboard.js
   Cache-Control: public, max-age=31536000, immutable
 /settings.js
+  Cache-Control: public, max-age=31536000, immutable
+/sound-synth.js
+  Cache-Control: public, max-age=31536000, immutable
+/sound-files.js
   Cache-Control: public, max-age=31536000, immutable
 /sound.js
   Cache-Control: public, max-age=31536000, immutable

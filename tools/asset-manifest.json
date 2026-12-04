@@ -1,8 +1,8 @@
 {
-  "version": "20261205e",
+  "version": "20261205h",
   "note": "带 ?v= 的资源清单与内容指纹。改了 web/ 下任何 JS / CSS / 图片 / 音频后必须运行 node tools/bump-version.mjs <新版本号>，否则 tests/suite-ui.mjs 会失败。",
   "files": {
-    "a11y.js": "468c972af3310e05959937e53b84d882",
+    "a11y.js": "4a1cbd2585f1911bb782e9379ac1914f",
     "ai-core.js": "a62e8e662319335bd81615b1a6ee213e",
     "audio/didao.wav": "9c4005048b4a59d57a2c28acc439a416",
     "audio/ludo-bgm.m4a": "6a3205cfe7c886f0b7df1f9f7280a670",
@@ -16,7 +16,8 @@
     "go-core.js": "88bd4b2dd1eb5de94e26e78087215ee8",
     "go-online.js": "588c5ca25b767b3a86b0e90d60339036",
     "go.js": "013a6a65a6f36d9f162c2c70ae1a5c4c",
-    "guide.js": "57c7622f2600097bf6c05e526d89c859",
+    "guide-data.js": "8b903b049d7abba35b2c5f5d2f7a7745",
+    "guide.js": "0026ac78d9f5568653d25414d916d51a",
     "home.js": "35db0c00b30e108230ff4f9ec92fc7f0",
     "img/board-brick.jpg": "b41e5dbd300608f5a2ccdb7a0fa195dd",
     "img/card-face-b.jpg": "1e08afb22f85bb62e641d851268a8b4d",
@@ -36,9 +37,11 @@
     "replay.js": "5de5a03ae41f40d3cac79bb59a8cfeb1",
     "room-ui.js": "1f8bf003154989ab764462c493f435ee",
     "scoreboard.js": "f07beb7416307b3554f5b6ffca826ab8",
-    "settings.js": "a076c64e15673a2c325c565e774230f4",
-    "sound.js": "2f6e9ae065cdb6d2346ea47576c3b6d2",
-    "style.css": "c29654a9c3762ce1f6e0d0b08cc03a03",
+    "settings.js": "a90991a58911e743116c61f9ca6b028d",
+    "sound-files.js": "bd90512683312dc0ad7a0488cf4392ba",
+    "sound-synth.js": "d2253de2f2835ec27917a38bf09a13d3",
+    "sound.js": "7ac0dbcacd72e28a77416c9cbb2e1203",
+    "style.css": "5e2bfbf8a78f975ec5eeb475ff900690",
     "uno.js": "b7193d9c3a05cb0cdf15dfc4e85e4087"
   }
 }

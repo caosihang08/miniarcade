@@ -2,6 +2,7 @@
 // 纯读文件，不依赖服务器，几毫秒跑完
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import { check } from "./lib.mjs";
 import { immutableFiles, versionedRefs, md5, readManifest, MANIFEST_PATH } from "../tools/bump-version.mjs";
 
@@ -16,7 +17,7 @@ function settingsKeys() {
 }
 
 function manualKeys() {
-  const src = read("web/guide.js");
+  const src = read("web/guide-data.js");
   const block = src.slice(src.indexOf("const MANUAL = {"));
   const end = block.indexOf("const LIMITS");
   const body = block.slice(0, end);
@@ -97,16 +98,29 @@ export default async function run() {
 
   // 4) 说明书覆盖三款内容 + 超时速查
   const guideSrc = read("web/guide.js");
+  const guideData = read("web/guide-data.js");
+  const guideAll = guideSrc + "\n" + guideData;   // 内容类断言：机制与数据一起看
+  // 说明书数据独立成文件：纯数据、不含逻辑，且必须早于 guide.js 加载
+  const dataOrder = htmlFiles.filter((f) => {
+    const s = read(path.join("web", f));
+    const di = s.indexOf("guide-data.js");
+    const gi = s.indexOf('src="guide.js');
+    return !(di > 0 && gi > 0 && di < gi);
+  });
+  check("说明书数据独立成 guide-data.js（纯数据、早于 guide.js 加载）",
+    dataOrder.length === 0 && !/function\s*\(/.test(guideData)
+    && guideSrc.includes("window.MiniArcadeGuideData") && read("web/_headers").includes("/guide-data.js"),
+    dataOrder.join(","));
   const manuals = manualKeys();
   check("说明书包含基础/五子棋/UNO", manuals.has("site") && manuals.has("gomoku") && manuals.has("uno"),
     [...manuals].join(","));
   const required = [
-    ["五子棋 15×15", guideSrc.includes("15×15")],
-    ["UNO +4 限制", guideSrc.includes("+4") && guideSrc.includes("没有当前颜色")],
-    ["UNO 喊 UNO / 抓 UNO", guideSrc.includes("喊 UNO") && guideSrc.includes("抓 UNO")],
-    ["掉线 60 秒宽限", guideSrc.includes("60 秒")],
-    ["空房 65 秒回收", guideSrc.includes("65 秒")],
-    ["积分与名次说明", guideSrc.includes("名次分") && guideSrc.includes("表现分")]
+    ["五子棋 15×15", guideAll.includes("15×15")],
+    ["UNO +4 限制", guideAll.includes("+4") && guideAll.includes("没有当前颜色")],
+    ["UNO 喊 UNO / 抓 UNO", guideAll.includes("喊 UNO") && guideAll.includes("抓 UNO")],
+    ["掉线 60 秒宽限", guideAll.includes("60 秒")],
+    ["空房 65 秒回收", guideAll.includes("65 秒")],
+    ["积分与名次说明", guideAll.includes("名次分") && guideAll.includes("表现分")]
   ];
   check("说明书覆盖关键规则", required.every((x) => x[1]),
     required.filter((x) => !x[1]).map((x) => x[0]).join("；"));
@@ -179,10 +193,69 @@ export default async function run() {
   const audioPages = ["index.html", "gomoku.html", "multiplayer.html", "go.html", "go-online.html", "uno.html", "ludo.html", "profile.html", "replay.html", "auth.html"];
   check("所有页面都加载了 sound.js（自检处处可用）",
     audioPages.every((f) => read(path.join("web", f)).includes("sound.js")), audioPages.join(","));
-  const dupAudio = fs.readdirSync("web").filter((f) => f.endsWith(".js") && f !== "sound.js")
+  const soundFiles = ["sound.js", "sound-synth.js", "sound-files.js"];
+  const dupAudio = fs.readdirSync("web").filter((f) => f.endsWith(".js") && !soundFiles.includes(f))
     .filter((f) => read(path.join("web", f)).includes("createOscillator"));
-  check("音效实现没有重复拷贝", dupAudio.length === 0, dupAudio.join(","));
-  const soundSrc = read("web/sound.js");
+  check("音效实现没有重复拷贝",
+    dupAudio.length === 0
+    && !read("web/sound.js").includes("createOscillator")
+    && !read("web/sound-files.js").includes("createOscillator"),
+    dupAudio.join(","));
+  // 音效拆成三个文件后，内容类断言把三份合起来看（门面 + 引擎 + 文件与 BGM）
+  const soundSrc = ["web/sound.js", "web/sound-synth.js", "web/sound-files.js"].map(read).join("\n");
+  const soundOrder = htmlFiles.filter((f) => {
+    const s = read(path.join("web", f));
+    const a = s.indexOf("sound-synth.js");
+    const b = s.indexOf("sound-files.js");
+    const c = s.indexOf('src="sound.js');
+    return !(a > 0 && b > a && c > b);
+  });
+  check("音效拆成引擎 / 文件与 BGM / 门面三层且按序加载",
+    soundOrder.length === 0
+    && read("web/_headers").includes("/sound-synth.js") && read("web/_headers").includes("/sound-files.js"),
+    soundOrder.join(","));
+
+  // 模块接线冒烟：把拆分出来的模块放进最小浏览器桩里依次加载。
+  // 纯字符串断言查不出"跨模块引用了别人内部函数"这类错误（拆分时真的踩到过一次），这里能拦住。
+  const noop = () => {};
+  const stubEl = () => ({
+    style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+    setAttribute: noop, removeAttribute: noop, appendChild: noop,
+    addEventListener: noop, removeEventListener: noop,
+    querySelector: () => null, querySelectorAll: () => [], focus: noop, contains: () => false
+  });
+  const loadInStub = (files) => {
+    const win = {
+      addEventListener: noop, removeEventListener: noop, dispatchEvent: noop,
+      navigator: { audioSession: undefined },
+      document: {
+        addEventListener: noop, removeEventListener: noop,
+        querySelector: () => null, querySelectorAll: () => [],
+        documentElement: stubEl(), head: stubEl(), body: stubEl(), createElement: stubEl, scripts: []
+      },
+      localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+      getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+      location: { href: "http://stub/", origin: "http://stub", pathname: "/" },
+      setTimeout, clearTimeout, setInterval, clearInterval, console
+    };
+    win.window = win;
+    const ctx = vm.createContext(win);
+    for (const f of files) vm.runInContext(read(path.join("web", f)), ctx, { filename: f });
+    return win;
+  };
+  let stubWin = null;
+  let stubErr = "";
+  try {
+    stubWin = loadInStub(["a11y.js", "guide-data.js", "sound-synth.js", "sound-files.js", "sound.js"]);
+  } catch (e) { stubErr = String((e && e.message) || e); }
+  check("拆分出的模块能在最小浏览器桩里依次加载并挂上全局",
+    !!stubWin && !stubErr
+    && !!stubWin.MiniArcadeA11y && !!stubWin.MiniArcadeGuideData
+    && !!stubWin.MiniArcadeSynth && !!stubWin.MiniArcadeSoundFiles && !!stubWin.MiniArcadeSound
+    && typeof stubWin.MiniArcadeSound.stone === "function"
+    && typeof stubWin.MiniArcadeSound.bgmStart === "function"
+    && typeof stubWin.MiniArcadeSound.test === "function",
+    stubErr);
   check("音效在首次手势里同步解锁（不 await）",
     soundSrc.includes("function unlock") && soundSrc.includes("pointerdown")
     && soundSrc.includes("src.start(0)") && soundSrc.includes("ctx.resume()")
@@ -213,7 +286,7 @@ export default async function run() {
     workerIndex.includes("LudoRoom") && workerIndex.includes("/api/ludo/rules")
     && wrangler.includes("LUDO_ROOM") && wrangler.includes("v3"));
   check("说明书含飞行棋章节",
-    read("web/guide.js").includes('ludo: {') && read("web/guide.js").includes("地地道道地道"));
+    guideAll.includes('ludo: {') && guideAll.includes("地地道道地道"));
   check("回放页支持飞行棋完整回放",
     read("web/replay.html").includes("ludoReplay")
     && read("web/replay.js").includes("buildLudoStates"));
@@ -281,7 +354,7 @@ export default async function run() {
     read("schema.sql").includes("bot_level") && read("migrate-v12.sql").includes("bot_level")
     && !workerIndex.includes("X-Bot-Level") && !workerIndex.includes("botLevel")
     && !read("worker/ai-bot.js").includes("ensureBot"));
-  check("回放与说明书不含旧文案", !read("web/guide.js").includes("偏好保存在本机浏览器"));
+  check("回放与说明书不含旧文案", !guideAll.includes("偏好保存在本机浏览器"));
   const ludoBoardSrc = read("web/ludo-board.js");
   check("飞行棋前端从服务端取棋盘几何",
     ludoSrc.includes("/api/ludo/rules") && ludoBoardSrc.includes("personSvg")
@@ -350,9 +423,9 @@ export default async function run() {
     && goRoom.includes("addBot") && goRoom.includes("scheduleBotMove")
     && goOnlineJs.includes('maybeTour("goLobby"') && goOnlineJs.includes('maybeTour("goRoom"'));
   check("说明书含围棋章节、页签与引导",
-    guideSrc.includes("go: {") && guideSrc.includes('["go", "围棋"]')
-    && guideSrc.includes("goLobby") && guideSrc.includes("goRoom")
-    && guideSrc.includes("子空皆地"));
+    guideAll.includes("go: {") && guideSrc.includes('["go", "围棋"]')
+    && guideAll.includes("goLobby") && guideAll.includes("goRoom")
+    && guideAll.includes("子空皆地"));
   check("回放页支持围棋完整回放",
     read("web/replay.html").includes("goReplay") && read("web/replay.html").includes("go-core.js")
     && read("web/replay.js").includes("buildGoStates") && read("web/replay.js").includes("renderGo"));
@@ -406,7 +479,7 @@ export default async function run() {
     && !read("worker/ludo-rules.js").includes("SAFE_CELLS")
     && read("web/ludo-board.js").includes("gate-mark")
     && read("web/style.css").includes(".ludo-cell.gate")
-    && read("web/guide.js").includes("校门口"));
+    && guideAll.includes("校门口"));
   check("错过喊 UNO 的窗口会在摸牌/过牌时关闭",
     read("worker/uno-room.js").includes("错过喊 UNO 的窗口随之关闭")
     && read("worker/uno-room.js").includes("错过喊 UNO 的窗口关闭"));
@@ -526,15 +599,15 @@ export default async function run() {
     && guideSrc.includes('["go", "围棋"]'));
 
   // 2) 每章都要有「完整流程」与「获胜条件 / 常见误区」这类新手要素
-  const flowCount = (guideSrc.match(/title: "完整流程"/g) || []).length;
+  const flowCount = (guideAll.match(/title: "完整流程"/g) || []).length;
   check("三款游戏说明书都有完整流程章节", flowCount >= 3, String(flowCount));
   const ruleWords = ["+4", "喊 UNO", "抓 UNO", "三连", "回弹", "吃子", "大运站台",
     "同色", "归家道", "地道", "悔棋", "认输", "平局", "常见误区", "获胜条件"];
-  const lackWords = ruleWords.filter((w) => !guideSrc.includes(w));
+  const lackWords = ruleWords.filter((w) => !guideAll.includes(w));
   check("说明书覆盖关键规则词", lackWords.length === 0, lackWords.join(","));
 
   // 3) TOURS 的每个路线都必须真的被某个页面调用（历史上飞行棋的引导从未触发）
-  const toursBlock = guideSrc.slice(guideSrc.indexOf("const TOURS = {"));
+  const toursBlock = guideData.slice(guideData.indexOf("const TOURS = {"));
   const toursBody = toursBlock.slice(0, toursBlock.indexOf("\n  };"));
   const tourKeys = [...toursBody.matchAll(/^\s{4}([a-zA-Z]+): \{/gm)].map((m) => m[1]);
   const scriptToHtml = {
