@@ -12,11 +12,6 @@ export function normalizeLevel(raw) {
   return LEVELS[key] ? key : "";
 }
 
-export function levelFromHeaders(source) {
-  const headers = source && typeof source.get === "function" ? source : source?.headers;
-  return normalizeLevel(headers && headers.get("X-Bot-Level"));
-}
-
 export function botName(level) {
   const lv = normalizeLevel(level) || "normal";
   return "电脑·" + (ai() ? ai().profile(lv).name : lv);
@@ -24,6 +19,7 @@ export function botName(level) {
 
 // 在指定空位放一个电脑。房主可随时给空位补人机；已有人/已是电脑时按"换难度"处理。
 // 阶段限制：空位只能在 waiting 补；已有电脑允许对局中改难度（不影响规则）。
+// 这是添加电脑的唯一入口（建房时不再指定人机难度）。
 export function addBot(state, seat, level, maxSeats) {
   const lv = normalizeLevel(level);
   if (!lv) return { ok: false, error: "难度不存在" };
@@ -65,12 +61,6 @@ export function removeBot(state, seat) {
 export function botLevelAt(state, seat) {
   const b = state.bots ? state.bots[String(seat)] : null;
   return b ? b.level : "";
-}
-
-// 只在等待阶段放一次 bot 座位；重连、第二个真人加入都不会重复添加
-export function ensureBot(state, seat, level) {
-  if (state.phase !== "waiting") return false;
-  return addBot(state, seat, level, 0).ok;
 }
 
 export function isBot(state, seat) {

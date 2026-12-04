@@ -142,6 +142,8 @@ function plainMetrics(n, winnerIndex) {
 function finishDeltas(floats, winnerIndex, lastIndex) {
   const n = floats.length;
   if (n < 2) return new Array(n).fill(0);
+  // 防御：胜者与末位是同一个人时（名次并列等异常输入）零和会失效，直接不给分
+  if (winnerIndex === lastIndex) return new Array(n).fill(0);
   if (n === 2) {
     const d = Math.max(1, Math.round(Math.max(floats[winnerIndex], -floats[lastIndex])));
     const out = new Array(2).fill(0);

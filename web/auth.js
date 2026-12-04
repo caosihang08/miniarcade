@@ -15,8 +15,15 @@ const copyRecoveryBtn = document.getElementById("copyRecoveryBtn");
 const continueBtn = document.getElementById("continueBtn");
 let pendingUid = "";
 
-// 支持 ?next=xxx 指定登录后去哪
-const nextUrl = new URLSearchParams(location.search).get("next") || "index.html";
+// 支持 ?next=xxx 指定登录后去哪；只接受站内路径，避免被当成开放重定向钓鱼
+function safeNext(raw) {
+  const v = String(raw || "").trim();
+  if (!v) return "index.html";
+  // 拒绝协议相对（//evil.com）与任何带协议的形式（http:、javascript:、data:）
+  if (v.startsWith("//") || v.startsWith("\\") || /^[a-z][a-z0-9+.-]*:/i.test(v)) return "index.html";
+  return v;
+}
+const nextUrl = safeNext(new URLSearchParams(location.search).get("next"));
 
 // 已登录则直接进入
 (async function checkAlreadyLoggedIn() {

@@ -85,12 +85,13 @@ export default async function run() {
     `${last(a, "welcome")?.player}/${last(b, "welcome")?.player}`);
 
   check("开局前快照带地道展示字段",
-    last(a, "state")?.turnSeq === 0 && last(a, "state")?.homeShow === null,
+    last(a, "state")?.turnSeq === 0
+    && Array.isArray(last(a, "state")?.homeShow) && last(a, "state").homeShow.length === 0,
     JSON.stringify({ turnSeq: last(a, "state")?.turnSeq, homeShow: last(a, "state")?.homeShow }));
 
-  check("开局前快照带地道展示字段",
-    last(a, "state")?.turnSeq === 0 && last(a, "state")?.homeShow === null,
-    JSON.stringify({ turnSeq: last(a, "state")?.turnSeq, homeShow: last(a, "state")?.homeShow }));
+  check("开局前地道展示是空数组（支持一回合连进多枚）",
+    Array.isArray(last(b, "state")?.homeShow) && last(b, "state").homeShow.length === 0,
+    JSON.stringify({ homeShow: last(b, "state")?.homeShow }));
 
   const spect = await connect((await register(unique("ldC"), "围观丙")).cookie, room, { mode: "spectate" });
   await wait(400);

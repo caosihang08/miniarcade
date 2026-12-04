@@ -1,12 +1,3 @@
-const vsBotEl = document.getElementById("vsBot");
-const botLevelEl = document.getElementById("botLevel");
-if (window.MiniArcadeAI && vsBotEl) {
-  const saved = MiniArcadeAI.botConfig("uno");
-  vsBotEl.checked = saved.enabled;
-  botLevelEl.value = saved.level;
-}
-function syncBotLevel() { if (botLevelEl) botLevelEl.disabled = !vsBotEl.checked; }
-if (vsBotEl) { vsBotEl.addEventListener("change", syncBotLevel); syncBotLevel(); }
 // ===== 联机 UNO 前端 =====
 const el = (id) => document.getElementById(id);
 
@@ -191,6 +182,7 @@ function connect(roomId, mode) {
   currentRoom = roomId;
   manualLeave = false;
   wasKicked = false;
+  pendingLeave = false; // 上一次"离开房间"的标记必须清掉，否则之后掉线不会自动重连
   if (ws) { try { ws.close(); } catch (e) { /* 已关 */ } }
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -303,7 +295,8 @@ function handleMessage(data) {
       scorePanel.classList.add("hidden");
       if (rematchHint) rematchHint.textContent = "";
       if (rematchBtn) rematchBtn.disabled = false;
-      if (feed && !(feedSeeded && phase === "playing")) {
+      // 服务端保证 started 在"新一局的 state"之后到达，这里无条件清空并写开局
+      if (feed) {
         feed.clear();
         feed.push("start", "牌局开始，每人 7 张");
         feedSeeded = true;
@@ -382,6 +375,7 @@ function handleMessage(data) {
       wasKicked = true;
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
+      closePeek(); // 看牌面板的轮询定时器也要停掉
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = data.text + "（如需继续，请重新加入房间）";
@@ -853,10 +847,7 @@ createBtn.addEventListener("click", async () => {
   createBtn.disabled = true;
   lobbyMsg.textContent = "正在分配房间号…";
   try {
-      const botLevel = vsBotEl && vsBotEl.checked ? botLevelEl.value : "";
-  if (botLevel && window.MiniArcadeAI) MiniArcadeAI.setBotConfig("uno", { enabled: true, level: botLevel });
-  const botPart = botLevel ? (isPublic ? "?bot=" : "&bot=") + encodeURIComponent(botLevel) : "";
-  const res = await fetch("/api/room/new?game=uno" + (isPublic ? "" : "&private=1") + botPart);
+    const res = await fetch("/api/room/new?game=uno" + (isPublic ? "" : "&private=1"));
     const data = await res.json();
     if (!data.room) throw new Error(data.error || "分配失败");
     lobbyMsg.textContent = "";

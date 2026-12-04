@@ -14,11 +14,14 @@ async function waitFor(fn, ms = 5000, step = 100) {
   return null;
 }
 
+// 建房不再指定人机难度：进房后由房主在座位面板给空位「＋电脑」
 async function openBotRoom(game, level) {
   const user = await register(unique("ai"), "人机测试");
-  const r = await get(`/api/room/new?game=${game}&bot=${level}&private=1`, { cookie: user.cookie });
+  const r = await get(`/api/room/new?game=${game}&private=1`, { cookie: user.cookie });
   const ws = await connect(user.cookie, r.data.room);
-  await wait(500);
+  await wait(400);
+  send(ws, { type: "addBot", seat: 2, level });
+  await wait(800);
   return { user, room: r.data.room, ws };
 }
 
@@ -70,11 +73,11 @@ export default async function run() {
   // ---- 2) 联机五子棋：bot 自动应手 ----
   {
     const { ws } = await openBotRoom("gomoku", "easy");
-    const welcome = last(ws, "welcome");
-    const botSeat = (welcome?.players || []).find((p) => p.name.includes("电脑"));
-    check("五子棋房间自动加入 bot 座位", !!botSeat && botSeat.player === 2,
-      JSON.stringify(welcome?.players || []));
-    check("人机房自动开局", welcome?.phase === "playing", String(welcome?.phase));
+    const st0 = last(ws, "state");
+    const botSeat = (st0?.players || []).find((p) => p.name.includes("电脑"));
+    check("五子棋空位补上电脑座位", !!botSeat && botSeat.player === 2,
+      JSON.stringify(st0?.players || []));
+    check("补满两人后自动开局", st0?.phase === "playing", String(st0?.phase));
     send(ws, { type: "move", row: 7, col: 7 });
     const reply = await waitFor(() => {
       const m = last(ws, "move");
@@ -191,9 +194,10 @@ export default async function run() {
   {
     const { ws } = await openBotRoom("gomoku", "normal");
     send(ws, { type: "say", id: "thanks" });
+    // 开局问候也是电脑发的（"开局了，多指教"），这里只认回复表里的那句
     const reply = await waitFor(() => {
       const m = last(ws, "say");
-      return m && m.player === 2 ? m : null;
+      return m && m.player === 2 && m.text !== "开局了，多指教" ? m : null;
     }, 4000);
     check("电脑按回复表接话（承让 → 承让）", reply?.text === "承让", JSON.stringify(reply || {}));
 
@@ -249,11 +253,43 @@ export default async function run() {
     closeAll([a, b]);
   }
 
-  // ---- 7) 难度配置持久化与房间回显 ----
+  // ---- 7) 建房不再指定人机难度（旧链接的 bot 参数被忽略）----
   {
     const user = await register(unique("ai"), "难度测试");
     const r = await get("/api/room/new?game=ludo&bot=hard&private=1", { cookie: user.cookie });
     const chk = await get(`/api/room/check?room=${r.data.room}`, { cookie: user.cookie });
-    check("房间记录人机难度，邀请链接可保留", chk.data?.botLevel === "hard", JSON.stringify(chk.data));
+    check("建房忽略 bot 参数且不再回显难度",
+      r.data?.botLevel === undefined && chk.data?.botLevel === undefined,
+      JSON.stringify({ room: r.data, check: chk.data }));
+    const ws = await connect(user.cookie, r.data.room);
+    await wait(500);
+    const st = last(ws, "state");
+    check("带 bot 参数建的房间不会自动放电脑",
+      !(st?.players || []).some((p) => p.isBot), JSON.stringify(st?.players || []));
+    closeAll([ws]);
+  }
+
+  // ---- 11) 回归：UNO 补电脑后不自动开局，且可继续补第二台不同难度 ----
+  {
+    const user = await register(unique("aiU"), "UNO 房主");
+    const r = await get("/api/room/new?game=uno&private=1", { cookie: user.cookie });
+    const ws = await connect(user.cookie, r.data.room);
+    await wait(400);
+    send(ws, { type: "addBot", seat: 2, level: "easy" });
+    await wait(700);
+    let st = last(ws, "state");
+    check("UNO 补一台电脑后不会自动开局", st?.phase === "waiting", String(st?.phase));
+    send(ws, { type: "addBot", seat: 3, level: "hard" });
+    await wait(700);
+    st = last(ws, "state");
+    const bots = (st?.players || []).filter((p) => p.isBot);
+    check("UNO 可连续补两台不同难度的电脑",
+      bots.length === 2 && bots.some((b) => b.botLevel === "easy") && bots.some((b) => b.botLevel === "hard")
+      && st?.phase === "waiting", JSON.stringify(st?.players || []));
+    send(ws, { type: "start" });
+    await wait(800);
+    check("补完电脑后房主仍可正常开局", last(ws, "state")?.phase === "playing",
+      String(last(ws, "state")?.phase));
+    closeAll([ws]);
   }
 }

@@ -213,6 +213,77 @@ window.MiniArcadeSound = (() => {
     fallback(kind, Math.min(1, vol));
   }
 
+  // ===== 音频文件（真实录音 / 背景音乐）=====
+  // 放在 web/audio/ 下，同源加载，不需要改 CSP。
+  // 想换成自己的录音：直接覆盖同名文件即可，不用改代码。
+  const VOICE_FILES = {
+    didao: "audio/didao.wav"
+  };
+  const BGM_FILES = {
+    ludo: "audio/ludo-bgm.m4a"
+  };
+  const fileState = {};   // key -> { ok: boolean }
+  const bgm = { el: null, key: "" };
+
+  // 播放一个音频文件；文件不存在或被浏览器拒绝时静默返回 false，交给调用方兜底
+  function playFile(key, vol) {
+    const src = VOICE_FILES[key];
+    if (!src) return false;
+    const v = Math.min(1, Math.max(0.05, vol === undefined ? scale() : vol));
+    if (!v) return false;
+    try {
+      const el = new Audio(src);
+      el.preload = "auto";
+      el.setAttribute("playsinline", "");
+      el.volume = v;
+      const p = el.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => { fileState[key] = { ok: true }; }).catch(() => { fileState[key] = { ok: false }; });
+      }
+      return true;
+    } catch (e) {
+      fileState[key] = { ok: false };
+      return false;
+    }
+  }
+
+  // 背景音乐：循环播放；必须在用户手势里调用（对局开始按钮）才能自动播放
+  function bgmStart(key) {
+    const src = BGM_FILES[key];
+    if (!src) return false;
+    const vol = scale();
+    if (!vol) return false;
+    try {
+      if (!bgm.el) {
+        bgm.el = new Audio();
+        bgm.el.preload = "auto";
+        bgm.el.loop = true;
+        bgm.el.setAttribute("playsinline", "");
+      }
+      if (bgm.key !== key) {
+        bgm.key = key;
+        bgm.el.src = src;
+      }
+      bgm.el.volume = Math.min(1, Math.max(0.02, vol * 0.45)); // 背景音乐压低，别盖过音效
+      const p = bgm.el.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function bgmStop() {
+    try {
+      if (bgm.el) { bgm.el.pause(); bgm.el.currentTime = 0; }
+    } catch (e) { /* 忽略 */ }
+    bgm.key = "";
+  }
+
+  function bgmPlaying() {
+    return !!(bgm.el && !bgm.el.paused);
+  }
+
   // 页面加载时就尝试声明播放通道；不支持的环境会被 try/catch 忽略
   setAudioSession();
 
@@ -334,25 +405,34 @@ window.MiniArcadeSound = (() => {
         tone(ctx, 110, 0.16, "sine", 0.18, 0, 60, vol);
       });
     },
-    // 到达地道：优先中文语音，失败/不支持时用合成音兜底
+    // 到达地道：优先播录音文件，其次浏览器中文语音，最后用合成音兜底
     didao() {
       const v = scale();
-      if (v > 0) {
-        try {
-          if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
-            window.speechSynthesis.cancel();
-            const u = new SpeechSynthesisUtterance("地地道道地道");
-            u.lang = "zh-CN";
-            u.rate = 0.92;
-            u.pitch = 1.08;
-            u.volume = Math.min(1, Math.max(0.05, 0.95 * v));
-            window.speechSynthesis.speak(u);
-            return;
-          }
-        } catch (e) { /* 落到合成音 */ }
-      }
+      if (v <= 0) return;
+      // 1) 录音文件（web/audio/didao.wav，可用真人录音直接覆盖）
+      if (playFile("didao", Math.min(1, 0.95 * v))) return;
+      // 2) 浏览器语音合成（带儿化音与拖长音）
+      try {
+        if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance("地地道道儿，地道");
+          u.lang = "zh-CN";
+          u.rate = 0.86;
+          u.pitch = 0.88;
+          u.volume = Math.min(1, Math.max(0.05, 0.95 * v));
+          window.speechSynthesis.speak(u);
+          return;
+        }
+      } catch (e) { /* 落到合成音 */ }
+      // 3) 合成音兜底
       play("didao", (ctx, vol) => arp(ctx, [523, 659, 523], "triangle", 0.2, 0.14, 0.22, vol));
     },
+    // 背景音乐（飞行棋对局中循环）
+    bgmStart,
+    bgmStop,
+    bgmPlaying,
+    // 文件播放状态：设置里的"音效自检"可以据此提示
+    fileState: () => ({ ...fileState }),
     win() { play("win", (ctx, vol) => arp(ctx, [523.25, 659.25, 783.99, 1046.5], "triangle", 0.18, 0.13, 0.28, vol)); },
     resign() { play("resign", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.16, 0.14, 0.3, vol)); },
     lose() { play("lose", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.12, 0.13, 0.2, vol)); }

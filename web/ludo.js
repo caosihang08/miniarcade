@@ -1,12 +1,3 @@
-const vsBotEl = document.getElementById("vsBot");
-const botLevelEl = document.getElementById("botLevel");
-if (window.MiniArcadeAI && vsBotEl) {
-  const saved = MiniArcadeAI.botConfig("ludo");
-  vsBotEl.checked = saved.enabled;
-  botLevelEl.value = saved.level;
-}
-function syncBotLevel() { if (botLevelEl) botLevelEl.disabled = !vsBotEl.checked; }
-if (vsBotEl) { vsBotEl.addEventListener("change", syncBotLevel); syncBotLevel(); }
 // ===== 老北京飞行棋前端 =====
 // 棋盘几何由服务端 /api/ludo/rules 下发，保证与规则判定共用同一份坐标。
 // 所有判定由 DO 完成，这里只负责展示与交互。
@@ -73,7 +64,7 @@ let factions = {};
 let pieces = {};
 let turn = 0;
 let turnSeq = 0;
-let homeShow = null;
+let homeShow = [];
 let rematchBy2 = 0;
 let dice = 0;
 let needPass = false;
@@ -121,12 +112,12 @@ function personSvg(faction, year, size, mood) {
   return MiniArcadeLudoBoard.personSvg(board, faction, year, size, mood);
 }
 
-// 进地道后只在地道展示一个回合：turnSeq 前进一格就收回营地
+// 进地道后只在门楼展示一个回合：turnSeq 前进一格就收回营地
+// 同一个人连掷 6 时 turnSeq 不动，一回合里接连进的多枚会一起留在门楼
 function homeShowing() {
-  if (!homeShow) return null;
+  if (!Array.isArray(homeShow) || !homeShow.length) return [];
   const turns = board && board.homeShowTurns !== undefined ? board.homeShowTurns : 1;
-  const age = (turnSeq || 0) - (homeShow.seq || 0);
-  return age <= turns ? homeShow : null;
+  return homeShow.filter((h) => h && (turnSeq || 0) - (h.seq || 0) <= turns);
 }
 
 function truckSvg(faction) {
@@ -144,19 +135,32 @@ function nameOf(seat) {
   return p ? p.name : "玩家" + seat;
 }
 
-// 地道舞台：刚进地道的棋子在这里欢呼一个回合
-function renderHomeStage(seat, faction, idx) {
+// 地道舞台：刚进地道的棋子在这里欢呼一个回合（同回合多枚并排站）
+function renderHomeStage(items, homeOf) {
   const stage = boardApi && boardApi.homeStage;
   if (!stage) return;
-  const bits = Array.from({ length: 10 }, (_, i) =>
-    `<i style="--x:${(i * 37) % 100}%;--d:${(i % 5) * 0.11}s;--r:${(i % 2 ? 1 : -1) * 28}deg"></i>`).join("");
+  const list = items.slice(0, 4);
+  const last = list[list.length - 1];
+  const fleetSize = last ? (pieces[String(last.seat)] || []).length : 4;
+  const allHome = last ? homeOf(last.seat) >= fleetSize : false;
+  const glow = ((board && board.factions[last ? last.faction : 0]) || {}).color || "#f2cc60";
+  const bits = Array.from({ length: 12 }, (_, i) =>
+    `<i style="--x:${(i * 29 + 7) % 100}%;--d:${(i % 6) * 0.1}s;--r:${(i % 2 ? 1 : -1) * 32}deg"></i>`).join("");
+  const persons = list.map((it, i) => `
+    <span class="home-person" style="--i:${i}" title="${pieceLabel(it.seat, it.piece)} · 已进地道">
+      ${personSvg(it.faction, it.piece, 30, "cheer")}
+    </span>`).join("");
+  const caption = allHome
+    ? "全员到齐！"
+    : list.length > 1 ? `进地道 ×${list.length}` : "地道！";
+  stage.classList.toggle("is-solo", list.length === 1);
+  stage.classList.toggle("is-group", list.length > 1);
   stage.innerHTML = `
-    <span class="home-beam" aria-hidden="true"></span>
-    <span class="home-person" title="${pieceLabel(seat, idx)} · 已进地道">
-      ${personSvg(faction, idx, 34, "cheer")}
-    </span>
+    <span class="home-ring" style="--glow:${glow}" aria-hidden="true"></span>
+    <span class="home-beam" style="--glow:${glow}" aria-hidden="true"></span>
+    <span class="home-crowd">${persons}</span>
     <span class="home-confetti" aria-hidden="true">${bits}</span>
-    <span class="home-caption">地道！</span>`;
+    <span class="home-caption">${caption}</span>`;
   stage.classList.add("is-on");
 }
 
@@ -186,11 +190,13 @@ function renderPieces() {
   Object.keys(camps).forEach((k) => { if (camps[k]) camps[k].textContent = ""; });
   if (boardApi.homeStage) {
     boardApi.homeStage.textContent = "";
-    boardApi.homeStage.classList.remove("is-on");
+    boardApi.homeStage.classList.remove("is-on", "is-solo", "is-group");
   }
 
   const occupied = new Map();
   const show = homeShowing();
+  const onStage = new Set(show.map((h) => h.seat + ":" + h.piece));
+  const stageItems = [];
   const cheer = {};
 
   for (const seat of [1, 2, 3, 4]) {
@@ -198,10 +204,10 @@ function renderPieces() {
     (pieces[String(seat)] || []).forEach((pos, idx) => {
       if (!pos) return;
 
-      // 已进地道：先在中央门楼展示一个回合，之后收回营地凯旋席
+      // 已进地道：刚进门的（本回合内可能有多枚）留在中央门楼庆祝，其余收回营地凯旋席
       if (pos.z === "home") {
-        if (show && show.seat === seat && show.piece === idx) {
-          renderHomeStage(seat, faction, idx);
+        if (onStage.has(seat + ":" + idx)) {
+          stageItems.push({ seat, piece: idx, faction });
         } else {
           cheer[faction] = (cheer[faction] || 0) + 1;
           renderCampCheer(faction, seat, idx, cheer[faction]);
@@ -226,6 +232,11 @@ function renderPieces() {
       wrap.addEventListener("click", () => onPieceClick(idx));
       cell.appendChild(wrap);
     });
+  }
+
+  if (stageItems.length) {
+    const homeOf = (seat) => (pieces[String(seat)] || []).filter((p) => p && p.z === "home").length;
+    renderHomeStage(stageItems, homeOf);
   }
 }
 
@@ -300,6 +311,9 @@ function connect(roomId, mode) {
       if (new URLSearchParams(location.search).get("room")) {
         location.replace("/?gone=1");
       } else {
+        // 回到大厅，避免卡在一张已经失效的牌桌上
+        gameRoom.classList.add("hidden");
+        lobby.classList.remove("hidden");
         lobbyMsg.textContent = "进入房间失败：房间可能已被回收，请重新建房或让房主重发邀请链接";
       }
       return;
@@ -343,6 +357,8 @@ function handleMessage(data) {
         seatAutoShown = true;
         openSeatPanel();
       }
+      // 首次进房的分步引导
+      if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("ludoRoom", { delay: 1000 });
       break;
     case "state":
       if (data.hostUid !== undefined) hostUid = data.hostUid;
@@ -375,17 +391,21 @@ function handleMessage(data) {
       showNotice("撞上了！对手大运回营", "info");
       if (feed) feed.push("capture", `${nameOf(data.by)} 撞下 ${nameOf(data.victim)} 的大运`, { tag: "再来一次" });
       break;
-    case "arrived":
+    case "arrived": {
       if (window.MiniArcadeSound) MiniArcadeSound.didao();
-      showNotice("地地道道地道~ 到位！", "info");
-      if (feed) feed.push("home", `${nameOf(data.seat)} 的大运进地道！`, { tag: "地地道道" });
+      const done = data.total && data.home >= data.total;
+      const progress = data.home ? `（${data.home}/${data.total || 4}）` : "";
+      showNotice(done ? "全员进地道！地地道道地道~" : `地地道道地道~ 到位${progress}`, "info");
+      if (feed) feed.push("home", `${nameOf(data.seat)} 的大运进地道${progress}！`, { tag: done ? "全员到齐" : "地地道道" });
       break;
+    }
     case "finished":
       scoreboard = data.scoreboard || [];
       if (rematchBtn2 && mySeat > 0) rematchBtn2.classList.remove("hidden");
       if (feed && data.winner) feed.push("win", `${nameOf(data.winner)} 四辆大运全部进地道，拿下第一`);
       renderScoreboard();
       scorePanel.classList.remove("hidden");
+      if (window.MiniArcadeSound) MiniArcadeSound.bgmStop(); // 对局结束，停掉背景音乐
       if (mySeat !== 0) {
         if (data.winner === mySeat) {
           if (window.MiniArcadeSound) MiniArcadeSound.win();
@@ -411,7 +431,10 @@ function handleMessage(data) {
       if (rematchBtn) rematchBtn.disabled = false;
       break;
     case "started":
-      if (window.MiniArcadeSound) MiniArcadeSound.start();
+      if (window.MiniArcadeSound) {
+        MiniArcadeSound.start();
+        MiniArcadeSound.bgmStart("ludo"); // 对局背景音乐（循环，音量跟随设置）
+      }
       scorePanel.classList.add("hidden");
       rematchBy2 = 0;
       rematchBar.classList.add("hidden");
@@ -419,7 +442,8 @@ function handleMessage(data) {
       if (rematchBtn) rematchBtn.disabled = false;
       if (rematchBtn2) { rematchBtn2.disabled = false; rematchBtn2.classList.add("hidden"); }
       // 中途加入时可能迟到收到 started，此时战报已有内容，不能清空重来
-      if (feed && !(feedSeeded && phase === "playing")) {
+      // 服务端保证 started 在"新一局的 state"之后到达，这里无条件清空并写开局
+      if (feed) {
         feed.clear();
         feed.push("start", "对局开始，掷出 6 才能派大运出发");
         feedSeeded = true;
@@ -452,6 +476,7 @@ function handleMessage(data) {
       manualLeave = true;
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
+      if (window.MiniArcadeSound) MiniArcadeSound.bgmStop();
       try { if (ws) ws.close(); } catch (e) { /* 已关 */ }
       scorePanel.classList.add("hidden");
       location.replace("/?closed=1");
@@ -460,6 +485,7 @@ function handleMessage(data) {
       manualLeave = true;
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
+      if (window.MiniArcadeSound) MiniArcadeSound.bgmStop();
       try { if (ws) ws.close(); } catch (e) { /* 已关 */ }
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
@@ -468,6 +494,7 @@ function handleMessage(data) {
       break;
     case "kicked":
       wasKicked = true;
+      if (window.MiniArcadeSound) MiniArcadeSound.bgmStop();
       clearTimeout(reconnectTimer);
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
@@ -475,6 +502,17 @@ function handleMessage(data) {
       break;
     case "error":
       showNotice(data.text || "操作失败", "error");
+      break;
+    case "system":
+      if (data.text) showNotice(data.text, "info");
+      break;
+    case "opponentLeft":
+      showNotice(data.text || "有人掉线了，60 秒内可重连回原座位", "info");
+      break;
+    case "leaderboardStale":
+      showNotice("战绩写入失败，稍后刷新页面即可看到最新积分", "error");
+      break;
+    case "leaderboardUpdated":
       break;
   }
 }
@@ -489,7 +527,7 @@ function applyState(s) {
   pieces = s.pieces || {};
   turn = s.turn;
   turnSeq = s.turnSeq || 0;
-  homeShow = s.homeShow || null;
+  homeShow = Array.isArray(s.homeShow) ? s.homeShow : (s.homeShow ? [s.homeShow] : []);
   dice = s.dice || 0;
   needPass = !!s.needPass;
   winner = s.winner || 0;
@@ -526,6 +564,16 @@ function renderPlayers() {
     const nm = document.createElement("span");
     nm.textContent = p.name + (p.player === mySeat ? "（你）" : "") + (p.connected === false ? "（掉线）" : "");
     chip.append(role, nm);
+    if (p.player > 0) {
+      const fleet = pieces[String(p.player)] || [];
+      const homeN = fleet.filter((x) => x && x.z === "home").length;
+      if (homeN > 0) {
+        const badge = document.createElement("i");
+        badge.className = "chip-home";
+        badge.textContent = `进 ${homeN}/${fleet.length || 4}`;
+        chip.appendChild(badge);
+      }
+    }
     if (p.isHost) {
       const host = document.createElement("i");
       host.className = "chip-host";
@@ -713,7 +761,10 @@ async function copy(text, msg) {
   catch (e) { showNotice("复制失败，请手动复制", "error"); }
 }
 el("copyRoomBtn").addEventListener("click", () => copy(currentRoom, "房间号已复制"));
-el("copyLinkBtn").addEventListener("click", () => copy(location.href, "邀请链接已复制"));
+el("copyLinkBtn").addEventListener("click", () => {
+  const room = currentRoom || roomLabel.textContent;
+  copy(location.origin + "/ludo?room=" + encodeURIComponent(room), "邀请链接已复制");
+});
 
 
 // ===== 局内快捷发言 =====
@@ -817,15 +868,21 @@ async function requireLogin() {
 
 el("createBtn").addEventListener("click", async () => {
   if (!nameInput.value.trim()) return;
-    const botLevel = vsBotEl && vsBotEl.checked ? botLevelEl.value : "";
-  if (botLevel && window.MiniArcadeAI) MiniArcadeAI.setBotConfig("ludo", { enabled: true, level: botLevel });
-  const botPart = botLevel ? "&bot=" + encodeURIComponent(botLevel) : "";
-  const res = await fetch("/api/room/new?game=ludo" + (publicRoom.checked ? "" : "&private=1") + botPart);
+  const isPublic = !publicRoom || publicRoom.checked;
+  if (window.MiniArcadeSettings) MiniArcadeSettings.set("autoPublic", isPublic);
+  const res = await fetch("/api/room/new?game=ludo" + (isPublic ? "" : "&private=1"));
   const data = await res.json();
   if (!data.room) { lobbyMsg.textContent = data.error || "建房失败"; return; }
   lobbyMsg.textContent = "";
+  // 建房后把房间号写进地址栏，复制邀请链接才带得上房间号
+  try { history.replaceState(null, "", "ludo.html?room=" + encodeURIComponent(data.room)); } catch (e) { /* 忽略 */ }
   connect(data.room, intentMode);
 });
+// 建房默认公开与否跟设置走
+if (window.MiniArcadeSettings && publicRoom) {
+  publicRoom.checked = MiniArcadeSettings.get("autoPublic");
+}
+
 el("joinBtn").addEventListener("click", async () => {
   const room = roomInput.value.trim();
   if (!/^\d{6}$/.test(room)) { lobbyMsg.textContent = "请输入 6 位房间号"; return; }
@@ -853,6 +910,6 @@ el("joinBtn").addEventListener("click", async () => {
     lobbyMsg.textContent = "正在通过邀请链接进入房间…";
     connect(invite, intentMode);
   }
-  if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("ludo", { delay: 800 });
+  if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("ludoLobby", { delay: 800 });
   window.__pageReady = "ludo";
 })();

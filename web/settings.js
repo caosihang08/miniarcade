@@ -346,6 +346,21 @@ const MiniArcadeSettings = (() => {
     return p && p.seen ? "已看过" : "未看过";
   }
 
+  // 当前页面对应的分步引导 key：必须与 guide.js 的 TOURS 一一对应，
+  // 否则「重看」会因为找不到路线而静默失效（历史上 UNO 就踩过这个坑）。
+  const PAGE_TOURS = {
+    home: ["site", "首页"],
+    gomoku: ["gomoku", "单机五子棋"],
+    multiplayer: ["multiplayerLobby", "联机五子棋"],
+    uno: ["unoLobby", "联机 UNO"],
+    ludo: ["ludoLobby", "老北京飞行棋"]
+  };
+  function pageTour() {
+    const nav = document.querySelector(".top-nav[data-nav]");
+    const name = nav ? nav.dataset.nav : "";
+    return PAGE_TOURS[name] || ["site", "本站"];
+  }
+
   function syncRow() {
     const row = h("div", "settings-row");
     const text = h("div", "settings-text");
@@ -510,17 +525,16 @@ const MiniArcadeSettings = (() => {
     g3.append(segmentRow("guideAuto", "进入游戏自动引导", "分步高亮讲解，随时可跳过", [["first", "仅首次"], ["always", "每次"], ["off", "关闭"]], !guide));
     g3.append(switchRow("guideHints", "局内规则提示", "第一次遇到关键规则时弹一条小贴士（如 UNO 的 +4、喊 UNO）", !guide));
 
-    g3.append(actionRow("五子棋引导", `分步引导：${progressText("gomoku")}`, [
-      { text: "重看", onClick: () => runTour("gomoku") }
+    const [tourKey, tourName] = pageTour();
+    g3.append(actionRow("本页分步引导", `${tourName}：${progressText(tourKey)}`, [
+      { text: "重看", onClick: () => runTour(tourKey) }
     ]));
-    g3.append(actionRow("UNO 引导", `分步引导：${progressText("uno")}`, [
-      { text: "重看", onClick: () => runTour("uno") }
-    ]));
-    g3.append(actionRow("说明书", "随时查询基础规则、牌型与常见超时", [
+    g3.append(actionRow("说明书", "随时查询基础规则、每张牌的作用、流程与常见超时", [
       { text: "基础", onClick: () => openManual("site") },
-      { text: "超时", onClick: () => openManual("limits") },
       { text: "五子棋", onClick: () => openManual("gomoku") },
-      { text: "UNO", onClick: () => openManual("uno") }
+      { text: "UNO", onClick: () => openManual("uno") },
+      { text: "飞行棋", onClick: () => openManual("ludo") },
+      { text: "超时", onClick: () => openManual("limits") }
     ]));
     g3.append(actionRow("指引进度", "清除已看记录，下次进入会重新引导", [
       {
@@ -646,10 +660,14 @@ const MiniArcadeSettings = (() => {
   // 切回标签页时补一次同步：在另一台设备改过设置，回来就能看到
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
-    if (localDirty || isDirty()) return;          // 本机有未上传改动时不覆盖
     if (Date.now() - sync.lastSyncAt < 30000) return;
+    // 本机有未上传改动时：不能被服务器覆盖，但要把改动补传上去（上次上传失败也算）
+    if (localDirty || isDirty()) { pushPrefs(); return; }
     syncPrefs();
   });
+
+  // 网络恢复后自动补传一次
+  window.addEventListener("online", () => { if (localDirty || isDirty()) pushPrefs(); });
 
   // 关页面前把没发出去的改动尽量送达
   window.addEventListener("pagehide", flushPrefs);

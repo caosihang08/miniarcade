@@ -39,22 +39,5 @@ export function hostInfo(state) {
   return { hostUid: state.hostUid || "", hostName: state.hostName || "" };
 }
 
-// 解散：通知所有人、关闭连接、删房间号与 DO 存储
-export async function dissolveRoom(room, state, text) {
-  room._dissolving = true;
-  // 先把"在局"标记清掉：排行榜的观战入口必须立刻消失，
-  // 否则房间号被回收后会指向一个不存在的房间。
-  try {
-    if (typeof room.clearLive === "function") await room.clearLive(state);
-  } catch (e) { /* 统计失败不影响解散 */ }
-  room.broadcast({ type: "roomClosed", text });
-  for (const ws of room.ctx.getWebSockets()) {
-    try { ws.close(1000, "roomClosed"); } catch (e) { /* 已断 */ }
-  }
-  if (state.roomId && room.env.DB) {
-    try {
-      await room.env.DB.prepare("DELETE FROM rooms WHERE room_id = ?").bind(state.roomId).run();
-    } catch (e) { /* 忽略 */ }
-  }
-  await room.ctx.storage.deleteAll();
-}
+// 解散逻辑已收敛到 RoomCore.dissolveRoom()（三个 DO 共用，且会复位 _dissolving）。
+

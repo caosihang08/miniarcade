@@ -1,20 +1,18 @@
 // Durable Object：一个实例 = 一间「老北京飞行棋」房间
 // 规则与传统飞行棋一致，只做形式替换：飞机→大一大二大三四大运小人，
 // 远途飞行→大运重卡直达，终点→地道。骰子、走子、吃子、积分全部服务端权威。
-import { DurableObject } from "cloudflare:workers";
+import { RoomCore } from "./room-core.js";
 import {
   TRACK, STARTS, ENTRIES, LANES, BASES, CENTER, TRUCK_CELLS, FACTIONS,
   stepPiece, coordFor, sameCell, clonePos, progressOf, boardInfo
 } from "./ludo-rules.js";
 import { ludoDeltas, gamesPlayed, clampRating, BASE_RATING } from "./rating.js";
-import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
-import { initHost, pickEarliest, setHost, saveHost, hostInfo, dissolveRoom } from "./room-host.js";
+import { hostInfo } from "./room-host.js";
 import {
-  ai, levelFromHeaders, ensureBot, addBot, removeBot, botLevelAt,
+  ai, botLevelAt,
   isBot, isBotPid, BotScheduler,
-  othersAllBots, firstBotSeat, scheduleBotReply, botGreeting, botFinishLine, botRematchLine
+  othersAllBots, firstBotSeat, botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
-import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
 
 const MAX_SEATS = 4;
 const SEATS = [1, 2, 3, 4];
@@ -22,10 +20,20 @@ const MAX_SIX_STREAK = 3;   // 连掷三个 6，本回合作废（传统飞行�
 const GRACE_MS = 60 * 1000;
 const PHASE = { WAITING: "waiting", PLAYING: "playing", FINISHED: "finished" };
 
-export class LudoRoom extends DurableObject {
+export class LudoRoom extends RoomCore {
   constructor(ctx, env) {
     super(ctx, env);
     this.bot = new BotScheduler(this);
+  }
+
+  // RoomCore 需要的静态配置
+  cfg() {
+    return { game: "ludo", seats: SEATS, maxPlayers: MAX_SEATS, graceMs: GRACE_MS };
+  }
+
+  // 座位被释放时清掉该座位的棋子（避免棋盘上留下无人认领的大运）
+  onSeatVacated(state, seat) {
+    if (state.pieces) delete state.pieces[String(seat)];
   }
 
   // ===== 连接入口 =====
@@ -33,63 +41,15 @@ export class LudoRoom extends DurableObject {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected websocket", { status: 426 });
     }
-    const pid = request.headers.get("X-User-Id") || "";
-    if (!pid) return new Response("请先登录", { status: 401 });
-    let name = "玩家";
-    try { name = decodeURIComponent(request.headers.get("X-Display-Name") || "") || "玩家"; } catch (e) { /* 默认 */ }
-    name = name.trim().slice(0, 12) || "玩家";
-    const uid = request.headers.get("X-User-Uid") || "";
-    const silent = request.headers.get("X-Silent") === "1";
-    const roomId = request.headers.get("X-Room-Id") || "";
-    const mode = new URL(request.url).searchParams.get("mode") || "auto";
-    let hostName = "";
-    try { hostName = decodeURIComponent(request.headers.get("X-Host-Name") || ""); } catch (e) { /* 默认 */ }
+    // 身份解析、顶号、分配座位、房主兜底、过期清理都在 RoomCore.acceptConnection()
+    const ctx = await this.acceptConnection(request);
+    if (!ctx) return new Response("请先登录", { status: 401 });
+    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
+    await this.afterConnect(ctx);
+    return new Response(null, { status: 101, webSocket: ctx.client });
+  }
 
-    const state = await this.getState();
-    state.roomId = roomId;
-    initHost(state, request.headers.get("X-Host-Id") || "", "", hostName);
-    if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; }
-    // 人机房间：座位 2 放 bot，随后正常按入座顺序分阵营
-    const botLevel = levelFromHeaders(request);
-    if (botLevel) ensureBot(state, 2, botLevel);
-    this.expireSeats(state);
-
-    await this.ctx.storage.deleteAlarm();
-    if (roomId && this.env.DB) {
-      try {
-        await this.env.DB.prepare("UPDATE rooms SET last_active_at = ? WHERE room_id = ?")
-          .bind(Date.now(), roomId).run();
-      } catch (e) { /* 忽略 */ }
-    }
-
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair);
-
-    for (const old of this.ctx.getWebSockets()) {
-      const oa = old.deserializeAttachment();
-      if (oa && oa.pid === pid) {
-        old.serializeAttachment({ ...oa, kicked: true });
-        try { old.send(JSON.stringify({ type: "kicked", text: "该账号已在其他窗口进入房间" })); } catch (e) { /* 已断 */ }
-        try { old.close(1000, "kicked"); } catch (e) { /* 已关 */ }
-      }
-    }
-
-    this.ctx.acceptWebSocket(server);
-    const player = this.assignSeat(state, pid, name, uid, mode === "spectate");
-    server.serializeAttachment({ pid, name, uid, silent, player, joinedAt: Date.now() });
-
-    if (!state.hostPid && player > 0) {
-      setHost(state, { pid, uid, name });
-      await saveHost(this.env, state.roomId, state);
-    }
-    if (state.phase !== PHASE.PLAYING && !state.factions[String(player)] && player > 0) {
-      // 未开局时按入座顺序分配阵营，开局后锁定
-      const order = this.seatedSeats(state);
-      order.forEach((seat, idx) => { state.factions[String(seat)] = idx; });
-    }
-    await this.setState(state);
-    if (await this.hostVacancy(state)) return new Response("房间已解散", { status: 409 });
-
+  async afterConnect({ server, state, player, name, roomId }) {
     try {
       server.send(JSON.stringify({
         type: "welcome",
@@ -105,9 +65,41 @@ export class LudoRoom extends DurableObject {
     this.sendStateTo(server, state);
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
     this.broadcast({ type: "presence", action: "join", player, name }, server);
-    this.broadcastState(state);
-    return new Response(null, { status: 101, webSocket: client });
+    await this.broadcastState(state);
   }
+
+  // 终局后也锁定座位：否则换座会重排阵营，而棋子还停在终局位置，颜色会错位
+  seatLocked(state) {
+    return state.phase === PHASE.PLAYING || state.phase === PHASE.FINISHED;
+  }
+
+  // 座位变动后重排阵营（开局后锁定）；进房时如果已有阵营就不重排
+  afterSeatChange(state, info = {}) {
+    if (state.phase === PHASE.PLAYING) return;
+    if (info.kind === "connect" && info.player && state.factions[String(info.player)]) return;
+    this.assignFactions(state);
+  }
+
+  // 轮到电脑时触发它行动
+  kickBotIfTurn(state) {
+    if (state.phase === PHASE.PLAYING && isBot(state, state.turn)) this.kickBot();
+  }
+
+  // 有人永久离席：对局中本局作废
+  onSeatsExpired(state) {
+    if (state.phase !== PHASE.PLAYING) return false;
+    this.abortGame(state, "有人离开，本局作废");
+    return true;
+  }
+
+  // 对局中主动离开：本局作废并清掉排行榜的在局标记（已自行落盘）
+  async leaveDuringPlay(ws, a, state) {
+    this.abortGame(state, `${a.name} 离开了，本局作废`);
+    await this.setState(state);
+    await this.clearLive(state);
+    return true;
+  }
+
 
   // ===== 消息入口 =====
   async webSocketMessage(ws, message) {
@@ -116,13 +108,8 @@ export class LudoRoom extends DurableObject {
     const a = ws.deserializeAttachment();
     if (!a) return;
     const state = await this.getState();
-    const before = JSON.stringify(state.seats);
-    this.expireSeats(state);
-    if (before !== JSON.stringify(state.seats)) {
-      await this.setState(state);
-      await this.broadcastState(state);
-      if (await this.hostVacancy(state)) return;
-    }
+    const expired = await this.settleExpiredSeats(state);
+    if (expired.removed && await this.hostVacancy(state)) return;
 
     switch (data.type) {
       case "start": await this.handleStart(ws, a, state); break;
@@ -134,7 +121,7 @@ export class LudoRoom extends DurableObject {
       case "roll": await this.handleRoll(ws, a, state); break;
       case "move": await this.handleMove(ws, a, state, data); break;
       case "pass": await this.handlePass(ws, a, state); break;
-      case "say": await this.handleSay(ws, a, state, data); break;
+      case "say": await this.handleSay(ws, a, data); break;
       case "sit":
       case "takeSeat": await this.handleSit(ws, a, state, data); break;
       case "stand": await this.handleStand(ws, a, state); break;
@@ -142,50 +129,7 @@ export class LudoRoom extends DurableObject {
     }
   }
 
-  // ===== 电脑座位：房主可给任意空位补人机，支持四个座位多个电脑 =====
-  async handleBot(ws, a, state, data, adding) {
-    if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以安排电脑");
-    const result = adding
-      ? addBot(state, data && data.seat, data && data.level, MAX_SEATS)
-      : removeBot(state, data && data.seat);
-    if (!result.ok) return this.err(ws, result.error);
-    if (state.phase === PHASE.WAITING) this.assignFactions(state);
-    await this.setState(state);
-    await this.broadcastState(state);
-    this.broadcast({
-      type: "system",
-      text: adding ? `${result.name} 坐上了 ${data.seat} 号位` : `电脑离开了 ${data.seat} 号位`
-    });
-  }
-
-  async webSocketClose(ws) {
-    if (this._dissolving) return;
-    const a = ws.deserializeAttachment();
-    try { ws.close(); } catch (e) { /* 已关 */ }
-    if (a && a.kicked) return;
-    const state = await this.getState();
-    if (!a || a.player === 0) {
-      this.broadcast({ type: "presence", action: "leave", player: 0, name: a ? a.name : "" }, ws);
-      if (await this.hostVacancy(state)) return;
-      await this.broadcastState(state);
-      if (this.seatedCount(state) === 0) await this.scheduleReclaim();
-      return;
-    }
-    const seat = state.seats[String(a.player)];
-    const already = seat && seat.pid === a.pid && seat.connected === false;
-    if (seat && seat.pid === a.pid && !already) {
-      seat.connected = false;
-      seat.disconnectedAt = Date.now();
-      await this.setState(state);
-      this.broadcast({ type: "presence", action: "leave", player: a.player, name: a.name }, ws);
-      this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回原座位` });
-    }
-    if (already) return;
-    await this.broadcastState(state);
-    await this.scheduleReclaim();
-  }
-
-  async webSocketError() { /* 交给 close 统一处理 */ }
+  // ===== 电脑座位 / 断线 / 座位 / 房主 / 解散 / 回收：全部由 RoomCore 提供 =====
 
   // ===== 开局 =====
   async handleStart(ws, a, state) {
@@ -212,6 +156,8 @@ export class LudoRoom extends DurableObject {
     state.lastAction = "对局开始，掷出 6 才能派大运出发";
     state.startedAt = Date.now();
     state.finishedAt = 0;
+    state.turnSeq = 0;
+    state.homeShow = [];
     state.pieces = {};
     state.factions = {};
     seats.forEach((seat, idx) => {
@@ -257,6 +203,9 @@ export class LudoRoom extends DurableObject {
       setTimeout(async () => {
         const st = await this.getState();
         if (st.phase !== PHASE.FINISHED || st.rematchBy !== a.player) return;
+        // 发起者可能已经离席：人数不足就不能开局（否则会出现 0/1 人局）
+        if (!this.isSeatOwner(st, a.player, a.pid)) return;
+        if (this.seatedSeats(st).length < 2) return;
         await this.beginGame(st, a);
         if (botSeat) botRematchLine(this, st, botSeat);
       }, 750);
@@ -333,6 +282,13 @@ export class LudoRoom extends DurableObject {
     return out;
   }
 
+  // 记录"刚进地道"的棋子：同一回合可能连进多枚，用数组全部保留，换手后由前端按 seq 收回
+  addHomeShow(state, seat, piece) {
+    const list = Array.isArray(state.homeShow) ? state.homeShow.slice() : [];
+    list.push({ seat, piece, seq: state.turnSeq || 0 });
+    state.homeShow = list.slice(-8);
+  }
+
   // ===== 走棋 =====
   async handleMove(ws, a, state, data) {
     if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
@@ -375,19 +331,23 @@ export class LudoRoom extends DurableObject {
     }
 
     // 只有真正停在 home 才算抵达；点位超出会回弹到归家道，不能播报"进地道"
+    const homeCount = pieces.filter((p) => p && p.z === "home").length;
     if (to.z === "home") {
-      state.homeShow = { seat, piece: idx, seq: state.turnSeq || 0 };
-      this.broadcast({ type: "arrived", seat, piece: idx });
+      this.addHomeShow(state, seat, idx);
+      this.broadcast({ type: "arrived", seat, piece: idx, home: homeCount, total: pieces.length });
     }
 
     const done = pieces.every((p) => p && p.z === "home");
     state.dice = 0;
     state.needPass = false;
-    state.lastAction = captured
-      ? `${this.seatName(state, seat)} 逮住对手，再来一次`
-      : state.sixStreak
-        ? `${this.seatName(state, seat)} 掷出 6，再来一次`
-        : `${this.seatName(state, seat)} 前进一步`;
+    // 一回合里连续掷 6 可能接连进两三枚，战报要能说明"这步进了几号、到第几枚"
+    const bits = [];
+    if (to.z === "home") bits.push(`大运进地道（${homeCount}/${pieces.length}）`);
+    if (captured) bits.push("逮住对手");
+    if (state.sixStreak > 0) bits.push("掷出 6");
+    state.lastAction = bits.length
+      ? `${this.seatName(state, seat)} ${bits.join("，")}${captured || state.sixStreak > 0 ? "，再来一次" : ""}`
+      : `${this.seatName(state, seat)} 前进一步`;
 
     if (done) { await this.finishGame(state, seat); return; }
 
@@ -417,25 +377,7 @@ export class LudoRoom extends DurableObject {
     this.kickBot();
   }
 
-  // ===== 局内快捷发言：白名单 + 防刷屏，与另外两款游戏一致 =====
-  async handleSay(ws, a, state, data) {
-    const resolved = resolveSay(data);
-    if (!resolved) return this.err(ws, "这条消息不可用");
-    const now = Date.now();
-    if (now - (a.lastSayAt || 0) < SAY_MIN_INTERVAL_MS) return this.err(ws, "说太快了，缓一缓");
-
-    let windowStart = a.sayWindowStart || 0;
-    let count = a.sayCount || 0;
-    if (!windowStart || now - windowStart > 60000) { windowStart = now; count = 0; }
-    if (count >= SAY_MAX_PER_MIN) return this.err(ws, "发言太频繁，休息一下");
-
-    ws.serializeAttachment({ ...a, lastSayAt: now, sayWindowStart: windowStart, sayCount: count + 1 });
-    this.broadcast({
-      type: "say", player: a.player, name: a.name, uid: a.uid || "",
-      kind: resolved.kind, text: resolved.text || "", emoji: resolved.emoji || "", tone: resolved.tone || ""
-    });
-    scheduleBotReply(this, state, a.player, resolved);
-  }
+  // ===== 局内快捷发言：由 RoomCore 提供（白名单 + 防刷屏）=====
 
   // 未开局时按座位顺序重排阵营；补电脑/换座后调用，避免颜色与座位对不上
   assignFactions(state) {
@@ -563,135 +505,22 @@ export class LudoRoom extends DurableObject {
     this.broadcast({ type: "leaderboardUpdated" });
   }
 
-  // ===== 座位 / 房主 =====
-  async handleSit(ws, a, state, data) {
-    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，不能换座位");
-    const want = Number(data && data.seat);
-    const current = this.seatedSeats(state).find((n) => state.seats[String(n)].pid === a.pid);
-    let target = SEATS.includes(want) ? want : 0;
-    if (target && state.seats[String(target)] && state.seats[String(target)].pid !== a.pid) {
-      return this.err(ws, "这个座位已经有人了");
-    }
-    if (!target) target = SEATS.find((n) => !state.seats[String(n)] || state.seats[String(n)].pid === a.pid) || 0;
-    if (!target) return this.err(ws, "座位已满，只能观战");
-    if (current && current !== target) state.seats[String(current)] = null;
-    const seat = state.seats[String(target)];
-    if (!seat || seat.pid !== a.pid) {
-      state.seats[String(target)] = {
-        pid: a.pid, uid: a.uid || "", name: a.name,
-        connected: true, disconnectedAt: 0, joinedAt: Date.now()
-      };
-    } else {
-      seat.connected = true;
-      seat.disconnectedAt = 0;
-    }
-    this.seatedSeats(state).forEach((n, idx) => { state.factions[String(n)] = idx; });
-    await this.setState(state);
-    ws.serializeAttachment({ ...a, player: target });
-    ws.send(JSON.stringify({ type: "seat", player: target }));
-    await this.broadcastState(state);
-    this.broadcast({ type: "seatChanged", player: target, name: a.name });
-  }
-
-  async handleStand(ws, a, state) {
-    if (a.player === 0) return this.err(ws, "你已经在观战席");
-    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中，不能退出座位");
-    if (state.seats[String(a.player)] && state.seats[String(a.player)].pid === a.pid) {
-      state.seats[String(a.player)] = null;
-    }
-    this.seatedSeats(state).forEach((n, idx) => { state.factions[String(n)] = idx; });
-    await this.setState(state);
-    ws.serializeAttachment({ ...a, player: 0 });
-    ws.send(JSON.stringify({ type: "seat", player: 0 }));
-    await this.broadcastState(state);
-  }
-
-  async handleLeave(ws, a, state, data) {
-    if (this._dissolving) return;
-    const players = this.playerEntries(state);
-    if (state.hostPid === a.pid) {
-      const requested = players.find((p) => p.pid !== a.pid && p.uid && p.uid === (data && data.nextHostUid));
-      const next = requested || pickEarliest(players, a.pid);
-      if (!next) { await dissolveRoom(this, state, "房主已离开，房间已解散"); return; }
-      setHost(state, next);
-      await this.setState(state);
-      await saveHost(this.env, state.roomId, state);
-      this.broadcast({ type: "hostChanged", ...hostInfo(state) });
-      this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
-    }
-    if (a.player !== 0 && state.phase === PHASE.PLAYING) {
-      this.abortGame(state, `${a.name} 离开了，本局作废`);
-    }
-    this.releaseSeat(state, a);
-    await this.setState(state);
-    await this.broadcastState(state);
-    try { ws.send(JSON.stringify({ type: "left" })); } catch (e) { /* 已断 */ }
-    try { ws.close(1000, "leave"); } catch (e) { /* 已关 */ }
-  }
-
-  async hostVacancy(state) {
-    if (this._dissolving || !state.hostPid) return false;
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (a && a.pid === state.hostPid && !a.kicked) return false;
-    }
-    const next = pickEarliest(this.playerEntries(state), state.hostPid);
-    if (!next) { await dissolveRoom(this, state, "房主已离开，房间已解散"); return true; }
-    setHost(state, next);
-    await this.setState(state);
-    await saveHost(this.env, state.roomId, state);
-    this.broadcast({ type: "hostChanged", ...hostInfo(state) });
-    this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
-    return false;
-  }
-
-  playerEntries(state) {
-    return this.seatedSeats(state)
-      .filter((n) => !isBot(state, n))
-      .map((n) => ({ seat: n, ...state.seats[String(n)] }));
-  }
-
-  releaseSeat(state, a) {
-    if (a.player !== 0 && state.seats[String(a.player)] && state.seats[String(a.player)].pid === a.pid) {
-      state.seats[String(a.player)] = null;
-    }
-  }
+  // ===== 座位 / 房主 / 解散 / 回收：全部由 RoomCore 提供 =====
 
   abortGame(state, text) {
     state.phase = PHASE.WAITING;
     state.pieces = {};
     state.dice = 0;
     state.needPass = false;
+    state.turnSeq = 0;
+    state.homeShow = [];
     state.winner = 0;
     state.scoreboard = [];
     state.replay = null;
     state.lastAction = text;
   }
 
-  // ===== 回收 =====
-  async scheduleReclaim() {
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.setAlarm(Date.now() + GRACE_MS + 5000);
-  }
-
-  async alarm() {
-    const state = await this.getState();
-    if (await this.hostVacancy(state)) return;
-    if (this.ctx.getWebSockets().length > 0) return;
-    if (state.phase === PHASE.PLAYING) this.abortGame(state, "全员掉线，本局作废");
-    const roomId = state.roomId || "";
-    await this.clearLive(state);
-    await this.ctx.storage.deleteAll();
-    // 与其他两种房间一致：号码必须从 rooms 表删掉，否则首页/排行榜会留下幽灵房间
-    if (roomId && this.env.DB) {
-      try {
-        await this.env.DB.prepare("DELETE FROM rooms WHERE room_id = ?").bind(roomId).run();
-      } catch (e) { /* 忽略 */ }
-    }
-  }
-
   // ===== 工具 =====
-  err(ws, text) { ws.send(JSON.stringify({ type: "error", text })); }
   recordEvent(state, event) {
     state.history = state.history || [];
     state.history.push(event);
@@ -843,16 +672,22 @@ export class LudoRoom extends DurableObject {
         });
       }
     }
+    const homeCount = pieces.filter((p) => p && p.z === "home").length;
     if (pick.to.z === "home") {
-      state.homeShow = { seat, piece: idx, seq: state.turnSeq || 0 };
-      this.broadcast({ type: "arrived", seat, piece: idx });
+      this.addHomeShow(state, seat, idx);
+      this.broadcast({ type: "arrived", seat, piece: idx, home: homeCount, total: pieces.length });
     }
 
     const done = pieces.every((p) => p && p.z === "home");
     state.dice = 0;
     state.needPass = false;
-    state.lastAction = captured ? `${botName} 逮住对手，再来一次`
-      : `${botName} 的大运前进${state.sixStreak ? "（额外回合）" : ""}`;
+    const bits = [];
+    if (pick.to.z === "home") bits.push(`大运进地道（${homeCount}/${pieces.length}）`);
+    if (captured) bits.push("逮住对手");
+    if (state.sixStreak > 0) bits.push("掷出 6");
+    state.lastAction = bits.length
+      ? `${botName} ${bits.join("，")}${captured || state.sixStreak > 0 ? "，再来一次" : ""}`
+      : `${botName} 的大运前进一步`;
     if (done) { await this.finishGame(state, seat); return; }
     if (state.sixStreak > 0 || captured) {
       await this.setState(state);
@@ -900,7 +735,9 @@ export class LudoRoom extends DurableObject {
       turn: state.turn,
       rematchBy: state.rematchBy || 0,
       turnSeq: state.turnSeq || 0,
-      homeShow: state.homeShow || null,
+      homeShow: Array.isArray(state.homeShow)
+        ? state.homeShow
+        : (state.homeShow ? [state.homeShow] : []),
       dice: state.dice || 0,
       needPass: !!state.needPass,
       winner: state.winner || 0,
@@ -926,83 +763,20 @@ export class LudoRoom extends DurableObject {
     await this.syncRoomRow(state);
   }
 
-  broadcast(msg, exclude = null) {
-    const text = JSON.stringify(msg);
-    for (const ws of this.ctx.getWebSockets()) {
-      if (ws === exclude) continue;
-      try { ws.send(text); } catch (e) { /* 已断 */ }
-    }
-  }
-
-  async markLive(state) {
-    const players = this.seatedSeats(state)
-      .map((n) => state.seats[String(n)])
-      .filter((s) => s && s.pid && !isBotPid(s.pid));
-    await markLiveDb(this.env, "ludo", state.roomId, players);
-  }
-
-  async clearLive(state) {
-    const ids = this.seatedSeats(state).map((n) => state.seats[String(n)]?.pid).filter(Boolean);
-    await clearLiveDb(this.env, "ludo", ids);
-  }
-
-  async syncRoomRow(state) {
-    await syncRoomRowDb(this.env, state.roomId, this.seatedCount(state), state.phase, MAX_SEATS, this);
-  }
-
-  async getState() { return (await this.ctx.storage.get("state")) || this.defaultState(); }
-  async setState(state) { await this.ctx.storage.put("state", state); }
+  // broadcast / err / 状态存取 / 座位工具 / 在局标记 / 房间行同步 / 快捷发言：全部由 RoomCore 提供
 
   defaultState() {
     return {
-      phase: PHASE.WAITING, roomId: "",
-      seats: Object.fromEntries(SEATS.map((n) => [String(n), null])),
+      ...super.defaultState(),
+      phase: PHASE.WAITING,
       factions: {}, pieces: {}, turn: 1, dice: 0, needPass: false, sixStreak: 0,
-      turnSeq: 0, homeShow: null, rematchBy: 0,
+      turnSeq: 0, homeShow: [], rematchBy: 0,
       winner: 0, ranks: [], scoreboard: [], history: [], replay: null,
-      lastAction: "", startedAt: 0, finishedAt: 0,
-      hostPid: "", hostUid: "", hostName: ""
+      lastAction: "", startedAt: 0, finishedAt: 0
     };
   }
 
-  seatedSeats(state) { return SEATS.filter((n) => !!state.seats[String(n)]); }
-  seatedCount(state) { return this.seatedSeats(state).length; }
-  seatName(state, seat) { return state.seats[String(seat)]?.name || "玩家"; }
-
-  assignSeat(state, pid, name, uid, spectate = false) {
-    for (const n of SEATS) {
-      const s = state.seats[String(n)];
-      if (s && s.pid === pid) {
-        s.connected = true; s.disconnectedAt = 0; s.name = name;
-        if (uid) s.uid = uid;
-        return n;
-      }
-    }
-    if (spectate) return 0;
-    for (const n of SEATS) {
-      if (!state.seats[String(n)]) {
-        state.seats[String(n)] = {
-          pid, uid: uid || "", name, connected: true, disconnectedAt: 0, joinedAt: Date.now()
-        };
-        return n;
-      }
-    }
-    return 0;
-  }
-
-  expireSeats(state) {
-    const now = Date.now();
-    let changed = false;
-    for (const n of SEATS) {
-      const s = state.seats[String(n)];
-      if (!s || s.isBot || s.connected || !s.disconnectedAt) continue;
-      if (now - s.disconnectedAt > GRACE_MS) {
-        state.seats[String(n)] = null;
-        changed = true;
-      }
-    }
-    if (changed && state.phase === PHASE.PLAYING) this.abortGame(state, "有人离开，本局作废");
-  }
+  // 过期座位清理：由 RoomCore.expireSeats() 提供（子类通过 onSeatsExpired 决定是否作废）
 }
 
 // 供路由/前端展示的棋盘数据（同一份几何）

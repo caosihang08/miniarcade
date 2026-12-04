@@ -469,6 +469,32 @@ function recentRow(g) {
     return row;
   }
 
+  // 老北京飞行棋：多人局，胜负与名次以服务端结算表为准
+  if (g.game === "ludo") {
+    const rows = MiniArcadeScoreboard.parse(g.score_json);
+    const mine = MiniArcadeScoreboard.findMine(rows, viewer && viewer.uid);
+    const total = rows.length || MiniArcadeScoreboard.parse(g.players_json).length;
+    const won = !!mine && mine.rank === 1;
+    badge.className = "recent-result " + (rows.length ? (won ? "win" : "lose") : "draw");
+    badge.textContent = rows.length ? (won ? "胜" : "负") : "局";
+    l1.textContent = `老北京飞行棋 · ${total || "?"} 人局` + (mine ? ` · 第 ${mine.rank} 名` : "");
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 步 · ${fmtDur(g.duration_ms)}`
+      + (mine ? ` · 积分 ${MiniArcadeScoreboard.signed(mine.delta)}` : "");
+    info.append(l1, l2);
+
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "飞行棋";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "回放";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
   // 五子棋：保留棋盘复盘
   l1.textContent = (isBlack ? "执黑 对 " : "执白 对 ") + (oppName || "对手");
   l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || "结束"}`;

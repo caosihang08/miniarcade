@@ -314,10 +314,12 @@ const MiniArcadeAI = (() => {
     }
 
     let roots = genMoves(b, near, me, Math.max(cfg.width, 8));
-    if (!roots.length) return { row: 7, col: 7 };
-    let scored = roots.map((m) => ({ ...m }));
+    // 棋盘已满：没有可落子的格子，返回 null 让调用方按平局处理
+    if (!roots.length) return null;
+    let scored = roots.map((m) => ({ idx: m.idx, score: m.s }));
 
-    for (let depth = 2; depth <= cfg.depth; depth++) {
+    // 轻松档 depth=1：只做一层评估，循环至少要跑一次，否则噪声与随机性完全失效
+    for (let depth = Math.min(2, cfg.depth); depth <= cfg.depth; depth++) {
       let alpha = -INF;
       const round = [];
       let completed = true;
@@ -347,6 +349,8 @@ const MiniArcadeAI = (() => {
     }
 
     if (!scored.length) return { row: (roots[0].idx / SIZE) | 0, col: roots[0].idx % SIZE };
+    // 兜底：任何一项缺 score 都用启发分补上，避免 NaN 让噪声比较全部失效
+    for (const s of scored) if (!Number.isFinite(s.score)) s.score = s.s || 0;
     const pool = scored.slice(0, Math.max(1, cfg.pool));
     let pick = pool[0];
     if (pool.length > 1) {

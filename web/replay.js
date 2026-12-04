@@ -219,23 +219,32 @@ function renderGomoku() {
 }
 
 // ===== 老北京飞行棋回放 =====
+function ludoSeat(ev) {
+  return ev ? (ev.seat || ev.by || 0) : 0;
+}
+
 function buildLudoStates(replay) {
   const init = replay.initial || {};
-  let cur = { pieces: clone(init.pieces || {}), turn: 0, last: null, winner: 0, homeShow: null };
+  let cur = { pieces: clone(init.pieces || {}), turn: 0, last: null, winner: 0, homeShow: [] };
+  let prevSeat = 0;
   const out = [clone(cur)];
   for (const ev of replay.events || []) {
-    cur.homeShow = null;   // 地道展示只保留一步，下一步收回营地
+    // 换手时收回地道展示（与实时对局按 turnSeq 判断等价）：
+    // 同一个人连掷 / 吃子再掷时 turnSeq 不前进，展示继续保留。
+    const seat = ludoSeat(ev);
+    if (seat && prevSeat && seat !== prevSeat) cur.homeShow = [];
+    if (seat) prevSeat = seat;
     if (ev.t === "takeoff" || ev.t === "move") {
       const key = String(ev.seat);
       if (!cur.pieces[key]) cur.pieces[key] = [];
       cur.pieces[key][ev.piece] = clone(ev.to);
       cur.turn = ev.seat;
-      if (ev.to && ev.to.z === "home") cur.homeShow = { seat: ev.seat, piece: ev.piece };
+      if (ev.to && ev.to.z === "home") cur.homeShow.push({ seat: ev.seat, piece: ev.piece });
     } else if (ev.t === "capture") {
       const key = String(ev.victim);
       if (cur.pieces[key]) cur.pieces[key][ev.piece] = { z: "base", i: ev.piece };
       cur.turn = ev.by;
-    } else if (ev.t === "pass") {
+    } else if (ev.t === "pass" || ev.t === "burn") {
       cur.turn = ev.seat;
     } else if (ev.t === "win") {
       cur.winner = ev.seat;
@@ -252,10 +261,19 @@ function ludoAction(ev) {
   if (ev.t === "roll") return `${who} 掷出 ${ev.value}`;
   if (ev.t === "takeoff") return `${who} 的大运从校门出发`;
   if (ev.t === "move") {
-    const bits = (ev.effects || []).map((e) => e.t === "truck" ? "大运直达" : e.t === "jump" ? "同色跳四" : e.t === "home" ? "进地道" : e.t === "lane" ? "转入归家道" : "").filter(Boolean);
+    // 进地道必须看终点：点数超出时 effects 里也会有 home，但棋子其实回弹到了归家道
+    const arrived = ev.to && ev.to.z === "home";
+    const bounced = (ev.effects || []).some((e) => e.t === "bounce");
+    const bits = (ev.effects || [])
+      .map((e) => e.t === "truck" ? "大运直达" : e.t === "jump" ? "同色跳四" : e.t === "lane" ? "转入归家道" : "")
+      .filter(Boolean);
+    if (arrived) bits.push("进地道");
+    else if (bounced) bits.push("点数超出，回弹");
     return `${who} 前进 ${ev.steps} 格${bits.length ? " · " + bits.join("、") : ""}`;
   }
   if (ev.t === "capture") return `${nameOf(ev.by)} 撞下 ${nameOf(ev.victim)} 的大运`;
+  if (ev.t === "pass") return `${who} 无棋可走，过牌`;
+  if (ev.t === "burn") return `${who} 连掷三个 6，回合作废`;
   if (ev.t === "win") return `${who} 全员进地道`;
   return "";
 }
@@ -272,17 +290,16 @@ function renderLudo() {
   if (stage) { stage.textContent = ""; stage.classList.remove("is-on"); }
   const cellCounts = {};
   const cheerful = {};
+  const stageItems = [];
+  const shown = Array.isArray(cur.homeShow) ? cur.homeShow : [];
   for (const seat of [1, 2, 3, 4]) {
     const faction = (cur.factions && cur.factions[String(seat)]) ?? 0;
     (cur.pieces[String(seat)] || []).forEach((pos, idx) => {
       if (!pos) return;
       if (pos.z === "home") {
-        const onStage = cur.homeShow && cur.homeShow.seat === seat && cur.homeShow.piece === idx;
+        const onStage = shown.some((h) => h.seat === seat && h.piece === idx);
         if (onStage && stage) {
-          stage.innerHTML = `<span class="home-beam" aria-hidden="true"></span>
-            <span class="home-person">${MiniArcadeLudoBoard.personSvg(ludoBoardInfo, faction, idx, 34, "cheer")}</span>
-            <span class="home-caption">地道！</span>`;
-          stage.classList.add("is-on");
+          stageItems.push({ seat, piece: idx, faction });
         } else {
           const row = camps[faction];
           if (row) {
@@ -315,6 +332,29 @@ function renderLudo() {
       if (cellCounts[key] > 1) p.classList.add("stacked");
       cell.appendChild(p);
     });
+  }
+  // 门楼舞台与对局页同一套结构与样式：同回合连进多枚时并排站
+  if (stage && stageItems.length) {
+    const list = stageItems.slice(0, 4);
+    const last = list[list.length - 1];
+    const fleet = cur.pieces[String(last.seat)] || [];
+    const allHome = fleet.filter((p) => p && p.z === "home").length >= fleet.length;
+    const glow = (ludoBoardInfo.factions[last.faction] || {}).color || "#f2cc60";
+    const bits = Array.from({ length: 12 }, (_, i) =>
+      `<i style="--x:${(i * 29 + 7) % 100}%;--d:${(i % 6) * 0.1}s;--r:${(i % 2 ? 1 : -1) * 32}deg"></i>`).join("");
+    const persons = list.map((it, i) => `
+      <span class="home-person" style="--i:${i}">
+        ${MiniArcadeLudoBoard.personSvg(ludoBoardInfo, it.faction, it.piece, 30, "cheer")}
+      </span>`).join("");
+    stage.classList.toggle("is-solo", list.length === 1);
+    stage.classList.toggle("is-group", list.length > 1);
+    stage.innerHTML = `
+      <span class="home-ring" style="--glow:${glow}" aria-hidden="true"></span>
+      <span class="home-beam" style="--glow:${glow}" aria-hidden="true"></span>
+      <span class="home-crowd">${persons}</span>
+      <span class="home-confetti" aria-hidden="true">${bits}</span>
+      <span class="home-caption">${allHome ? "全员到齐！" : list.length > 1 ? `进地道 ×${list.length}` : "地道！"}</span>`;
+    stage.classList.add("is-on");
   }
   el("ludoTurn").textContent = cur.winner ? `${nameOf(cur.winner)} 全员进地道` : "大运行进中";
   el("ludoMeta").textContent = `${seats.length} 人局 · 第 ${step} / ${states.length - 1} 步 · ${ludoAction(events[step - 1])}`;
@@ -381,6 +421,16 @@ function togglePlay() {
 function jumpTurn(dir) {
   stopPlay();
   if (gameType === "gomoku") { setStep(step + dir); return; }
+  if (gameType === "ludo") {
+    // 飞行棋没有 play 事件：一个回合 = 同一个座位连续行动，跳到换手的那一步
+    let i = step + dir;
+    while (i > 0 && i < events.length) {
+      if (ludoSeat(events[i]) !== ludoSeat(events[i - 1])) { setStep(i); return; }
+      i += dir;
+    }
+    setStep(dir > 0 ? events.length : 0);
+    return;
+  }
   let i = step + dir;
   while (i > 0 && i < events.length) {
     if (events[i - 1] && events[i - 1].t === "play") { setStep(i); return; }

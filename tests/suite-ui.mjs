@@ -217,29 +217,61 @@ export default async function run() {
   check("飞行棋音效与地道语音已接入",
     soundSrc.includes("dice()") && soundSrc.includes("truck()")
     && soundSrc.includes("capture()") && soundSrc.includes("didao()")
-    && soundSrc.includes("speechSynthesis") && soundSrc.includes("地地道道地道"));
+    && soundSrc.includes("speechSynthesis") && soundSrc.includes("地地道道"));
+  // 地道语音：录音文件优先，其次浏览器语音，最后合成音兜底；背景音乐可循环播放
+  check("地道语音走「录音文件 → 语音合成 → 合成音」三级兜底",
+    soundSrc.includes('didao: "audio/didao.wav"') && soundSrc.includes("playFile(\"didao\"")
+    && soundSrc.includes("speechSynthesis") && soundSrc.includes('arp(ctx, [523, 659, 523]'));
+  check("飞行棋背景音乐接入（循环 + 跟随设置音量）",
+    soundSrc.includes('ludo: "audio/ludo-bgm.m4a"') && soundSrc.includes("bgmStart")
+    && soundSrc.includes("bgmStop") && soundSrc.includes("loop = true")
+    && read("web/ludo.js").includes('bgmStart("ludo")') && read("web/ludo.js").includes("bgmStop()"));
+  check("地道语音文件与背景音乐文件已就位",
+    fs.existsSync("web/audio/didao.wav") && fs.existsSync("web/audio/ludo-bgm.m4a")
+    && read("web/_headers").includes("/audio/*"));
+  // 贴图：只给大面积元素（棋盘灰砖 / 地道门楼 / 首页背景 / UNO 牌面），棋子图标按钮仍是 SVG/CSS
+  const imgFiles = ["board-brick.jpg", "ludo-gate.jpg", "home-bg.jpg",
+    "card-face-r.jpg", "card-face-y.jpg", "card-face-g.jpg", "card-face-b.jpg", "card-face-w.jpg"];
+  const missingImg = imgFiles.filter((f) => !fs.existsSync(path.join("web/img", f)));
+  check("贴图文件齐全", missingImg.length === 0, missingImg.join(","));
+  const artCss = read("web/style.css");
+  check("贴图已接入样式（棋盘 / 门楼 / 首页 / 五种牌面）",
+    imgFiles.every((f) => artCss.includes(`img/${f}`))
+    && artCss.includes(".ludo-board") && artCss.includes(".cell.center") && artCss.includes("body.home")
+    && read("web/index.html").includes('<body class="home">')
+    && read("web/_headers").includes("/img/*"));
   // 14) 人机对战入口与共享 AI 内核
   const aiSrc = read("web/ai-core.js");
-  const botPages = ["gomoku.html", "multiplayer.html", "uno.html", "ludo.html"];
-  check("四个游戏页都提供人机开关与三档难度",
-    botPages.every((f) => {
+  const lobbyPages = ["multiplayer.html", "uno.html", "ludo.html"];
+  const lobbyWithBot = lobbyPages.filter((f) => {
+    const src = read(path.join("web", f));
+    return src.includes('id="vsBot"') || src.includes('id="botLevel"') || src.includes("bot-row");
+  });
+  check("三个联机大厅不再有建房人机选项", lobbyWithBot.length === 0, lobbyWithBot.join(","));
+  check("单机五子棋页保留人机开关与三档难度",
+    read("web/gomoku.html").includes("人机对战") && read("web/gomoku.html").includes('id="vsBot"')
+    && read("web/gomoku.html").includes('id="botLevel"') && read("web/gomoku.html").includes("ai-core.js")
+    && read("web/game.js").includes("vsBotEl") && read("web/game.js").includes("setBotConfig"));
+  check("联机大厅 JS 不再拼 bot 建房参数",
+    ["multiplayer.js", "uno.js", "ludo.js"].every((f) => {
       const src = read(path.join("web", f));
-      return src.includes('id="vsBot"') && src.includes('id="botLevel"')
-        && src.includes("轻松拿捏") && src.includes("旗鼓相当") && src.includes("无法反制")
-        && src.includes("ai-core.js");
-    }), botPages.join("；"));
+      return !src.includes("vsBotEl") && !src.includes("botLevelEl") && !/botPart/.test(src);
+    }));
   check("AI 内核含三款游戏决策器与难度配置",
     ["easy", "normal", "hard"].every((k) => aiSrc.includes(k + ":"))
     && aiSrc.includes("function gomokuMove") && aiSrc.includes("function unoMove")
     && aiSrc.includes("function ludoMove") && aiSrc.includes("function makeRng"));
-  check("三个联机 DO 都接入 bot 座位与调度",
+  check("三个联机 DO 都支持房间内补电脑与调度",
     ["game-room.js", "uno-room.js", "ludo-room.js"].every((f) => {
       const src = read(path.join("worker", f));
-      return src.includes("ensureBot") && src.includes("kickBot") || (f === "game-room.js" && src.includes("scheduleBotMove"));
+      const hasBot = src.includes("addBot") && src.includes("removeBot");
+      const hasKick = src.includes("kickBot") || src.includes("scheduleBotMove");
+      return hasBot && hasKick && !src.includes("ensureBot") && !src.includes("levelFromHeaders");
     }));
-  check("房间表记录人机难度并注入 WS",
+  check("服务端不再注入人机难度（bot_level 列保留兼容）",
     read("schema.sql").includes("bot_level") && read("migrate-v12.sql").includes("bot_level")
-    && workerIndex.includes("X-Bot-Level"));
+    && !workerIndex.includes("X-Bot-Level") && !workerIndex.includes("botLevel")
+    && !read("worker/ai-bot.js").includes("ensureBot"));
   check("回放与说明书不含旧文案", !read("web/guide.js").includes("偏好保存在本机浏览器"));
   const ludoBoardSrc = read("web/ludo-board.js");
   check("飞行棋前端从服务端取棋盘几何",
@@ -266,6 +298,12 @@ export default async function run() {
     read("worker/ludo-room.js").includes("state.homeShow")
     && read("web/ludo.js").includes("homeShowTurns")
     && read("web/ludo.js").includes("renderCampCheer"));
+  check("飞行棋同一回合多枚进地道能同时庆祝",
+    read("worker/ludo-room.js").includes("addHomeShow")
+    && read("worker/ludo-room.js").includes("Array.isArray(state.homeShow)")
+    && read("web/ludo.js").includes("stageItems")
+    && read("web/ludo.js").includes("home-crowd")
+    && read("web/replay.js").includes("stageItems"));
 
   const profileJs = read("web/profile.js");
   check("个人主页回放统一跳到 replay.html",
@@ -276,8 +314,8 @@ export default async function run() {
     .filter((f) => !read(f).includes('location.replace("/?closed=1")'));
   check("房间解散后三页都回主页", closedPages.length === 0, closedPages.join(","));
   check("解散前清掉排行榜观战标记",
-    read("worker/room-host.js").includes("clearLive")
-    && read("worker/ludo-room.js").includes("DELETE FROM rooms WHERE room_id"));
+    read("worker/room-core.js").includes("clearLive")
+    && read("worker/room-core.js").includes("DELETE FROM rooms WHERE room_id"));
   check("首页会校验观战入口并轮询排行榜",
     read("web/home.js").includes('"/api/room/check?room="')
     && read("web/home.js").includes("setInterval(() => { if (!document.hidden) loadLeaderboard(); }"));
@@ -296,7 +334,7 @@ export default async function run() {
   check("飞行棋也有快捷发言",
     read("web/ludo.html").includes('id="chatPanel"')
     && read("web/ludo.js").includes("loadChatOptions")
-    && read("worker/ludo-room.js").includes("async handleSay"));
+    && read("worker/room-core.js").includes("async handleSay"));
 
   // _headers：每条路径必须紧跟自己的响应头，否则 wrangler 视为空规则、页面被缓存
   const headerBlocks = read("web/_headers").replace(/\r\n/g, "\n")
@@ -314,4 +352,88 @@ export default async function run() {
       return !String(rest[0] || "").trim().startsWith("Cache-Control: no-cache");
     });
   check("每个页面的无后缀路由都不缓存", missing.length === 0, missing.join(","));
+
+  // ===== 说明书与分步引导的同步性（防止"改了功能忘了改说明 / 引导打不开"）=====
+  // guideSrc / settingsSrc 在前面已经声明过，这里直接复用
+
+  // 1) 说明书必须覆盖三款游戏，且页签里都点得到
+  const manual = manualKeys();
+  const needManual = ["site", "gomoku", "uno", "ludo"];
+  const lackManual = needManual.filter((k) => !manual.has(k));
+  check("说明书覆盖基础与三款游戏", lackManual.length === 0, lackManual.join(","));
+  check("说明书页签包含飞行棋（否则该章节点不到）",
+    guideSrc.includes('["ludo", "飞行棋"]') && guideSrc.includes('["uno", "UNO"]'));
+
+  // 2) 每章都要有「完整流程」与「获胜条件 / 常见误区」这类新手要素
+  const flowCount = (guideSrc.match(/title: "完整流程"/g) || []).length;
+  check("三款游戏说明书都有完整流程章节", flowCount >= 3, String(flowCount));
+  const ruleWords = ["+4", "喊 UNO", "抓 UNO", "三连", "回弹", "吃子", "大运站台",
+    "同色", "归家道", "地道", "悔棋", "认输", "平局", "常见误区", "获胜条件"];
+  const lackWords = ruleWords.filter((w) => !guideSrc.includes(w));
+  check("说明书覆盖关键规则词", lackWords.length === 0, lackWords.join(","));
+
+  // 3) TOURS 的每个路线都必须真的被某个页面调用（历史上飞行棋的引导从未触发）
+  const toursBlock = guideSrc.slice(guideSrc.indexOf("const TOURS = {"));
+  const toursBody = toursBlock.slice(0, toursBlock.indexOf("\n  };"));
+  const tourKeys = [...toursBody.matchAll(/^\s{4}([a-zA-Z]+): \{/gm)].map((m) => m[1]);
+  const scriptToHtml = {
+    "home.js": "index.html", "game.js": "gomoku.html", "multiplayer.js": "multiplayer.html",
+    "uno.js": "uno.html", "ludo.js": "ludo.html"
+  };
+  const tourCallers = {};
+  for (const [js, html] of Object.entries(scriptToHtml)) {
+    const src = read(path.join("web", js));
+    for (const m of src.matchAll(/maybeTour\(\s*"([a-zA-Z]+)"/g)) {
+      (tourCallers[m[1]] = tourCallers[m[1]] || []).push(html);
+    }
+  }
+  const uncalled = tourKeys.filter((k) => !(tourCallers[k] || []).length);
+  check("每条分步引导路线都有页面调用", uncalled.length === 0, uncalled.join(","));
+
+  // 4) 设置里出现的引导 key 必须真实存在（历史上「UNO 引导 · 重看」点了没反应）
+  const pageTours = settingsSrc.slice(settingsSrc.indexOf("const PAGE_TOURS = {"));
+  const pageToursBody = pageTours.slice(0, pageTours.indexOf("};"));
+  const settingKeys = [...pageToursBody.matchAll(/\["([a-zA-Z]+)",/g)].map((m) => m[1]);
+  const badSettingKeys = settingKeys.filter((k) => !tourKeys.includes(k));
+  check("设置里的引导入口都指向真实路线", badSettingKeys.length === 0, badSettingKeys.join(","));
+  check("设置里提供三款游戏与超时的说明书入口",
+    ["site", "gomoku", "uno", "ludo", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
+
+  // 5) 每条引导的每一步选择器，必须能在调用它的页面里找到（否则高亮不到 / 步骤被静默丢掉）
+  const selectorExists = (html, sel) => {
+    for (const part of sel.trim().split(/\s+/)) {
+      if (part.startsWith("#")) {
+        if (!html.includes(`id="${part.slice(1)}"`)) return false;
+      } else if (part.startsWith(".")) {
+        const cls = part.slice(1);
+        if (!new RegExp(`class="[^"]*\\b${cls}\\b`).test(html)) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  };
+  const badSteps = [];
+  for (const key of tourKeys) {
+    const seg = toursBody.slice(toursBody.indexOf(`    ${key}: {`));
+    const segEnd = seg.indexOf("\n    },");
+    const body = seg.slice(0, segEnd > 0 ? segEnd : seg.length);
+    const targets = [...body.matchAll(/target: "([^"]+)"/g)].map((m) => m[1]);
+    for (const html of tourCallers[key] || []) {
+      const src = read(path.join("web", html));
+      for (const t of targets) {
+        if (!selectorExists(src, t)) badSteps.push(`${key} → ${html} → ${t}`);
+      }
+    }
+  }
+  check("引导步骤的选择器在对应页面都存在", badSteps.length === 0, badSteps.join("；"));
+
+  // 6) 静态资源与 Worker 的 CSP 必须一致（两处各写一份，容易改一处漏一处）
+  const cspHeader = (read("web/_headers").match(/Content-Security-Policy:\s*(.+)/) || [])[1] || "";
+  const secSrc = read("worker/security.js");
+  const cspBlock = secSrc.slice(secSrc.indexOf("const CSP = ["));
+  const cspBody = cspBlock.slice(0, cspBlock.indexOf("].join"));
+  const cspDirectives = [...cspBody.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const cspLack = cspDirectives.filter((d) => !cspHeader.includes(d));
+  check("_headers 与 security.js 的 CSP 指令一致", cspLack.length === 0, cspLack.join(" | "));
 }

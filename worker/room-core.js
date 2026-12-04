@@ -1,0 +1,560 @@
+// 房间基础设施：三个 Durable Object（五子棋 / UNO / 老北京飞行棋）共用。
+//
+// 为什么要抽出来：座位、房主、回收、在局标记、快捷发言这些逻辑原本在三个文件里各写了一份，
+// 历史上多次出现"改一处漏一处"（例如 alarm 忘了清过期座位、markLive 忘了过滤电脑）。
+// 这里只放**三款游戏完全一致**的部分；差异一律通过 cfg() 配置或子类钩子表达。
+//
+// 约束：
+//  - Hibernation WebSocket 的回调（fetch / webSocketMessage / webSocketClose / webSocketError / alarm）
+//    必须挂在 DO 类的原型链上，继承同样满足要求；子类可以覆盖。
+//  - 涉及 D1 的 await 之后，状态可能已被别的消息改过，调用方必须重新 getState() 再改。
+import { DurableObject } from "cloudflare:workers";
+import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
+import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
+import { isBotPid, scheduleBotReply, addBot, removeBot } from "./ai-bot.js";
+import { initHost, pickEarliest, setHost, saveHost, hostInfo } from "./room-host.js";
+
+export class RoomCore extends DurableObject {
+  // ===== 子类必须覆盖：房间的静态配置 =====
+  // 返回 { game: "gomoku"|"uno"|"ludo", seats: number[], maxPlayers: number, graceMs: number }
+  cfg() {
+    throw new Error("RoomCore.cfg() 未实现");
+  }
+
+  seatNumbers() {
+    return this.cfg().seats;
+  }
+
+  // 公共初始状态；子类覆盖时先 super.defaultState() 再追加自己的字段
+  defaultState() {
+    return {
+      phase: "waiting",
+      roomId: "",
+      seats: Object.fromEntries(this.seatNumbers().map((n) => [String(n), null])),
+      hostPid: "",
+      hostUid: "",
+      hostName: "",
+      hostSeen: false   // 房主是否真的连进来过（没连过就不因为"房主不在"而解散）
+    };
+  }
+
+  // ===== 状态存取 =====
+  async getState() {
+    return (await this.ctx.storage.get("state")) || this.defaultState();
+  }
+
+  async setState(state) {
+    await this.ctx.storage.put("state", state);
+  }
+
+  // ===== 通信 =====
+  err(ws, text) {
+    ws.send(JSON.stringify({ type: "error", text }));
+  }
+
+  broadcast(msg, exclude = null) {
+    const data = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exclude) continue;
+      try { ws.send(data); } catch (e) { /* 连接已断 */ }
+    }
+  }
+
+  // ===== 座位 =====
+  seatedSeats(state) {
+    return this.seatNumbers().filter((n) => !!state.seats[String(n)]);
+  }
+
+  seatedCount(state) {
+    return this.seatedSeats(state).length;
+  }
+
+  seatName(state, seat) {
+    return state.seats[String(seat)]?.name || "玩家";
+  }
+
+  isSeatOwner(state, seat, pid) {
+    const s = state.seats[String(seat)];
+    return !!s && s.pid === pid;
+  }
+
+  // 这个座位上是不是电脑：三种标记任一命中都算（isBot 字段、bot: 前缀的 pid、state.bots 登记）
+  isBotSeat(state, n) {
+    const s = state.seats[String(n)];
+    if (!s) return false;
+    return !!s.isBot || isBotPid(s.pid) || !!(state.bots && state.bots[String(n)]);
+  }
+
+  // 房主继任、战绩写入、在线计数都要排除电脑
+  playerEntries(state) {
+    return this.seatedSeats(state)
+      .filter((n) => !this.isBotSeat(state, n))
+      .map((n) => ({ seat: n, ...state.seats[String(n)] }));
+  }
+
+  // 座位分配：优先认领旧座位 > 空位 > 观战；spectate=true 时不入座
+  assignSeat(state, pid, name, uid, spectate = false) {
+    const seats = this.seatNumbers();
+    for (const n of seats) {
+      const s = state.seats[String(n)];
+      if (s && s.pid === pid) {
+        s.connected = true;
+        s.disconnectedAt = 0;
+        s.name = name;
+        if (uid) s.uid = uid;
+        return n;
+      }
+    }
+    if (spectate) return 0;
+    for (const n of seats) {
+      if (!state.seats[String(n)]) {
+        state.seats[String(n)] = {
+          pid, uid: uid || "", name, connected: true, disconnectedAt: 0, joinedAt: Date.now()
+        };
+        return n;
+      }
+    }
+    return 0; // 观众
+  }
+
+  // 释放自己的座位；子类通过 onSeatVacated 清理该座位名下的对局数据
+  releaseSeat(state, a) {
+    const seat = state.seats[String(a.player)];
+    if (a.player !== 0 && seat && seat.pid === a.pid) {
+      state.seats[String(a.player)] = null;
+      this.onSeatVacated(state, a.player);
+    }
+  }
+
+  // 钩子：座位被释放（离席 / 转观战 / 过期）后清理该座位的对局数据
+  onSeatVacated(state, seat) { /* 子类按需覆盖 */ }
+
+  // 钩子：座位变动后需要同步的派生数据（例如飞行棋重排阵营）
+  afterSeatChange(state, info = {}) { /* 子类按需覆盖 */ }
+
+  // 钩子：座位变动是否被锁（对局中一定锁；飞行棋终局后也锁）
+  seatLocked(state) {
+    return state.phase === "playing";
+  }
+
+  // 钩子：座位变动后是否自动开局（五子棋两人到齐自动开；UNO / 飞行棋由房主点开始）
+  maybeStart(state) {
+    return false;
+  }
+
+  // 钩子：轮到电脑时触发它行动
+  kickBotIfTurn(state) { /* 子类按需覆盖 */ }
+
+  // ===== 过期座位清理 =====
+  // 掉线超过宽限期：清座位。返回 { removed, aborted }，aborted 表示因此作废了一局。
+  expireSeats(state) {
+    const grace = this.cfg().graceMs;
+    const now = Date.now();
+    let removed = false;
+    for (const n of this.seatNumbers()) {
+      const s = state.seats[String(n)];
+      if (!s || this.isBotSeat(state, n) || s.connected || !s.disconnectedAt) continue;
+      if (now - s.disconnectedAt > grace) {
+        state.seats[String(n)] = null;
+        this.onSeatVacated(state, n);
+        removed = true;
+      }
+    }
+    if (!removed) return { removed: false, aborted: false };
+    return { removed: true, aborted: !!this.onSeatsExpired(state) };
+  }
+
+  // 钩子：有人永久离席后如何处理对局；返回 true 表示作废了一局
+  onSeatsExpired(state) {
+    return false;
+  }
+
+  // 过期清理 + 落盘 + 清在局标记 + 广播，供消息入口与 alarm 复用
+  async settleExpiredSeats(state) {
+    const { removed, aborted } = this.expireSeats(state);
+    if (!removed) return { removed: false, aborted: false };
+    await this.setState(state);
+    if (aborted) await this.clearLive(state);
+    await this.broadcastState(state);
+    return { removed: true, aborted };
+  }
+
+  // ===== 连接入口的公共前半段 =====
+  // 身份解析、房主初始化、过期清理、顶号、acceptWebSocket、分配座位、房主兜底都在这里；
+  // 子类在 afterConnect() 里补"欢迎消息 + 进场广播"。
+  async acceptConnection(request) {
+    const pid = request.headers.get("X-User-Id") || "";
+    if (!pid) return null;
+    let name = "玩家";
+    try { name = decodeURIComponent(request.headers.get("X-Display-Name") || "") || "玩家"; } catch (e) { /* 编码异常用默认值 */ }
+    name = name.trim().slice(0, 12) || "玩家";
+    const uid = request.headers.get("X-User-Uid") || "";
+    const silent = request.headers.get("X-Silent") === "1";
+    const roomId = request.headers.get("X-Room-Id") || "";
+    const mode = new URL(request.url).searchParams.get("mode") || "auto";
+    let hostName = "";
+    try { hostName = decodeURIComponent(request.headers.get("X-Host-Name") || ""); } catch (e) { /* 忽略 */ }
+
+    const state = await this.getState();
+    state.roomId = roomId;
+    initHost(state, request.headers.get("X-Host-Id") || "", "", hostName);
+    if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; state.hostSeen = true; }
+
+    // 清掉超过宽限期的断线座位（电脑座位不会被清）
+    const expired = this.expireSeats(state);
+    if (expired.aborted) await this.clearLive(state);
+
+    // 有人进房：重排回收检查，而不是直接取消。
+    // 直接 deleteAlarm 会把别人掉线后的清理也一起取消，座位可能永久卡住。
+    await this.scheduleReclaim();
+
+    if (roomId && this.env.DB) {
+      try {
+        await this.env.DB.prepare("UPDATE rooms SET last_active_at = ? WHERE room_id = ?")
+          .bind(Date.now(), roomId).run();
+      } catch (e) { /* 数据库暂不可用不影响进房 */ }
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    // 同一账号在新窗口进入：先踢掉旧连接（后开的顶掉前一个）
+    // 打 kicked 标记，避免旧连接的关闭逻辑把新窗口座位误标为掉线
+    for (const old of this.ctx.getWebSockets()) {
+      const oa = old.deserializeAttachment();
+      if (oa && oa.pid === pid) {
+        old.serializeAttachment({ ...oa, kicked: true, silent });
+        try {
+          old.send(JSON.stringify({
+            type: "kicked",
+            text: "该账号已在其他窗口进入房间，本窗口已下线"
+          }));
+        } catch (e) { /* 连接可能已断 */ }
+        try { old.close(1000, "kicked"); } catch (e) { /* 已关闭 */ }
+      }
+    }
+
+    this.ctx.acceptWebSocket(server); // 关键：用这个才能休眠省钱
+    const player = this.assignSeat(state, pid, name, uid, mode === "spectate");
+    server.serializeAttachment({ pid, name, uid, silent, player, joinedAt: Date.now() });
+
+    // 兜底：老房间没有房主记录时，把第一个入座的玩家设为房主
+    if (!state.hostPid && player > 0) {
+      setHost(state, { pid, uid, name });
+      await saveHost(this.env, state.roomId, state);
+    }
+    this.afterSeatChange(state, { kind: "connect", player });
+    const justStarted = this.maybeStart(state);
+    await this.setState(state);
+    if (state.phase === "playing") await this.markLive(state);
+    this.kickBotIfTurn(state);
+    const dissolved = await this.hostVacancy(state);
+    return { client, server, state, pid, name, uid, player, roomId, justStarted, dissolved };
+  }
+
+  // 钩子：连接建立后的欢迎消息与进场广播
+  async afterConnect(ctx) { /* 子类覆盖 */ }
+
+  // ===== 断线处理：座位不立即释放，保留宽限期 =====
+  async webSocketClose(ws) {
+    if (this._dissolving) return;
+    const a = ws.deserializeAttachment();
+    try { ws.close(); } catch (e) { /* 已关闭 */ }
+    // 被新窗口顶掉的旧连接：不动座位，新窗口已认领
+    if (a && a.kicked) return;
+
+    const state = await this.getState();
+    if (!a || a.player === 0) {
+      this.broadcast({ type: "presence", action: "leave", player: 0, name: a ? a.name : "" }, ws);
+      if (await this.hostVacancy(state)) return;
+      await this.broadcastState(state);
+      if (this.seatedCount(state) === 0) await this.scheduleReclaim();
+      return;
+    }
+    const seat = state.seats[String(a.player)];
+    // 幂等：同一连接多次触发关闭事件时只处理第一次
+    const already = seat && seat.pid === a.pid && seat.connected === false;
+    if (seat && seat.pid === a.pid && !already) {
+      seat.connected = false;
+      seat.disconnectedAt = Date.now();
+      await this.setState(state);
+      this.broadcast({ type: "presence", action: "leave", player: a.player, name: a.name }, ws);
+      this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回到原座位` });
+    }
+    if (already) return;
+    await this.broadcastState(state);
+    await this.scheduleReclaim();
+  }
+
+  async webSocketError() {
+    // 出错后 Cloudflare 还会触发 webSocketClose，交给它统一处理，避免重复执行
+  }
+
+  // ===== 房主与解散 =====
+  // 房主不在时的处理：还连着 / 座位还在宽限期 → 不动；否则转交给最早的玩家；
+  // 没有其他玩家才解散（房主从没进过房、房里也没人时不解散，等房主来）。
+  async hostVacancy(state) {
+    if (this._dissolving || !state.hostPid) return false;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a && a.pid === state.hostPid && !a.kicked) return false;
+    }
+    // 房主的座位还在（掉线宽限期内）：等他回来
+    const hostSeat = this.seatNumbers().find((n) => state.seats[String(n)]?.pid === state.hostPid);
+    if (hostSeat) return false;
+
+    const next = pickEarliest(this.playerEntries(state), state.hostPid);
+    if (next) {
+      setHost(state, next);
+      await this.setState(state);
+      await saveHost(this.env, state.roomId, state);
+      this.broadcast({ type: "hostChanged", ...hostInfo(state) });
+      this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
+      return false;
+    }
+    // 房主从没连进来过、房里也没有其他玩家：这是刚建的房间，等房主来
+    if (!state.hostSeen) return false;
+    await this.dissolveRoom(state, "房主已离开，房间已解散");
+    return true;
+  }
+
+  // 解散：清在局标记 → 通知所有人 → 关连接 → 删房间号 → 清 DO 存储
+  async dissolveRoom(state, text) {
+    this._dissolving = true;
+    // 先把"在局"标记清掉：排行榜的观战入口必须立刻消失
+    try { await this.clearLive(state); } catch (e) { /* 统计失败不影响解散 */ }
+    this.broadcast({ type: "roomClosed", text });
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.close(1000, "roomClosed"); } catch (e) { /* 已断 */ }
+    }
+    if (state.roomId && this.env.DB) {
+      try {
+        await this.env.DB.prepare("DELETE FROM rooms WHERE room_id = ?").bind(state.roomId).run();
+      } catch (e) { /* 忽略 */ }
+    }
+    await this.ctx.storage.deleteAll();
+    // 必须复位：房间号可能被重新分配，同一实例上的新房间不能继承"已解散"状态
+    this._dissolving = false;
+  }
+
+  // ===== 房间操作：离席 / 入座 / 转观战 / 安排电脑 =====
+  async handleLeave(ws, a, state, data) {
+    if (this._dissolving) return;
+    const players = this.playerEntries(state);
+    if (state.hostPid === a.pid) {
+      const requested = players.find((p) => p.pid !== a.pid && p.uid && p.uid === (data && data.nextHostUid));
+      const next = requested || pickEarliest(players, a.pid);
+      if (!next) {
+        await this.dissolveRoom(state, "房主已离开，房间已解散");
+        return;
+      }
+      setHost(state, next);
+      await this.setState(state);
+      await saveHost(this.env, state.roomId, state);
+      this.broadcast({ type: "hostChanged", ...hostInfo(state) });
+      this.broadcast({ type: "system", text: `房主已转交给 ${state.hostName}` });
+    }
+
+    // D1 await 之后状态可能已被别的消息改过：重新读取再决定是否判负 / 作废，
+    // 否则会和"对手刚好在这一刻落子成五"撞车，导致同一局结算两次。
+    let cur = await this.getState();
+    if (a.player !== 0 && cur.phase === "playing") {
+      if (await this.leaveDuringPlay(ws, a, cur)) cur = await this.getState();
+    }
+
+    this.releaseSeat(cur, a);
+    await this.setState(cur);
+    await this.broadcastState(cur);
+    try { ws.send(JSON.stringify({ type: "left" })); } catch (e) { /* 已断 */ }
+    try { ws.close(1000, "leave"); } catch (e) { /* 已关 */ }
+  }
+
+  // 钩子：对局中主动离开如何处理（五子棋按认输，UNO / 飞行棋按作废）；
+  // 返回 true 表示子类已经自行落盘。
+  async leaveDuringPlay(ws, a, state) {
+    return false;
+  }
+
+  async handleSit(ws, a, state, data) {
+    if (this.seatLocked(state)) return this.err(ws, "对局进行中，不能换座位");
+    const seats = this.seatNumbers();
+    const want = Number(data && data.seat);
+    const current = this.seatedSeats(state).find((n) => state.seats[String(n)].pid === a.pid);
+    let target = seats.includes(want) ? want : 0;
+    if (target && state.seats[String(target)] && state.seats[String(target)].pid !== a.pid) {
+      return this.err(ws, "这个座位已经有人了");
+    }
+    if (!target) {
+      // 没指定座位：已在座的人保持原位（不能被挪到最小空位），观战者坐第一个空位
+      target = current || seats.find((n) => !state.seats[String(n)]) || 0;
+    }
+    if (!target) return this.err(ws, "座位已满，只能观战");
+
+    if (current && current !== target) {
+      state.seats[String(current)] = null;
+      this.onSeatVacated(state, current);
+    }
+    const seat = state.seats[String(target)];
+    if (!seat || seat.pid !== a.pid) {
+      state.seats[String(target)] = {
+        pid: a.pid, uid: a.uid || "", name: a.name,
+        connected: true, disconnectedAt: 0, joinedAt: Date.now()
+      };
+    } else {
+      seat.connected = true;
+      seat.disconnectedAt = 0;
+    }
+
+    this.afterSeatChange(state, { kind: "sit", player: target });
+    const justStarted = this.maybeStart(state);
+    await this.setState(state);
+    if (state.phase === "playing") await this.markLive(state);
+    this.kickBotIfTurn(state);
+
+    ws.serializeAttachment({ ...a, player: target });
+    ws.send(JSON.stringify({ type: "seat", player: target }));
+    await this.broadcastState(state);
+    this.broadcast({ type: "seatChanged", player: target, name: a.name });
+    this.broadcast({ type: "system", text: `${a.name} 入座 ${target} 号位${justStarted ? "，对局开始" : ""}` });
+    if (justStarted) this.broadcast({ type: "started" });
+  }
+
+  async handleStand(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "你已经在观战席");
+    if (this.seatLocked(state)) return this.err(ws, "对局进行中，不能退出座位");
+    const seat = state.seats[String(a.player)];
+    if (!seat || seat.pid !== a.pid) return this.err(ws, "座位已失效");
+    state.seats[String(a.player)] = null;
+    this.onSeatVacated(state, a.player);
+    this.afterSeatChange(state, { kind: "stand", player: a.player });
+    await this.setState(state);
+    ws.serializeAttachment({ ...a, player: 0 });
+    ws.send(JSON.stringify({ type: "seat", player: 0 }));
+    await this.broadcastState(state);
+    this.broadcast({ type: "seatChanged", player: 0, name: a.name });
+    this.broadcast({ type: "system", text: `${a.name} 转入观战` });
+  }
+
+  // 电脑座位：房主可给任意空位补人机，也可以在等待阶段移除
+  async handleBot(ws, a, state, data, adding) {
+    if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以安排电脑");
+    const seat = Number(data && data.seat);
+    const result = adding
+      ? addBot(state, seat, data && data.level, this.cfg().maxPlayers)
+      : removeBot(state, seat);
+    if (!result.ok) return this.err(ws, result.error);
+
+    this.afterSeatChange(state, { kind: "bot", player: seat });
+    const justStarted = adding ? this.maybeStart(state) : false;
+    await this.setState(state);
+    if (justStarted) await this.markLive(state);
+    await this.broadcastState(state);
+    this.broadcast({
+      type: "system",
+      text: adding ? `${result.name} 坐上了 ${seat} 号位` : `电脑离开了 ${seat} 号位`
+    });
+    if (justStarted) this.broadcast({ type: "started" });
+    this.kickBotIfTurn(state);
+  }
+
+  // ===== 房间号延迟回收 =====
+  // 有人断开时无条件安排一次回收检查；alarm 里既清过期座位，也决定是否回收房间号
+  async scheduleReclaim() {
+    await this.ctx.storage.setAlarm(Date.now() + this.cfg().graceMs + 5000);
+  }
+
+  async alarm() {
+    const state = await this.getState();
+
+    // 关键：alarm 除了回收房间，还必须清理过期座位，
+    // 否则"对手掉线、自己留在房间"的人会永远卡在等待
+    const { removed, aborted } = this.expireSeats(state);
+    if (removed) {
+      await this.setState(state);
+      if (aborted) {
+        await this.clearLive(state);
+        this.broadcast({ type: "system", text: "有人离开，本局作废，等待新玩家加入" });
+      }
+      await this.broadcastState(state);
+    }
+
+    if (await this.hostVacancy(state)) return;
+
+    // 还有人连着：保留房间号，但继续排下一次检查，保证掉线座位最终会被清理
+    if (this.ctx.getWebSockets().length > 0) {
+      await this.scheduleReclaim();
+      return;
+    }
+
+    const roomId = state.roomId || "";
+    // 清掉在局标记，防止排行榜继续给出已回收房间的观战入口
+    await this.clearLive(state);
+    // 清空房间状态，避免号码被重新分配时残留旧棋局
+    await this.ctx.storage.deleteAll();
+    // 从 rooms 表删除号码，之后可重新分配
+    if (roomId && this.env.DB) {
+      try {
+        await this.env.DB.prepare("DELETE FROM rooms WHERE room_id = ?").bind(roomId).run();
+      } catch (e) { /* 数据库暂不可用不影响状态清理 */ }
+    }
+  }
+
+  // ===== D1 投影 =====
+  // 开局时把座位标记为"在局"，排行榜据此给出观战入口；电脑不进榜
+  async markLive(state) {
+    const players = this.seatedSeats(state)
+      .map((n) => state.seats[String(n)])
+      .filter((s) => s && s.pid && !isBotPid(s.pid));
+    await markLiveDb(this.env, this.cfg().game, state.roomId, players);
+  }
+
+  // 对局结束 / 房间回收时清除在局标记（电脑的 pid 也一并清掉，避免残留行）
+  async clearLive(state) {
+    const ids = this.seatedSeats(state)
+      .map((n) => state.seats[String(n)]?.pid)
+      .filter(Boolean);
+    await clearLiveDb(this.env, this.cfg().game, ids);
+  }
+
+  // 把人数与阶段同步到 rooms 表（15 秒节流）
+  async syncRoomRow(state) {
+    const c = this.cfg();
+    await syncRoomRowDb(this.env, state.roomId, this.seatedCount(state), state.phase, c.maxPlayers, this);
+  }
+
+  // ===== 局内快捷发言：只允许白名单内容，带防刷屏 =====
+  // 限流计数存在每连接的 attachment 里，休眠后也能恢复。
+  async handleSay(ws, a, data) {
+    const resolved = resolveSay(data);
+    if (!resolved) return this.err(ws, "这条消息不可用");
+
+    const now = Date.now();
+    if (now - (a.lastSayAt || 0) < SAY_MIN_INTERVAL_MS) return this.err(ws, "说太快了，缓一缓");
+
+    let windowStart = a.sayWindowStart || 0;
+    let count = a.sayCount || 0;
+    if (!windowStart || now - windowStart > 60000) { windowStart = now; count = 0; }
+    if (count >= SAY_MAX_PER_MIN) return this.err(ws, "发言太频繁，休息一下");
+
+    ws.serializeAttachment({
+      ...a,
+      lastSayAt: now,
+      sayWindowStart: windowStart,
+      sayCount: count + 1
+    });
+
+    this.broadcast({
+      type: "say",
+      player: a.player,
+      name: a.name,
+      uid: a.uid || "",
+      kind: resolved.kind,
+      text: resolved.text || "",
+      emoji: resolved.emoji || "",
+      tone: resolved.tone || ""
+    });
+    // 有电脑在场时，按回复表接一句（只回白名单内容，房间级节流）
+    const state = await this.getState();
+    scheduleBotReply(this, state, a.player, resolved);
+  }
+}

@@ -41,6 +41,8 @@ async function loadLeaderboard(game = currentGame) {
     const data = await res.json();
 
     if (!Array.isArray(data) || data.length === 0) {
+      // 空榜也要更新 lastLbHtml，否则切回有数据的项目时会被判定为"没变化"而不再渲染
+      lastLbHtml = "";
       lbEl.innerHTML = `
         <div class="lb-empty">
           <span class="lb-empty-icon" aria-hidden="true">
@@ -70,7 +72,8 @@ async function loadLeaderboard(game = currentGame) {
         ? `<a class="lb-name-link" href="profile.html?uid=${encodeURIComponent(p.uid)}">${escapeHtml(p.name)}${showUid ? `<span class="lb-uid">#${escapeHtml(p.uid)}</span>` : ""}</a>`
         : escapeHtml(p.name);
       // 正在对局：右侧给出"观战"入口，点进去实时看
-      const watchPage = currentGame === "uno" ? "uno.html" : currentGame === "ludo" ? "ludo.html" : "multiplayer.html";
+      // 用本次响应的 game（而不是全局 currentGame），避免快速切页签时把观战链接指到别的游戏
+      const watchPage = game === "uno" ? "uno.html" : game === "ludo" ? "ludo.html" : "multiplayer.html";
       const live = p.active_room
         ? `<a class="lb-live-btn" href="${watchPage}?room=${encodeURIComponent(p.active_room)}"><span class="lb-live-dot"></span>观战</a>`
         : `<span class="lb-idle">—</span>`;

@@ -34,3 +34,9 @@
   Cache-Control: no-cache
 /replay
   Cache-Control: no-cache
+
+# 音频与贴图：文件名不变但内容可能替换（用户换录音），所以不长缓存
+/audio/*
+  Cache-Control: public, max-age=3600
+/img/*
+  Cache-Control: public, max-age=86400

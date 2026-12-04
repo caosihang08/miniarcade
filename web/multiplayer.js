@@ -1,12 +1,3 @@
-const vsBotEl = document.getElementById("vsBot");
-const botLevelEl = document.getElementById("botLevel");
-if (window.MiniArcadeAI && vsBotEl) {
-  const saved = MiniArcadeAI.botConfig("gomoku");
-  vsBotEl.checked = saved.enabled;
-  botLevelEl.value = saved.level;
-}
-function syncBotLevel() { if (botLevelEl) botLevelEl.disabled = !vsBotEl.checked; }
-if (vsBotEl) { vsBotEl.addEventListener("change", syncBotLevel); syncBotLevel(); }
 // ===== 联机五子棋前端 =====
 const SIZE = 15;
 
@@ -141,6 +132,7 @@ function connect(roomId, name, mode) {
   currentName = name;
   manualLeave = false;
   wasKicked = false;
+  pendingLeave = false; // 上一次"离开房间"的标记必须清掉，否则之后掉线不会自动重连
   if (ws) { try { ws.close(); } catch (e) {} }
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -240,7 +232,9 @@ function handleMessage(data) {
       break;
     case "started":
       MiniArcadeSound.start();
-      if (feed && !(feedSeeded && phase === "playing")) {
+      // 服务端保证 started 一定在"新一局的 state"之后到达，
+      // 所以这里无条件清空战报并写开局（不能靠 feedSeeded 判断，否则会被上一条 state 吃掉）
+      if (feed) {
         feed.clear();
         feed.push("start", "新的一局开始，黑棋先行");
         feedSeeded = true;
@@ -417,6 +411,8 @@ function fmtTime(ms) {
 }
 
 function renderClocks() {
+  // 还在大厅时不需要重绘（房间不可见），省掉每秒一次的 DOM 写入
+  if (gameRoom.classList.contains("hidden")) return;
   const now = Date.now() + clockSkew;
   const running = phase === "playing" && turnStartedAt > 0;
   const live = running ? Math.max(0, now - turnStartedAt) : 0;
@@ -759,10 +755,7 @@ createBtn.addEventListener("click", async () => {
   createBtn.disabled = true;
   lobbyMsg.textContent = "正在分配房间号…";
   try {
-      const botLevel = vsBotEl && vsBotEl.checked ? botLevelEl.value : "";
-  if (botLevel && window.MiniArcadeAI) MiniArcadeAI.setBotConfig("gomoku", { enabled: true, level: botLevel });
-  const botPart = botLevel ? (isPublic ? "?bot=" : "&bot=") + encodeURIComponent(botLevel) : "";
-  const res = await fetch("/api/room/new" + (isPublic ? "" : "?private=1") + botPart);
+    const res = await fetch("/api/room/new" + (isPublic ? "" : "?private=1"));
     const data = await res.json();
     if (!data.room) throw new Error(data.error || "分配失败");
     lobbyMsg.textContent = "";
