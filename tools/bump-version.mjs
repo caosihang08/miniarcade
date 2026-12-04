@@ -1,13 +1,16 @@
-// 统一 bump 静态资源版本号，并重写 immutable 资源的内容指纹清单。
+// 统一 bump 静态资源版本号，并重写"带 ?v= 的资源"的内容指纹清单。
 //
-// 用法：node tools/bump-version.mjs <新版本号>        例：node tools/bump-version.mjs 20261205a
+// 用法：node tools/bump-version.mjs <新版本号>        例：node tools/bump-version.mjs 20261205b
 //
 // 背景：web/_headers 给 CSS 与大部分 JS 下了
 //   Cache-Control: public, max-age=31536000, immutable
-// 浏览器与 Cloudflare 边缘会把同一 URL 的文件缓存一年，只有 URL 里的 ?v= 变了才会重新下载。
-// 所以"改了 JS/CSS"必须同时 bump 全站 ?v=。
+// 浏览器与 Cloudflare 边缘会把同一 URL 的文件缓存很久，只有 URL 里的 ?v= 变了才会重新下载。
+// 所以"改了任何带 ?v= 的资源"都必须同时 bump 全站 ?v=。
 // tests/suite-ui.mjs 会比对 tools/asset-manifest.json 里的指纹：
 // 改了文件却没 bump，npm test 直接失败，不会漏到线上。
+//
+// 清单覆盖范围 = _headers 里长缓存(immutable)的资源 ∪ 所有带 ?v= 引用的资源
+//              （后者包含 CSS 背景图与音频，所以换图/换录音也必须 bump）
 
 import fs from "node:fs";
 import path from "node:path";
@@ -17,6 +20,12 @@ import { pathToFileURL } from "node:url";
 const ROOT = process.cwd();
 const WEB = path.join(ROOT, "web");
 export const MANIFEST_PATH = path.join(ROOT, "tools", "asset-manifest.json");
+const SRC_EXT = [".html", ".js", ".css"];
+
+// 可能出现 ?v= 引用的源文件：页面、脚本、样式表
+export function sourceFiles() {
+  return fs.readdirSync(WEB).filter((f) => SRC_EXT.includes(path.extname(f)));
+}
 
 // _headers 的规则：非缩进行是路径，其后的缩进行是它的响应头（相邻规则之间可以没有空行）
 export function parseHeaders() {
@@ -54,6 +63,18 @@ export function immutableFiles() {
   return [...files].sort();
 }
 
+// 所有带 ?v= 的资源引用（相对 web/ 的路径），例如 style.css、img/home-bg.jpg、audio/didao.wav
+export function versionedRefs() {
+  const refs = new Set();
+  for (const f of sourceFiles()) {
+    const src = fs.readFileSync(path.join(WEB, f), "utf8");
+    for (const m of src.matchAll(/([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\?v=([0-9a-z]+)/g)) {
+      refs.add(m[1].replace(/^\//, ""));
+    }
+  }
+  return [...refs].sort();
+}
+
 export function md5(file) {
   return crypto.createHash("md5").update(fs.readFileSync(file)).digest("hex");
 }
@@ -62,10 +83,19 @@ export function readManifest() {
   return JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
 }
 
+// 清单应覆盖的文件：长缓存资源 + 所有带 ?v= 的资源
+export function trackedFiles() {
+  const all = new Set([...immutableFiles(), ...versionedRefs()]);
+  for (const f of all) {
+    if (!fs.existsSync(path.join(WEB, f))) throw new Error(`带 ?v= 引用的资源不存在：web/${f}`);
+  }
+  return [...all].sort();
+}
+
 function main() {
   const next = process.argv[2];
   if (!next) {
-    console.error("用法：node tools/bump-version.mjs <新版本号>（例：20261205a）");
+    console.error("用法：node tools/bump-version.mjs <新版本号>（例：20261205b）");
     process.exit(1);
   }
   if (!/^[0-9a-z]+$/.test(next)) {
@@ -73,13 +103,13 @@ function main() {
     process.exit(1);
   }
 
-  const htmlFiles = fs.readdirSync(WEB).filter((f) => f.endsWith(".html"));
+  const srcFiles = sourceFiles();
   const versions = new Set();
-  for (const f of htmlFiles) {
+  for (const f of srcFiles) {
     for (const m of fs.readFileSync(path.join(WEB, f), "utf8").matchAll(/\?v=([0-9a-z]+)/g)) versions.add(m[1]);
   }
   if (versions.size !== 1) {
-    console.error(`页面里的版本号不唯一：${[...versions].join(", ")}，先手动统一再 bump`);
+    console.error(`版本号不唯一：${[...versions].join(", ")}，先手动统一再 bump`);
     process.exit(1);
   }
   const prev = [...versions][0];
@@ -88,28 +118,29 @@ function main() {
     process.exit(1);
   }
 
-  // 1) 改写所有页面里的 ?v=
+  // 1) 改写所有源文件（页面 / 脚本 / 样式表）里的 ?v=
   let hits = 0;
-  for (const f of htmlFiles) {
+  let touched = 0;
+  for (const f of srcFiles) {
     const p = path.join(WEB, f);
     const src = fs.readFileSync(p, "utf8");
     const out = src.replace(/\?v=[0-9a-z]+/g, () => { hits++; return "?v=" + next; });
-    if (out !== src) fs.writeFileSync(p, out);
+    if (out !== src) { fs.writeFileSync(p, out); touched++; }
   }
 
-  // 2) 重写指纹清单
-  const files = immutableFiles();
+  // 2) 重写指纹清单（改写之后再算，因为 style.css / sound.js 自己也变了）
+  const files = trackedFiles();
   const entries = {};
   for (const f of files) entries[f] = md5(path.join(WEB, f));
   fs.writeFileSync(MANIFEST_PATH, JSON.stringify({
     version: next,
-    note: "immutable 长缓存资源的版本号与内容指纹。改了 web/*.js 或 web/*.css 后必须运行 node tools/bump-version.mjs <新版本号>，否则 tests/suite-ui.mjs 会失败。",
+    note: "带 ?v= 的资源清单与内容指纹。改了 web/ 下任何 JS / CSS / 图片 / 音频后必须运行 node tools/bump-version.mjs <新版本号>，否则 tests/suite-ui.mjs 会失败。",
     files: entries
   }, null, 2) + "\n");
 
   console.log(`版本号 ${prev} → ${next}`);
-  console.log(`改写 ${htmlFiles.length} 个页面、共 ${hits} 处 ?v=`);
-  console.log(`清单记录 ${files.length} 个 immutable 资源：${MANIFEST_PATH}`);
+  console.log(`改写 ${touched} 个源文件、共 ${hits} 处 ?v=`);
+  console.log(`清单记录 ${files.length} 个资源：${MANIFEST_PATH}`);
   console.log("接下来：npm test → git commit → git push → npx wrangler deploy");
 }
 

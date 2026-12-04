@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { check } from "./lib.mjs";
-import { immutableFiles, md5, readManifest, MANIFEST_PATH } from "../tools/bump-version.mjs";
+import { immutableFiles, versionedRefs, md5, readManifest, MANIFEST_PATH } from "../tools/bump-version.mjs";
 
 const read = (p) => fs.readFileSync(p, "utf8");
 const htmlFiles = fs.readdirSync("web").filter((f) => f.endsWith(".html"));
@@ -223,10 +223,10 @@ export default async function run() {
     && soundSrc.includes("speechSynthesis") && soundSrc.includes("地地道道"));
   // 地道语音：录音文件优先，其次浏览器语音，最后合成音兜底；背景音乐可循环播放
   check("地道语音走「录音文件 → 语音合成 → 合成音」三级兜底",
-    soundSrc.includes('didao: "audio/didao.wav"') && soundSrc.includes("playFile(\"didao\"")
+    /didao: "audio\/didao\.wav(\?v=[0-9a-z]+)?"/.test(soundSrc) && soundSrc.includes("playFile(\"didao\"")
     && soundSrc.includes("speechSynthesis") && soundSrc.includes('arp(ctx, [523, 659, 523]'));
   check("飞行棋背景音乐接入（循环 + 跟随设置音量 + 多音源兜底）",
-    soundSrc.includes('"audio/ludo-bgm.m4a"') && soundSrc.includes("bgmStart")
+    /"audio\/ludo-bgm\.m4a(\?v=[0-9a-z]+)?"/.test(soundSrc) && soundSrc.includes("bgmStart")
     && soundSrc.includes("bgmStop") && soundSrc.includes("loop = true")
     && read("web/ludo.js").includes('bgmStart("ludo")') && read("web/ludo.js").includes("bgmStop()"));
   check("背景音乐被自动播放策略拦截时会在下一次手势重试",
@@ -458,28 +458,34 @@ export default async function run() {
     });
   check("每个页面的无后缀路由都不缓存", missing.length === 0, missing.join(","));
 
-  // ===== 静态资源版本号与内容指纹同步（防止"改了 JS/CSS 忘了 bump ?v="）=====
+  // ===== 静态资源版本号与内容指纹同步（防止"改了资源忘了 bump ?v="）=====
   // 长缓存是 immutable：同一 URL 会被浏览器与 Cloudflare 边缘缓存一年，只有 ?v= 变了才会重新下载。
+  // 清单覆盖：长缓存资源 + 所有带 ?v= 引用的资源（含 CSS 背景图与音频），所以换图/换录音也必须 bump。
   const immutable = immutableFiles();
+  const refs = versionedRefs();
   let manifest = null;
   try { manifest = readManifest(); } catch (e) { manifest = null; }
   check("存在资源指纹清单 tools/asset-manifest.json", !!manifest,
     "运行 node tools/bump-version.mjs <新版本号> 生成");
   const manifestKeys = manifest ? Object.keys(manifest.files).sort() : [];
   const unlisted = immutable.filter((f) => !manifestKeys.includes(f));
-  const stale = manifestKeys.filter((f) => !immutable.includes(f));
+  const stale = manifestKeys.filter((f) => !immutable.includes(f) && !refs.includes(f));
   check("清单覆盖全部 immutable 资源", unlisted.length === 0 && stale.length === 0,
-    `未登记：${unlisted.join(",")}；已不在长缓存：${stale.join(",")}`);
+    `未登记：${unlisted.join(",")}；已不再被引用：${stale.join(",")}`);
+  const untracked = refs.filter((f) => !manifestKeys.includes(f));
+  check("所有带 ?v= 的资源都在清单里（含图片与音频）", untracked.length === 0, untracked.join(","));
+  const missingFile = manifestKeys.filter((f) => !fs.existsSync(path.join("web", f)));
+  check("清单里的资源文件都存在", missingFile.length === 0, missingFile.join(","));
   check("清单版本号与页面 ?v= 一致",
     !!manifest && versions.size === 1 && manifest.version === [...versions][0],
     manifest ? `清单=${manifest.version} 页面=${[...versions].join(",")}` : "清单缺失");
-  const changed = manifest ? immutable.filter((f) => manifest.files[f] !== md5(path.join("web", f))) : [];
-  check("immutable 资源内容与清单指纹一致（改了文件必须 bump ?v=）", changed.length === 0,
+  const changed = manifest
+    ? manifestKeys.filter((f) => !missingFile.includes(f) && manifest.files[f] !== md5(path.join("web", f)))
+    : [];
+  check("清单内资源内容与指纹一致（改了文件必须 bump ?v=）", changed.length === 0,
     changed.length ? `已改动但未 bump：${changed.join(",")} → 运行 node tools/bump-version.mjs <新版本号>` : "");
-  const unversioned = immutable.filter(
-    (f) => !htmlFiles.some((h) => read(path.join("web", h)).includes(`${f}?v=`))
-  );
-  check("immutable 资源都在页面里带 ?v= 引用（否则会长期跑旧文件）", unversioned.length === 0, unversioned.join(","));
+  const unversioned = immutable.filter((f) => !refs.includes(f));
+  check("immutable 资源都带 ?v= 引用（否则会长期跑旧文件）", unversioned.length === 0, unversioned.join(","));
 
   // ===== 说明书与分步引导的同步性（防止"改了功能忘了改说明 / 引导打不开"）=====
   // guideSrc / settingsSrc 在前面已经声明过，这里直接复用
