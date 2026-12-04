@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS game_stats (
   losses INTEGER NOT NULL DEFAULT 0,
   draws INTEGER NOT NULL DEFAULT 0,
   rating INTEGER NOT NULL DEFAULT 1000,
+  bot_day TEXT NOT NULL DEFAULT '',      -- 最近一次人机局加分日期（北京时间）
+  bot_gain INTEGER NOT NULL DEFAULT 0,   -- 当天已累计的人机加分，用于每日上限
   active_room TEXT NOT NULL DEFAULT '',
   active_at INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0,

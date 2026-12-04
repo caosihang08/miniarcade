@@ -334,6 +334,14 @@ export default async function run() {
     && read("worker/uno-room.js").includes("settleWithBots")
     && read("worker/ludo-room.js").includes("settleWithBots")
     && read("web/scoreboard.js").includes("表现分"));
+  check("每日人机加分上限已接入三个房间",
+    ratingSrc.includes("capBotGain") && ratingSrc.includes("BOT_DAILY_GAIN_CAP")
+    && read("worker/game-room.js").includes("capBotGain")
+    && read("worker/uno-room.js").includes("capBotGain")
+    && read("worker/ludo-room.js").includes("capBotGain")
+    && fs.existsSync("migrate-v8.sql")
+    && read("schema.sql").includes("bot_gain")
+    && read("web/scoreboard.js").includes("今日人机加分已达上限"));
   check("首页会校验观战入口并轮询排行榜",
     read("web/home.js").includes('"/api/room/check?room="')
     && read("web/home.js").includes("setInterval(() => { if (!document.hidden) loadLeaderboard(); }"));

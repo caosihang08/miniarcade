@@ -90,6 +90,12 @@ const MiniArcadeScoreboard = {
         ? "表现分 · 不计分"
         : `${r.ratingAfter ?? r.ratingBefore ?? 1000} 分`;
       deltaBox.append(delta, after);
+      if (r.capped) {
+        const cap = document.createElement("span");
+        cap.className = "score-cap";
+        cap.textContent = "今日人机加分已达上限";
+        deltaBox.appendChild(cap);
+      }
 
       row.append(rank, main, deltaBox);
       rowsEl.appendChild(row);

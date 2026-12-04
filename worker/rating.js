@@ -321,3 +321,31 @@ export function settleWithBots(deltas, isBot, humans, total) {
   });
   return { applied, display, factor };
 }
+
+// ===== 每日人机局加分上限 =====
+// 即使压制了单局收益，理论上仍可靠"长时间反复刷人机"缓慢抬分；
+// 这里再给一道日上限：只限制正分，输给电脑照常扣分。
+export const BOT_DAILY_GAIN_CAP = 24;
+
+/** 以北京时间（UTC+8）切日，返回 YYYY-MM-DD */
+export function dayKey(ts = Date.now()) {
+  return new Date(ts + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * 计算这一局人机局实际落库的积分变动。
+ * @param {number} delta    折算后的变动（正=加分）
+ * @param {string} day      今天的日期键（dayKey()）
+ * @param {string} prevDay  上次记录人机加分的日期键
+ * @param {number} prevGain 当天已累计的人机加分
+ * @returns {{ delta:number, day:string, gain:number, capped:boolean }}
+ */
+export function capBotGain(delta, day, prevDay, prevGain, cap = BOT_DAILY_GAIN_CAP) {
+  const d = Number(delta) || 0;
+  const today = day || dayKey();
+  const already = prevDay === today ? Math.max(0, Number(prevGain) || 0) : 0;
+  if (d <= 0) return { delta: d, day: today, gain: already, capped: false };
+  const room = Math.max(0, cap - already);
+  const out = Math.min(d, room);
+  return { delta: out, day: today, gain: already + out, capped: out < d };
+}

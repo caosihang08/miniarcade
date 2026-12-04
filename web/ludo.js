@@ -665,8 +665,10 @@ function renderScoreboard() {
     const delta = document.createElement("span");
     delta.className = "score-delta " + (r.delta > 0 ? "up" : r.delta < 0 ? "down" : "");
     // 人机没有账号：只展示这一局的表现分，不产生实际加减分
-    delta.textContent = (r.isBot ? "表现 " : "") + (r.delta > 0 ? "+" : "") + (r.delta || 0);
+    delta.textContent = (r.isBot ? "表现 " : "") + (r.delta > 0 ? "+" : "") + (r.delta || 0)
+      + (r.capped ? " · 今日人机上限" : "");
     if (r.isBot) delta.title = "电脑没有账号，只参与名次计算，不计入积分";
+    if (r.capped) delta.title = "今日从人机对局获得的积分已达上限，超出部分不再计入";
     row.append(rank, main, delta);
     scoreRows.appendChild(row);
   });

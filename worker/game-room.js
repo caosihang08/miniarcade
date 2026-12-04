@@ -2,7 +2,10 @@
 // 负责：显式阶段状态机、座位（绑稳定 playerId）、断线重连、
 //       落子校验、胜负/平局判定、战绩写入、消息广播
 import { RoomCore } from "./room-core.js";
-import { gomokuDeltas, gamesPlayed, clampRating, BASE_RATING, botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots } from "./rating.js";
+import {
+  gomokuDeltas, gamesPlayed, clampRating, BASE_RATING,
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain, dayKey
+} from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import {
   ai, botLevelAt,
@@ -500,7 +503,9 @@ export class GameRoom extends RoomCore {
         s,
         bot,
         rating: bot ? botVirtualRating(botLevelAt(state, n)) : BASE_RATING,
-        games: bot ? BOT_VIRTUAL_GAMES : 0
+        games: bot ? BOT_VIRTUAL_GAMES : 0,
+        botDay: "",
+        botGain: 0
       };
     });
 
@@ -509,7 +514,7 @@ export class GameRoom extends RoomCore {
       const ids = seated.map(s => s.pid);
       const ph = ids.map(() => "?").join(",");
       const { results } = await db.prepare(
-        `SELECT user_id, rating, wins, losses, draws FROM game_stats
+        `SELECT user_id, rating, wins, losses, draws, bot_day, bot_gain FROM game_stats
           WHERE game = 'gomoku' AND user_id IN (${ph})`
       ).bind(...ids).all();
       for (const r of results || []) {
@@ -518,6 +523,8 @@ export class GameRoom extends RoomCore {
           if (!p.bot && p.s && p.s.pid === r.user_id) {
             p.rating = r.rating ?? BASE_RATING;
             p.games = games;
+            p.botDay = r.bot_day || "";
+            p.botGain = r.bot_gain || 0;
           }
         }
       }
@@ -536,6 +543,19 @@ export class GameRoom extends RoomCore {
       applied = settleWithBots([d1, d2], [side[0].bot, side[1].bot], seated.length, 2).applied;
     }
 
+    // 含人机的对局再套一层每日加分上限（只限正分）
+    const hasBot = side.some(p => p.bot);
+    if (hasBot) {
+      const today = dayKey(now);
+      for (const p of side) {
+        if (p.bot || !p.s || !p.s.pid) continue;
+        const c = capBotGain(applied[p.num - 1], today, p.botDay, p.botGain);
+        applied[p.num - 1] = c.delta;
+        p.botDay = c.day;
+        p.botGain = c.gain;
+      }
+    }
+
     const statements = [];
     for (const p of side) {
       const s = p.s;
@@ -547,16 +567,19 @@ export class GameRoom extends RoomCore {
       const d = applied[num - 1];
       statements.push(
         db.prepare(
-          `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, updated_at)
-           VALUES (?, 'gomoku', ?, ?, ?, ?, ?, ?)
+          `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
+           VALUES (?, 'gomoku', ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(user_id, game) DO UPDATE SET
              name = excluded.name,
              wins = wins + excluded.wins,
              losses = losses + excluded.losses,
              draws = draws + excluded.draws,
              rating = MAX(100, rating + ?),
+             bot_day = excluded.bot_day,
+             bot_gain = excluded.bot_gain,
              updated_at = excluded.updated_at`
-        ).bind(s.pid, s.name, win, loss, draw, clampRating(BASE_RATING + d), now, d)
+        ).bind(s.pid, s.name, win, loss, draw, clampRating(BASE_RATING + d),
+          p.botDay || "", p.botGain || 0, now, d)
       );
     }
 
