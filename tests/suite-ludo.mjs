@@ -4,10 +4,21 @@ import {
   cellColor, stepPiece, coordFor, progressOf, boardInfo
 } from "../worker/ludo-rules.js";
 import { ludoDeltas } from "../worker/rating.js";
+import { rollD6, shuffle } from "../worker/rng.js";
 import { check, register, post, get, wait, unique, connect, send, last, closeAll } from "./lib.mjs";
 
 export default async function run() {
   console.log("\n[老北京飞行棋]");
+
+  // ===== 随机数 =====
+  const rolls = Array.from({ length: 600 }, () => rollD6());
+  check("骰子结果始终落在 1-6 且六个面都出现",
+    rolls.every((v) => Number.isInteger(v) && v >= 1 && v <= 6) && new Set(rolls).size === 6,
+    [...new Set(rolls)].sort().join(","));
+  const cards = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  shuffle(cards);
+  check("洗牌后元素不增不减且不重复",
+    cards.length === 10 && new Set(cards).size === 10, cards.join(","));
 
   // ===== 规则单测 =====
   const info = boardInfo();

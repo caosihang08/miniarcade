@@ -8,6 +8,7 @@ import { handleSocial } from "./social-routes.js";
 import { getCurrentUser } from "./auth.js";
 import { withSecurityHeaders, checkPostOrigin } from "./security.js";
 import { json, parseJsonArray } from "./http.js";
+import { randomInt } from "./rng.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
 export { GameRoom, UnoRoom, LudoRoom };
@@ -20,7 +21,7 @@ function normalizeGame(param) {
 
 // 房间号：6 位数字，避免 4 位太少撞车
 function randomRoomId() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(randomInt(900000) + 100000);
 }
 
 export default {

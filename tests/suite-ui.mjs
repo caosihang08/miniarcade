@@ -342,6 +342,16 @@ export default async function run() {
     && fs.existsSync("migrate-v8.sql")
     && read("schema.sql").includes("bot_gain")
     && read("web/scoreboard.js").includes("今日人机加分已达上限"));
+  check("骰子与洗牌使用 crypto 随机源",
+    fs.existsSync("worker/rng.js")
+    && read("worker/uno-room.js").includes('from "./rng.js"')
+    && read("worker/ludo-room.js").includes('from "./rng.js"')
+    && !read("worker/uno-room.js").includes("Math.random")
+    && !read("worker/ludo-room.js").includes("% 6")
+    && read("worker/index.js").includes("randomInt"));
+  check("错过喊 UNO 的窗口会在摸牌/过牌时关闭",
+    read("worker/uno-room.js").includes("错过喊 UNO 的窗口随之关闭")
+    && read("worker/uno-room.js").includes("错过喊 UNO 的窗口关闭"));
   check("首页会校验观战入口并轮询排行榜",
     read("web/home.js").includes('"/api/room/check?room="')
     && read("web/home.js").includes("setInterval(() => { if (!document.hidden) loadLeaderboard(); }"));

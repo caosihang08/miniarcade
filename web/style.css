@@ -4053,3 +4053,265 @@ body.home {
   background-repeat: no-repeat, no-repeat;
   background-attachment: fixed, fixed;
 }
+
+/* ==========================================================================
+   终章打磨层：材质、层次、动效（只做视觉增强，不改布局结构）
+   ========================================================================== */
+
+:root {
+  --gold: #e3b341;
+  --gold-soft: rgba(227, 179, 65, 0.16);
+  --edge: rgba(255, 255, 255, 0.1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+::selection { background: rgba(227, 179, 65, 0.3); color: #fff; }
+
+:focus-visible {
+  outline: 2px solid rgba(227, 179, 65, 0.75);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* ---------- 首页：标题与栅格 ---------- */
+.home-title {
+  background: linear-gradient(180deg, #ffffff 8%, #dceaff 46%, #8fb6ea 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 10px 30px rgba(88, 166, 255, 0.18));
+}
+.home-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.home-eyebrow::before {
+  content: "";
+  width: 22px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gold));
+}
+
+/* 四张卡片排成一行，避免第四张单独落行 */
+@media (min-width: 980px) {
+  .home-app .game-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+@media (min-width: 620px) and (max-width: 979px) {
+  .home-app .game-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------- 游戏卡片：图标徽章、角落光束、悬浮质感 ---------- */
+.game-card { isolation: isolate; }
+.game-card::before {
+  content: "";
+  position: absolute;
+  width: 190px;
+  height: 190px;
+  right: -70px;
+  top: -80px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(88, 166, 255, 0.2), transparent 68%);
+  opacity: 0.55;
+  transition: opacity 0.3s var(--ease-out), transform 0.3s var(--ease-out);
+  pointer-events: none;
+  z-index: 0;
+}
+.game-card-link:nth-child(2) .game-card::before {
+  background: radial-gradient(circle, rgba(163, 113, 247, 0.22), transparent 68%);
+}
+.game-card-link:nth-child(3) .game-card::before {
+  background: radial-gradient(circle, rgba(209, 52, 56, 0.2), transparent 68%);
+}
+.game-card-link:nth-child(4) .game-card::before {
+  background: radial-gradient(circle, rgba(31, 138, 91, 0.22), transparent 68%);
+}
+.game-card-link:hover .game-card::before { opacity: 1; transform: scale(1.1); }
+
+.card-icon {
+  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -10px 20px rgba(0, 0, 0, 0.22),
+    0 10px 24px rgba(0, 0, 0, 0.35);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.card-icon::after {
+  content: "";
+  position: absolute;
+  inset: 1px 1px 55%;
+  border-radius: 12px 12px 20px 20px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent);
+  pointer-events: none;
+}
+.game-card h2 { letter-spacing: 0.5px; }
+.game-card p { line-height: 1.72; }
+
+/* ---------- 排行榜：前三名奖牌色与行高光 ---------- */
+.lb-table tbody tr { position: relative; }
+.lb-table tbody tr:nth-child(1) {
+  background: linear-gradient(90deg, rgba(242, 204, 96, 0.1), transparent 62%);
+}
+.lb-table tbody tr:nth-child(2) {
+  background: linear-gradient(90deg, rgba(201, 209, 217, 0.07), transparent 62%);
+}
+.lb-table tbody tr:nth-child(3) {
+  background: linear-gradient(90deg, rgba(205, 127, 50, 0.08), transparent 62%);
+}
+.lb-table tbody tr:nth-child(1) .lb-rank {
+  color: #f2cc60;
+  text-shadow: 0 0 14px rgba(242, 204, 96, 0.45);
+}
+.lb-table tbody tr:nth-child(2) .lb-rank { color: #d7dee6; }
+.lb-table tbody tr:nth-child(3) .lb-rank { color: #d9955a; }
+.lb-table tbody tr:hover {
+  background: linear-gradient(90deg, rgba(88, 166, 255, 0.12), rgba(88, 166, 255, 0.03));
+}
+
+/* ---------- 通用容器：顶部一道极细的高光 ---------- */
+.lobby-card,
+.leaderboard,
+.game-card {
+  position: relative;
+}
+.lobby-card::before,
+.leaderboard::before {
+  content: "";
+  position: absolute;
+  inset: 0 14% auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  pointer-events: none;
+}
+
+/* ---------- 按钮：更立体的顶部高光 ---------- */
+.btn { overflow: hidden; }
+.btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), transparent 46%);
+  pointer-events: none;
+}
+
+/* ---------- 五子棋：木纹棋盘 + 立体棋子 ---------- */
+.board {
+  position: relative;
+  padding: 7px;
+  background:
+    linear-gradient(rgba(24, 13, 5, 0.34), rgba(24, 13, 5, 0.34)),
+    radial-gradient(120% 120% at 18% 8%, rgba(255, 224, 170, 0.14), transparent 52%),
+    radial-gradient(120% 120% at 82% 96%, rgba(0, 0, 0, 0.34), transparent 58%),
+    url("img/gomoku-wood.jpg") center / cover no-repeat,
+    #8a5a2b;
+  border: 1px solid rgba(255, 214, 150, 0.22);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 7px #2c1a0c,
+    0 0 0 8px rgba(255, 214, 150, 0.16),
+    0 0 0 9px rgba(0, 0, 0, 0.55),
+    0 30px 70px rgba(0, 0, 0, 0.62),
+    inset 0 0 0 1px rgba(255, 231, 190, 0.12),
+    inset 0 18px 40px rgba(255, 226, 170, 0.08),
+    inset 0 -22px 48px rgba(0, 0, 0, 0.32);
+}
+/* 星位：5 个传统落子参考点 */
+.board::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 23.33% 23.33%, rgba(48, 26, 8, 0.85) 0 2.4px, transparent 3.2px),
+    radial-gradient(circle at 76.67% 23.33%, rgba(48, 26, 8, 0.85) 0 2.4px, transparent 3.2px),
+    radial-gradient(circle at 50% 50%, rgba(48, 26, 8, 0.85) 0 2.4px, transparent 3.2px),
+    radial-gradient(circle at 23.33% 76.67%, rgba(48, 26, 8, 0.85) 0 2.4px, transparent 3.2px),
+    radial-gradient(circle at 76.67% 76.67%, rgba(48, 26, 8, 0.85) 0 2.4px, transparent 3.2px);
+}
+.cell {
+  background: transparent;
+  border: 0;
+  box-shadow:
+    inset -1px -1px 0 rgba(34, 17, 4, 0.55),
+    inset 1px 1px 0 rgba(255, 236, 198, 0.05);
+  transition: background 0.14s, box-shadow 0.14s;
+}
+.cell:hover {
+  background: rgba(255, 238, 200, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 226, 170, 0.35);
+}
+.cell.last-move { background: rgba(255, 220, 150, 0.14); }
+.piece.black {
+  background:
+    radial-gradient(circle at 34% 26%, #8a8a8a 0 5%, #353535 26%, #101010 66%, #000 100%);
+  box-shadow:
+    inset 2px 2px 5px rgba(255, 255, 255, 0.16),
+    inset -3px -4px 8px rgba(0, 0, 0, 0.75),
+    0 4px 7px rgba(0, 0, 0, 0.62);
+}
+.piece.white {
+  background:
+    radial-gradient(circle at 34% 26%, #ffffff 0 6%, #f7f9fb 30%, #dfe6ec 62%, #aab6c2 100%);
+  box-shadow:
+    inset 2px 2px 5px rgba(255, 255, 255, 0.9),
+    inset -3px -4px 8px rgba(120, 135, 150, 0.35),
+    0 4px 7px rgba(0, 0, 0, 0.45);
+}
+.cell.last-move .piece {
+  box-shadow:
+    0 0 0 2px rgba(255, 206, 84, 0.8),
+    0 0 16px rgba(255, 206, 84, 0.55),
+    0 4px 8px rgba(0, 0, 0, 0.55);
+}
+
+/* ---------- UNO：绿色毡面牌桌 ---------- */
+.uno-table {
+  background:
+    radial-gradient(ellipse at 50% 26%, rgba(52, 196, 120, 0.18), transparent 62%),
+    radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.55) 88%),
+    url("img/uno-felt.jpg") center / cover no-repeat,
+    #0a1710;
+  border-color: rgba(120, 220, 165, 0.14);
+  box-shadow:
+    inset 0 0 70px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 54px rgba(0, 0, 0, 0.4);
+}
+
+/* ---------- 飞行棋：棋盘纵深与棋子投影 ---------- */
+.ludo-board {
+  box-shadow:
+    0 36px 84px rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(255, 255, 255, 0.07),
+    inset 0 0 90px rgba(0, 0, 0, 0.5);
+}
+.ludo-piece { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.55)); }
+.ludo-piece.movable { filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 8px rgba(242, 204, 96, 0.55)); }
+
+/* ---------- 移动端：触达尺寸与标题自适应 ---------- */
+@media (max-width: 640px) {
+  .btn { min-height: 44px; }
+  .nav-icon-btn { min-width: 40px; min-height: 40px; }
+  .home-title { font-size: 42px; letter-spacing: 2.5px; }
+  .home-header { margin-bottom: 30px; }
+}
+@media (max-width: 380px) {
+  .home-title { font-size: 36px; letter-spacing: 1.5px; }
+}
+
+/* ---------- 降低动态效果偏好 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+

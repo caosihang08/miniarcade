@@ -7,6 +7,7 @@ import {
   BASE_RATING, RATING_FLOOR, botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots,
   capBotGain, dayKey
 } from "./rating.js";
+import { randomInt, shuffle } from "./rng.js";
 import { hostInfo } from "./room-host.js";
 import {
   ai, botLevelAt,
@@ -210,7 +211,7 @@ export class UnoRoom extends RoomCore {
     }
     state.discard = top ? [top] : [];
     state.deck = deck;
-    state.currentColor = top ? top.c : COLORS[Math.floor(Math.random() * 4)];
+    state.currentColor = top ? top.c : COLORS[randomInt(4)];
     state.direction = 1;
     state.phase = PHASE.PLAYING;
     state.winner = 0;
@@ -379,6 +380,8 @@ export class UnoRoom extends RoomCore {
 
     state.hasDrawn = playable ? seat : 0;
     state.lastAction = `${a.name} 摸了一张牌`;
+    // 有人摸牌就代表下一位玩家已经开始行动，错过喊 UNO 的窗口随之关闭
+    if (state.unoPending) state.unoPending = null;
     this.syncUnoPending(state);
 
     if (!playable) {
@@ -408,6 +411,8 @@ export class UnoRoom extends RoomCore {
     state.hasDrawn = 0;
     state.turn = this.nextSeat(state, seat, 1);
     state.lastAction = `${a.name} 选择过牌`;
+    // 过牌同样意味着回合已经推进，错过喊 UNO 的窗口关闭
+    if (state.unoPending) state.unoPending = null;
     this.syncUnoPending(state);
     this.recordEvent(state, { t: "pass", seat, turn: state.turn });
     this.broadcast({ type: "passed", seat });
@@ -419,7 +424,15 @@ export class UnoRoom extends RoomCore {
   // ===== 喊 UNO / 抓 UNO =====
   async handleUno(ws, a, state) {
     const seat = a.player;
+    if (state.phase !== PHASE.PLAYING) return;
     if (seat === 0 || !state.unoPending || state.unoPending.seat !== seat) return;
+    if (state.unoPending.called) return;
+    // 手牌已经不是 1 张（比如被罚摸过）就没必要再喊，顺手清掉状态
+    if ((state.hands?.[String(seat)] || []).length !== 1) {
+      state.unoPending = null;
+      await this.setState(state);
+      return;
+    }
     state.unoPending.called = true;
     this.perfOf(state, seat).unoCalls += 1;
     state.lastAction = `${a.name} 喊了 UNO！`;
@@ -1097,13 +1110,7 @@ function buildDeck() {
   return cards; // 108 张
 }
 
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
+
 
 function isPlayable(card, top, currentColor) {
   if (!card) return false;

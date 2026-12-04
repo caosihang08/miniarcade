@@ -10,6 +10,7 @@ import {
   ludoDeltas, gamesPlayed, clampRating, BASE_RATING,
   botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain, dayKey
 } from "./rating.js";
+import { rollD6 } from "./rng.js";
 import { hostInfo } from "./room-host.js";
 import {
   ai, botLevelAt,
@@ -239,9 +240,7 @@ export class LudoRoom extends RoomCore {
     if (a.player === 0 || a.player !== state.turn) return this.err(ws, "还没轮到你掷骰");
     if (state.dice) return this.err(ws, "请先走棋或过牌");
 
-    const buf = new Uint8Array(1);
-    crypto.getRandomValues(buf);
-    const value = (buf[0] % 6) + 1;
+    const value = rollD6();
     state.dice = value;
     state.sixStreak = value === 6 ? (state.sixStreak || 0) + 1 : 0;
     state.lastAction = `${this.seatName(state, a.player)} 掷出 ${value}`;
@@ -646,9 +645,7 @@ export class LudoRoom extends RoomCore {
     const bot = state.bots[String(seat)];
     if (!bot) return;
     if (!state.dice) {
-      const buf = new Uint8Array(1);
-      crypto.getRandomValues(buf);
-      const value = (buf[0] % 6) + 1;
+      const value = rollD6();
       state.dice = value;
       state.sixStreak = value === 6 ? (state.sixStreak || 0) + 1 : 0;
       state.lastAction = `${bot.name} 掷出 ${value}`;
