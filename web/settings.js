@@ -266,6 +266,7 @@ const MiniArcadeSettings = (() => {
   let overlay = null;
   let bodyEl = null;
   let opener = null;
+  let releaseTrap = null;   // 焦点陷阱的解绑函数
   let suppressRender = false;
   let rangeDragging = false;   // 正在拖滑块：期间不重建面板，否则滑块元素被替换、拖动被打断
 
@@ -620,6 +621,7 @@ const MiniArcadeSettings = (() => {
     bodyEl.scrollTop = 0;
     overlay.classList.remove("hidden");
     document.documentElement.classList.add("sheet-open");
+    if (window.MiniArcadeA11y) releaseTrap = MiniArcadeA11y.trapFocus(overlay);
     const btn = overlay.querySelector(".sheet-close");
     if (btn && btn.focus) btn.focus({ preventScroll: true });
   }
@@ -628,6 +630,7 @@ const MiniArcadeSettings = (() => {
     if (!overlay) return;
     overlay.classList.add("hidden");
     document.documentElement.classList.remove("sheet-open");
+    if (releaseTrap) { releaseTrap(); releaseTrap = null; }
     if (opener && opener.focus) { try { opener.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ } }
   }
 

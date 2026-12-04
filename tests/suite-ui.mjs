@@ -423,6 +423,23 @@ export default async function run() {
     && lbHtml.includes('role="tabpanel"')
     && read("web/home.js").includes('setAttribute("aria-selected"'));
 
+  // 无障碍：焦点陷阱 / 焦点还原 / 菜单方向键（a11y.js 必须早于 settings.js 加载）
+  const a11ySrc = read("web/a11y.js");
+  const a11yOrder = htmlFiles.filter((f) => {
+    const src = read(path.join("web", f));
+    const ai = src.indexOf("a11y.js");
+    const si = src.indexOf("settings.js");
+    return !(ai > 0 && si > 0 && ai < si);
+  });
+  check("所有页面都在 settings.js 之前加载 a11y.js", a11yOrder.length === 0, a11yOrder.join(","));
+  check("设置面板与说明书装了焦点陷阱，导航菜单有方向键导航",
+    a11ySrc.includes("trapFocus") && a11ySrc.includes("menuKeys") && a11ySrc.includes("restoreFocus")
+    && read("web/settings.js").includes("MiniArcadeA11y.trapFocus")
+    && read("web/guide.js").includes("MiniArcadeA11y.trapFocus")
+    && read("web/guide.js").includes("MiniArcadeA11y.restoreFocus")
+    && read("web/nav.js").includes("MiniArcadeA11y.menuKeys")
+    && read("web/_headers").includes("/a11y.js"));
+
   // 机器人互动：重开 + 快捷语回复表
   check("机器人有快捷语回复表与自动重开",
     read("worker/ai-bot.js").includes("REPLY_BY_TEXT")

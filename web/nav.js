@@ -79,17 +79,26 @@ const MiniArcadeNav = (() => {
 
     const toggle = nav.querySelector(".nav-menu-toggle");
     const panel = nav.querySelector(".nav-panel");
+    let releaseMenuKeys = null;
     const openPanel = () => {
       panel.classList.remove("hidden");
       nav.classList.add("menu-open");
       toggle.setAttribute("aria-expanded", "true");
       toggle.setAttribute("aria-label", "收起菜单");
+      // role="menu" 的键盘操作：打开后焦点进菜单，上下键移动，Tab 关闭
+      if (window.MiniArcadeA11y) {
+        releaseMenuKeys = MiniArcadeA11y.menuKeys(panel, () => closePanel(false));
+        const first = MiniArcadeA11y.focusables(panel)[0];
+        if (first) { try { first.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ } }
+      }
     };
-    const closePanel = () => {
+    const closePanel = (restore) => {
       panel.classList.add("hidden");
       nav.classList.remove("menu-open");
       toggle.setAttribute("aria-expanded", "false");
       toggle.setAttribute("aria-label", "打开菜单");
+      if (releaseMenuKeys) { releaseMenuKeys(); releaseMenuKeys = null; }
+      if (restore) { try { toggle.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ } }
     };
 
     toggle.addEventListener("click", (e) => {
@@ -106,7 +115,8 @@ const MiniArcadeNav = (() => {
       if (!nav.contains(e.target)) closePanel();
     };
     nav._docKey = (e) => {
-      if (e.key === "Escape") closePanel();
+      // 只在菜单开着时响应；关闭后把焦点还给菜单按钮
+      if (e.key === "Escape" && !panel.classList.contains("hidden")) closePanel(true);
     };
     document.addEventListener("click", nav._docClick);
     document.addEventListener("keydown", nav._docKey);

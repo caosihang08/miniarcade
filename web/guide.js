@@ -955,6 +955,8 @@ const MiniArcadeGuide = (() => {
 
   // ===== 说明书 =====
   let manual = null;
+  let manualOpener = null;        // 打开说明书前的焦点元素，关闭时还原
+  let releaseManualTrap = null;   // 焦点陷阱的解绑函数
   let manualBody = null;
   let manualTabs = null;
   let searchInput = null;
@@ -1163,6 +1165,8 @@ const MiniArcadeGuide = (() => {
     renderManual();
     manual.classList.remove("hidden");
     document.documentElement.classList.add("manual-open");
+    manualOpener = document.activeElement;
+    if (window.MiniArcadeA11y) releaseManualTrap = MiniArcadeA11y.trapFocus(manual);
     manualBody.scrollTop = 0;
     // 手机上聚焦搜索框会弹键盘挡住内容，只在宽屏自动聚焦
     if (window.innerWidth > 720) {
@@ -1174,6 +1178,9 @@ const MiniArcadeGuide = (() => {
     if (!manual) return;
     manual.classList.add("hidden");
     document.documentElement.classList.remove("manual-open");
+    if (releaseManualTrap) { releaseManualTrap(); releaseManualTrap = null; }
+    if (window.MiniArcadeA11y) MiniArcadeA11y.restoreFocus(manualOpener);
+    manualOpener = null;
   }
 
   document.addEventListener("keydown", (e) => {
