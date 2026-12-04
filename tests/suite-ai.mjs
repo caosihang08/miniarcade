@@ -230,6 +230,13 @@ export default async function run() {
     check("重开仍在原房间（房间号不变）", restarted?.roomId === before, `${restarted?.roomId} vs ${before}`);
     const emptyBoard = (restarted?.board || []).every((row) => row.every((v) => v === 0));
     check("重开后棋盘已清空", emptyBoard);
+
+    // 人机对局结束后，排行榜里不允许出现任何电脑行
+    const lb = await get("/api/leaderboard?game=gomoku");
+    const botRows = (lb.data || []).filter((p) => String(p.name || "").startsWith("电脑"));
+    check("排行榜不含人机数据且不超过 20 行",
+      Array.isArray(lb.data) && lb.data.length <= 20 && botRows.length === 0,
+      `rows=${(lb.data || []).length} bots=${botRows.length}`);
     closeAll([ws]);
   }
 

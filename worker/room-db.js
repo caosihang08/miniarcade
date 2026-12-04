@@ -1,13 +1,15 @@
 // 房间在 D1 里的投影：在局标记、清除标记、同步房间列表行
 // 五子棋与 UNO 的这部分逻辑完全一致，只是 game 名、人数上限不同；
 // 之前两个 Durable Object 各写了一份，容易改一处漏一处。
+import { isBotPid } from "./ai-bot.js";
 
-// 开局时把座位标记为"在局"，排行榜据此给出观战入口
+// 开局时把座位标记为"在局"，排行榜据此给出观战入口；电脑一律不写库
 export async function markLive(env, game, roomId, players) {
   const db = env.DB;
-  if (!db || !roomId || !players.length) return;
+  const humans = (players || []).filter((p) => p && p.pid && !isBotPid(p.pid));
+  if (!db || !roomId || !humans.length) return;
   const now = Date.now();
-  const stmts = players.map((p) => db.prepare(
+  const stmts = humans.map((p) => db.prepare(
     `INSERT INTO game_stats (user_id, game, name, active_room, active_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, game) DO UPDATE SET

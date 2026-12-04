@@ -316,6 +316,11 @@ export default async function run() {
   check("解散前清掉排行榜观战标记",
     read("worker/room-core.js").includes("clearLive")
     && read("worker/room-core.js").includes("DELETE FROM rooms WHERE room_id"));
+  const lbSql = read("worker/index.js");
+  check("排行榜只取前 20 名真人且过滤人机",
+    lbSql.includes("LIMIT 20") && lbSql.includes("NOT LIKE 'bot:%'")
+    && read("worker/room-db.js").includes("isBotPid")
+    && read("web/index.html").includes("前 20 名真人玩家"));
   check("首页会校验观战入口并轮询排行榜",
     read("web/home.js").includes('"/api/room/check?room="')
     && read("web/home.js").includes("setInterval(() => { if (!document.hidden) loadLeaderboard(); }"));

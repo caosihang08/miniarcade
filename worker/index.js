@@ -115,7 +115,8 @@ async function handleRequest(request, env) {
     return json(boardInfo());
   }
 
-  // 排行榜：按积分降序（同分再看胜场），取前 10
+  // 排行榜：按积分降序（同分再看胜场），每个项目只取前 20 名真人
+  // 人机（bot: 前缀）不参与排行，也不允许出现在榜上
   // 带上 uid，前端显示成「昵称#UID」以便区分重名玩家
   if (pathname === "/api/leaderboard") {
     const game = normalizeGame(url.searchParams.get("game"));
@@ -125,8 +126,8 @@ async function handleRequest(request, env) {
                         AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id = gs.active_room)
                    THEN gs.active_room ELSE '' END AS active_room
        FROM game_stats gs LEFT JOIN users u ON u.user_id = gs.user_id
-       WHERE gs.game = ?
-       ORDER BY gs.rating DESC, gs.wins DESC, gs.updated_at DESC LIMIT 10`
+       WHERE gs.game = ? AND gs.user_id NOT LIKE 'bot:%'
+       ORDER BY gs.rating DESC, gs.wins DESC, gs.updated_at DESC LIMIT 20`
     ).bind(Date.now() - 2 * 60 * 60 * 1000, game).all();
     return json(results || []);
   }
