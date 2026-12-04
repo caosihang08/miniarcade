@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 对局回放</title>
-  <link rel="stylesheet" href="style.css?v=20261204h">
-  <script src="settings.js?v=20261204h"></script>
+  <link rel="stylesheet" href="style.css?v=20261204i">
+  <script src="settings.js?v=20261204i"></script>
 </head>
 <body>
   <div class="app replay-app">
@@ -57,6 +57,14 @@
       </div>
     </section>
 
+    <section id="goReplay" class="go-replay hidden">
+      <p id="goMeta" class="replay-meta"></p>
+      <div class="go-board-wrap">
+        <div id="goReplayBoard" class="go-board"></div>
+      </div>
+      <div id="goReplayScore" class="go-score hidden"></div>
+    </section>
+
     <section id="replayTimeline" class="replay-timeline hidden">
       <div class="timeline-head">
         <span id="replayStepLabel">0 / 0</span>
@@ -81,11 +89,13 @@
     </section>
   </div>
 
-  <script src="guide.js?v=20261204h"></script>
-  <script src="nav.js?v=20261204h"></script>
-  <script src="sound.js?v=20261204h"></script>
-  <script src="room-ui.js?v=20261204h"></script>
-  <script src="ludo-board.js?v=20261204h"></script>
-  <script src="replay.js?v=20261204h"></script>
+  <script src="guide.js?v=20261204i"></script>
+  <script src="nav.js?v=20261204i"></script>
+  <script src="sound.js?v=20261204i"></script>
+  <script src="room-ui.js?v=20261204i"></script>
+  <script src="ludo-board.js?v=20261204i"></script>
+  <script src="go-core.js?v=20261204i"></script>
+  <script src="go-board.js?v=20261204i"></script>
+  <script src="replay.js?v=20261204i"></script>
 </body>
 </html>

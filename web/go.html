@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 围棋</title>
+  <link rel="stylesheet" href="style.css?v=20261204i">
+  <script src="settings.js?v=20261204i"></script>
+</head>
+<body>
+  <div class="app">
+    <!-- 顶部导航：返回首页 -->
+    <nav class="top-nav" data-nav="go" data-guide="go" data-back="index.html" data-back-label="返回游戏列表"></nav>
+
+    <h1>围棋</h1>
+    <p id="status" class="status">黑棋先手，请落子</p>
+    <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+
+    <div class="game-area">
+      <!-- 左侧：黑方面板 -->
+      <aside class="player-panel black-panel" id="panelBlack">
+        <div class="player-badge black-badge">黑</div>
+        <div class="player-name" id="blackName">黑方</div>
+        <div class="stat-row">
+          <span class="stat-label">提子</span>
+          <span class="stat-value" id="blackCaptures">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">手数</span>
+          <span class="stat-value" id="blackMoves">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">胜场</span>
+          <span class="stat-value" id="blackWins">0</span>
+        </div>
+      </aside>
+
+      <!-- 中间：棋盘 -->
+      <div class="go-board-wrap">
+        <div id="board" class="go-board"></div>
+        <!-- 胜负遮罩：只在终局出现，不挡点击 -->
+        <div id="resultBanner" class="result-banner hidden" aria-live="polite">
+          <div class="result-title" id="resultTitle">黑棋获胜</div>
+          <div class="result-sub" id="resultSub"></div>
+        </div>
+      </div>
+
+      <!-- 右侧：白方面板 -->
+      <aside class="player-panel white-panel" id="panelWhite">
+        <div class="player-badge white-badge">白</div>
+        <div class="player-name" id="whiteName">白方</div>
+        <div class="stat-row">
+          <span class="stat-label">提子</span>
+          <span class="stat-value" id="whiteCaptures">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">手数</span>
+          <span class="stat-value" id="whiteMoves">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">胜场</span>
+          <span class="stat-value" id="whiteWins">0</span>
+        </div>
+      </aside>
+    </div>
+
+    <div class="go-setup">
+      <label class="bot-toggle"><input type="checkbox" id="vsBot"> 人机对战</label>
+      <label>难度
+        <select id="botLevel">
+          <option value="easy">轻松拿捏</option>
+          <option value="normal" selected>旗鼓相当</option>
+          <option value="hard">无法反制</option>
+        </select>
+      </label>
+      <label>我执
+        <select id="botSide">
+          <option value="white" selected>黑（我先手）</option>
+          <option value="black">白（电脑先手）</option>
+        </select>
+      </label>
+      <label>路数
+        <select id="boardSize">
+          <option value="9">9 路</option>
+          <option value="13">13 路</option>
+          <option value="19" selected>19 路</option>
+        </select>
+      </label>
+      <label>让子
+        <select id="handicap">
+          <option value="0" selected>分先（黑贴 7.5 目）</option>
+          <option value="2">让 2 子</option>
+          <option value="3">让 3 子</option>
+          <option value="4">让 4 子</option>
+          <option value="5">让 5 子</option>
+          <option value="6">让 6 子</option>
+          <option value="7">让 7 子</option>
+          <option value="8">让 8 子</option>
+          <option value="9">让 9 子</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="controls">
+      <button id="passBtn" class="btn btn-ghost">虚手</button>
+      <button id="undoBtn" class="btn btn-ghost">悔棋</button>
+      <button id="restart" class="btn">重新开始</button>
+      <button id="soundToggle" class="btn btn-ghost">音效：开</button>
+    </div>
+
+    <section id="goScore" class="go-score hidden" aria-live="polite"></section>
+
+    <section id="feed" class="feed feed-solo" aria-label="战报"></section>
+  </div>
+  <script src="board-touch.js?v=20261204i"></script>
+  <script src="guide.js?v=20261204i"></script>
+  <script src="nav.js?v=20261204i"></script>
+  <script src="sound.js?v=20261204i"></script>
+  <script src="ai-core.js?v=20261204i"></script>
+  <script src="go-core.js?v=20261204i"></script>
+  <script src="go-board.js?v=20261204i"></script>
+  <script src="feed.js?v=20261204i"></script>
+  <script src="go.js?v=20261204i"></script>
+</body>
+</html>

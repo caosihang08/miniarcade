@@ -29,6 +29,8 @@ export default async function run() {
     "index.html": { guide: true, script: "home.js" },
     "gomoku.html": { guide: true, script: "game.js" },
     "multiplayer.html": { guide: true, script: "multiplayer.js" },
+    "go.html": { guide: true, script: "go.js" },
+    "go-online.html": { guide: true, script: "go-online.js" },
     "uno.html": { guide: true, script: "uno.js" },
     "ludo.html": { guide: true, script: "ludo.js" },
     "profile.html": { guide: true, script: "profile.js" },
@@ -109,7 +111,7 @@ export default async function run() {
     required.filter((x) => !x[1]).map((x) => x[0]).join("；"));
 
   // 5) 每个页面都有统一的图标导航（左上角菜单 + 指南/设置/个人主页图标）
-  const navPages = ["index.html", "gomoku.html", "multiplayer.html", "uno.html", "ludo.html", "profile.html", "replay.html", "auth.html"];
+  const navPages = ["index.html", "gomoku.html", "multiplayer.html", "go.html", "go-online.html", "uno.html", "ludo.html", "profile.html", "replay.html", "auth.html"];
   const missingNav = navPages.filter((f) => {
     const src = read(path.join("web", f));
     return !src.includes('class="top-nav"') || !src.includes("nav.js");
@@ -173,7 +175,7 @@ export default async function run() {
     schema.includes("user_prefs") && !/CREATE TABLE IF NOT EXISTS players/.test(schema));
 
   // 11) 音效只保留一份实现；设置里的「音效自检」在任何页面都能用
-  const audioPages = ["index.html", "gomoku.html", "multiplayer.html", "uno.html", "ludo.html", "profile.html", "replay.html", "auth.html"];
+  const audioPages = ["index.html", "gomoku.html", "multiplayer.html", "go.html", "go-online.html", "uno.html", "ludo.html", "profile.html", "replay.html", "auth.html"];
   check("所有页面都加载了 sound.js（自检处处可用）",
     audioPages.every((f) => read(path.join("web", f)).includes("sound.js")), audioPages.join(","));
   const dupAudio = fs.readdirSync("web").filter((f) => f.endsWith(".js") && f !== "sound.js")
@@ -190,7 +192,7 @@ export default async function run() {
   check("设置面板提供音效自检", settingsSrc.includes("播放测试音") && settingsSrc.includes("MiniArcadeSound.test()"));
 
   // 12) 座位 / 看牌 / 回放的结构接入
-  const seatPages = ["multiplayer.html", "uno.html", "replay.html"];
+  const seatPages = ["multiplayer.html", "go-online.html", "uno.html", "replay.html"];
   check("房间与回放页加载 room-ui.js",
     seatPages.every((f) => read(path.join("web", f)).includes("room-ui.js")), seatPages.join(","));
   check("数据库包含完整回放字段", schema.includes("replay_json"));
@@ -289,12 +291,12 @@ export default async function run() {
   check("战报栏实现完整（折叠早期消息 + 分级高亮）",
     feedSrc.includes("MiniArcadeFeed") && feedSrc.includes("展开更早")
     && feedSrc.includes("is-collapsed") && feedSrc.includes("push"));
-  const feedPages = ["web/gomoku.html", "web/multiplayer.html", "web/uno.html", "web/ludo.html"]
+  const feedPages = ["web/gomoku.html", "web/multiplayer.html", "web/go.html", "web/go-online.html", "web/uno.html", "web/ludo.html"]
     .filter((p) => !read(p).includes("feed.js"));
-  check("四个对局页都引入战报栏", feedPages.length === 0, feedPages.join(","));
-  const feedHosts = ["web/gomoku.html", "web/multiplayer.html", "web/uno.html", "web/ludo.html"]
+  check("所有对局页都引入战报栏", feedPages.length === 0, feedPages.join(","));
+  const feedHosts = ["web/gomoku.html", "web/multiplayer.html", "web/go.html", "web/go-online.html", "web/uno.html", "web/ludo.html"]
     .filter((p) => !read(p).includes('id="feed"'));
-  check("四个对局页都有战报容器", feedHosts.length === 0, feedHosts.join(","));
+  check("所有对局页都有战报容器", feedHosts.length === 0, feedHosts.join(","));
 
   const ludoBoard = read("web/ludo-board.js");
   check("飞行棋棋子有欢呼/待发两套姿态",
@@ -314,6 +316,53 @@ export default async function run() {
   const profileJs = read("web/profile.js");
   check("个人主页回放统一跳到 replay.html",
     profileJs.includes('replay.html?id=') && !profileJs.includes("openReplay("));
+
+  // ===== 围棋接入 =====
+  const goHtml = read("web/go.html");
+  const goOnlineHtml = read("web/go-online.html");
+  const goCore = read("web/go-core.js");
+  const goRoom = read("worker/go-room.js");
+  const goJs = read("web/go.js");
+  const goOnlineJs = read("web/go-online.js");
+  check("围棋页面加载内核、棋盘与共享模块",
+    goHtml.includes("go-core.js") && goHtml.includes("go-board.js") && goHtml.includes("ai-core.js")
+    && goHtml.includes("sound.js") && goHtml.includes("feed.js")
+    && goOnlineHtml.includes("go-core.js") && goOnlineHtml.includes("go-board.js")
+    && goOnlineHtml.includes("room-ui.js") && goOnlineHtml.includes("feed.js"));
+  check("首页有围棋入口与排行榜页签",
+    homeHtml.includes("go.html") && homeHtml.includes("go-online.html")
+    && homeHtml.includes('data-game="go"') && homeHtml.includes("card-icon-go"));
+  check("服务端注册围棋 DO、路由与迁移",
+    workerIndex.includes("GoRoom") && workerIndex.includes("GO_ROOM")
+    && workerIndex.includes('g === "go"') && wrangler.includes("GO_ROOM") && wrangler.includes('"v4"'));
+  check("围棋内核含规则、数子与人机",
+    goCore.includes("function tryPlay") && goCore.includes("function scoreState")
+    && goCore.includes("function aiMove") && goCore.includes("function estimateDead")
+    && goCore.includes("打劫") && goCore.includes("禁入点"));
+  check("单机围棋页保留人机开关、路数与让子",
+    goHtml.includes("人机对战") && goHtml.includes('id="vsBot"') && goHtml.includes('id="botLevel"')
+    && goHtml.includes('id="boardSize"') && goHtml.includes('id="handicap"')
+    && goJs.includes("setBotConfig") && goJs.includes("go-worker.js")
+    && goJs.includes('maybeTour("go"'));
+  check("联机围棋房间支持落子、虚手、设置与补电脑",
+    goRoom.includes("handleMove") && goRoom.includes("handlePass") && goRoom.includes("handleConfig")
+    && goRoom.includes("addBot") && goRoom.includes("scheduleBotMove")
+    && goOnlineJs.includes('maybeTour("goLobby"') && goOnlineJs.includes('maybeTour("goRoom"'));
+  check("说明书含围棋章节、页签与引导",
+    guideSrc.includes("go: {") && guideSrc.includes('["go", "围棋"]')
+    && guideSrc.includes("goLobby") && guideSrc.includes("goRoom")
+    && guideSrc.includes("子空皆地"));
+  check("回放页支持围棋完整回放",
+    read("web/replay.html").includes("goReplay") && read("web/replay.html").includes("go-core.js")
+    && read("web/replay.js").includes("buildGoStates") && read("web/replay.js").includes("renderGo"));
+  check("围棋音效已接入",
+    soundSrc.includes("take()") && soundSrc.includes("pass()") && soundSrc.includes("count()")
+    && goJs.includes("MiniArcadeSound.take()") && goJs.includes("MiniArcadeSound.pass()"));
+  check("个人主页、排行榜与设置接入围棋",
+    profileJs.includes('["go", "围棋"]') && read("web/home.js").includes("go-online.html")
+    && read("worker/auth-routes.js").includes('"go"') && read("worker/social-routes.js").includes('"go"')
+    && read("worker/rating.js").includes("goDeltas")
+    && settingsSrc.includes('openManual("go")') && settingsSrc.includes('goOnline:'));
 
   // 房间解散：三个页面都回主页；服务端解散前清"在局"标记
   const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js"]
@@ -402,11 +451,12 @@ export default async function run() {
 
   // 1) 说明书必须覆盖三款游戏，且页签里都点得到
   const manual = manualKeys();
-  const needManual = ["site", "gomoku", "uno", "ludo"];
+  const needManual = ["site", "gomoku", "go", "uno", "ludo"];
   const lackManual = needManual.filter((k) => !manual.has(k));
-  check("说明书覆盖基础与三款游戏", lackManual.length === 0, lackManual.join(","));
-  check("说明书页签包含飞行棋（否则该章节点不到）",
-    guideSrc.includes('["ludo", "飞行棋"]') && guideSrc.includes('["uno", "UNO"]'));
+  check("说明书覆盖基础与四款游戏", lackManual.length === 0, lackManual.join(","));
+  check("说明书页签包含围棋与飞行棋（否则该章节点不到）",
+    guideSrc.includes('["ludo", "飞行棋"]') && guideSrc.includes('["uno", "UNO"]')
+    && guideSrc.includes('["go", "围棋"]'));
 
   // 2) 每章都要有「完整流程」与「获胜条件 / 常见误区」这类新手要素
   const flowCount = (guideSrc.match(/title: "完整流程"/g) || []).length;
@@ -422,6 +472,7 @@ export default async function run() {
   const tourKeys = [...toursBody.matchAll(/^\s{4}([a-zA-Z]+): \{/gm)].map((m) => m[1]);
   const scriptToHtml = {
     "home.js": "index.html", "game.js": "gomoku.html", "multiplayer.js": "multiplayer.html",
+    "go.js": "go.html", "go-online.js": "go-online.html",
     "uno.js": "uno.html", "ludo.js": "ludo.html"
   };
   const tourCallers = {};
@@ -440,8 +491,8 @@ export default async function run() {
   const settingKeys = [...pageToursBody.matchAll(/\["([a-zA-Z]+)",/g)].map((m) => m[1]);
   const badSettingKeys = settingKeys.filter((k) => !tourKeys.includes(k));
   check("设置里的引导入口都指向真实路线", badSettingKeys.length === 0, badSettingKeys.join(","));
-  check("设置里提供三款游戏与超时的说明书入口",
-    ["site", "gomoku", "uno", "ludo", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
+  check("设置里提供四款游戏与超时的说明书入口",
+    ["site", "gomoku", "go", "uno", "ludo", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
 
   // 5) 每条引导的每一步选择器，必须能在调用它的页面里找到（否则高亮不到 / 步骤被静默丢掉）
   const selectorExists = (html, sel) => {

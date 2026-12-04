@@ -172,7 +172,10 @@ window.MiniArcadeSound = (() => {
     didao: [{ f: 523, d: 0.16 }, { f: 659, d: 0.16 }, { f: 523, d: 0.2 }],
     win: [{ f: 523, d: 0.12 }, { f: 659, d: 0.12 }, { f: 784, d: 0.12 }, { f: 1046, d: 0.2 }],
     lose: [{ f: 392, d: 0.14 }, { f: 311, d: 0.16 }],
-    resign: [{ f: 392, d: 0.14 }, { f: 311, d: 0.16 }]
+    resign: [{ f: 392, d: 0.14 }, { f: 311, d: 0.16 }],
+    take: [{ f: 520, d: 0.06, decay: 12 }, { f: 380, d: 0.08, decay: 10 }],
+    pass: [{ f: 392, d: 0.12, decay: 6 }],
+    count: [{ f: 523, d: 0.1 }, { f: 659, d: 0.1 }, { f: 784, d: 0.16 }]
   };
 
   function fallback(kind, vol) {
@@ -489,6 +492,16 @@ window.MiniArcadeSound = (() => {
         tone(ctx, 110, 0.16, "sine", 0.18, 0, 60, vol);
       });
     },
+    // 围棋：提子（两声脆响）、虚手（一声轻响）、终局数子（上行琶音）
+    take() {
+      play("take", (ctx, vol) => {
+        noise(ctx, 0.06, 1000, 0.9, 0.16, 0, vol);
+        noise(ctx, 0.06, 1500, 1.1, 0.12, 0.06, vol);
+        tone(ctx, 320, 0.06, "triangle", 0.07, 0.02, 0, vol);
+      });
+    },
+    pass() { play("pass", (ctx, vol) => tone(ctx, 392, 0.12, "sine", 0.12, 0, 330, vol)); },
+    count() { play("count", (ctx, vol) => arp(ctx, [523, 659, 784], "triangle", 0.14, 0.1, 0.16, vol)); },
     // 到达地道：优先播录音文件，其次浏览器中文语音，最后用合成音兜底
     // 录音被浏览器拦下（不在手势里）或解码失败时，自动降级，不会"静默没声"
     didao() {

@@ -32,6 +32,10 @@
   Cache-Control: no-cache
 /gomoku
   Cache-Control: no-cache
+/go
+  Cache-Control: no-cache
+/go-online
+  Cache-Control: no-cache
 /replay
   Cache-Control: no-cache
 

@@ -2,6 +2,7 @@
 import { GameRoom } from "./game-room.js";
 import { UnoRoom } from "./uno-room.js";
 import { LudoRoom } from "./ludo-room.js";
+import { GoRoom } from "./go-room.js";
 import { boardInfo } from "./ludo-rules.js";
 import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
@@ -11,12 +12,12 @@ import { json, parseJsonArray } from "./http.js";
 import { randomInt } from "./rng.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
-export { GameRoom, UnoRoom, LudoRoom };
+export { GameRoom, UnoRoom, LudoRoom, GoRoom };
 
-// 游戏名归一化：只允许三种，避免把任意字符串写进 D1 或当成 DO 名称
+// 游戏名归一化：只允许四种，避免把任意字符串写进 D1 或当成 DO 名称
 function normalizeGame(param) {
   const g = String(param || "").toLowerCase();
-  return g === "uno" || g === "ludo" ? g : "gomoku";
+  return g === "uno" || g === "ludo" || g === "go" ? g : "gomoku";
 }
 
 // 房间号：6 位数字，避免 4 位太少撞车
@@ -216,6 +217,7 @@ async function handleRequest(request, env) {
     headers.set("X-Host-Name", encodeURIComponent(exists.host_name || ""));
     const stub = roomGame === "uno" ? env.UNO_ROOM.getByName(roomId)
       : roomGame === "ludo" ? env.LUDO_ROOM.getByName(roomId)
+      : roomGame === "go" ? env.GO_ROOM.getByName(roomId)
       : env.GAME_ROOM.getByName(roomId);
     return stub.fetch(new Request(request, { headers }));
   }

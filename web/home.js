@@ -73,7 +73,7 @@ async function loadLeaderboard(game = currentGame) {
         : escapeHtml(p.name);
       // 正在对局：右侧给出"观战"入口，点进去实时看
       // 用本次响应的 game（而不是全局 currentGame），避免快速切页签时把观战链接指到别的游戏
-      const watchPage = game === "uno" ? "uno.html" : game === "ludo" ? "ludo.html" : "multiplayer.html";
+      const watchPage = game === "uno" ? "uno.html" : game === "ludo" ? "ludo.html" : game === "go" ? "go-online.html" : "multiplayer.html";
       const live = p.active_room
         ? `<a class="lb-live-btn" href="${watchPage}?room=${encodeURIComponent(p.active_room)}"><span class="lb-live-dot"></span>观战</a>`
         : `<span class="lb-idle">—</span>`;
@@ -187,14 +187,14 @@ async function loadRooms() {
 }
 
 function roomRow(r) {
-  const page = r.game === "uno" ? "uno.html" : r.game === "ludo" ? "ludo.html" : "multiplayer.html";
+  const page = r.game === "uno" ? "uno.html" : r.game === "ludo" ? "ludo.html" : r.game === "go" ? "go-online.html" : "multiplayer.html";
   const row = document.createElement("a");
   row.className = "room-row";
   row.href = page + "?room=" + encodeURIComponent(r.room_id);
 
   const game = document.createElement("span");
-  game.className = "room-game " + (r.game === "uno" ? "uno" : r.game === "ludo" ? "ludo" : "gomoku");
-  game.textContent = r.game === "uno" ? "UNO" : r.game === "ludo" ? "飞行棋" : "五子棋";
+  game.className = "room-game " + (r.game === "uno" ? "uno" : r.game === "ludo" ? "ludo" : r.game === "go" ? "go" : "gomoku");
+  game.textContent = r.game === "uno" ? "UNO" : r.game === "ludo" ? "飞行棋" : r.game === "go" ? "围棋" : "五子棋";
 
   const main = document.createElement("div");
   main.className = "room-main";

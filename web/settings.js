@@ -352,6 +352,8 @@ const MiniArcadeSettings = (() => {
     home: ["site", "首页"],
     gomoku: ["gomoku", "单机五子棋"],
     multiplayer: ["multiplayerLobby", "联机五子棋"],
+    go: ["go", "单机围棋"],
+    goOnline: ["goLobby", "联机围棋"],
     uno: ["unoLobby", "联机 UNO"],
     ludo: ["ludoLobby", "老北京飞行棋"]
   };
@@ -532,6 +534,7 @@ const MiniArcadeSettings = (() => {
     g3.append(actionRow("说明书", "随时查询基础规则、每张牌的作用、流程与常见超时", [
       { text: "基础", onClick: () => openManual("site") },
       { text: "五子棋", onClick: () => openManual("gomoku") },
+      { text: "围棋", onClick: () => openManual("go") },
       { text: "UNO", onClick: () => openManual("uno") },
       { text: "飞行棋", onClick: () => openManual("ludo") },
       { text: "超时", onClick: () => openManual("limits") }

@@ -4338,3 +4338,251 @@ body.home {
   }
 }
 
+/* ===================================================================
+   围棋：木纹棋盘 + 交叉点网格 + 黑白棋子（2026-12-04）
+   =================================================================== */
+.go-board-wrap {
+  position: relative;
+  width: min(92vw, 600px);
+}
+.go-board {
+  --n: 19;
+  --cell: calc(100% / (var(--n) + 2));
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  background:
+    linear-gradient(rgba(30, 17, 6, 0.2), rgba(30, 17, 6, 0.2)),
+    radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.2), transparent 52%),
+    radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
+    url("img/gomoku-wood.jpg") center / cover no-repeat,
+    #b98a4a;
+  border: 1px solid rgba(255, 214, 150, 0.24);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 7px #2c1a0c,
+    0 0 0 8px rgba(255, 214, 150, 0.16),
+    0 0 0 9px rgba(0, 0, 0, 0.55),
+    0 30px 70px rgba(0, 0, 0, 0.62),
+    inset 0 0 0 1px rgba(255, 231, 190, 0.12),
+    inset 0 18px 40px rgba(255, 226, 170, 0.08),
+    inset 0 -22px 48px rgba(0, 0, 0, 0.3);
+  isolation: isolate;
+}
+.go-grid {
+  position: absolute;
+  inset: var(--cell);
+  width: calc(100% - 2 * var(--cell));
+  height: calc(100% - 2 * var(--cell));
+  pointer-events: none;
+}
+.go-grid line {
+  stroke: rgba(38, 20, 6, 0.82);
+  stroke-width: 1.1px;
+  vector-effect: non-scaling-stroke;
+}
+.go-coords {
+  position: absolute;
+  display: grid;
+  pointer-events: none;
+  font-size: clamp(7px, 1.05vw, 10px);
+  font-weight: 700;
+  color: rgba(48, 26, 8, 0.72);
+  line-height: 1;
+}
+.go-coords.top {
+  top: 0;
+  left: var(--cell);
+  right: var(--cell);
+  height: var(--cell);
+  grid-template-columns: repeat(var(--n), 1fr);
+  align-items: center;
+  justify-items: center;
+}
+.go-coords.left {
+  left: 0;
+  top: var(--cell);
+  bottom: var(--cell);
+  width: var(--cell);
+  grid-template-rows: repeat(var(--n), 1fr);
+  align-items: center;
+  justify-items: center;
+}
+.go-cells {
+  position: absolute;
+  inset: var(--cell);
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--n), minmax(0, 1fr));
+}
+.go-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  cursor: pointer;
+}
+.go-cell.is-star::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 30%;
+  height: 30%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #2b1605, #120a02);
+  box-shadow: 0 0 0 1px rgba(255, 236, 198, 0.18);
+  pointer-events: none;
+}
+.go-cell.is-ko::after {
+  content: "";
+  position: absolute;
+  inset: 20%;
+  border: 2px solid rgba(255, 206, 84, 0.92);
+  border-radius: 3px;
+  pointer-events: none;
+}
+.go-stone {
+  position: relative;
+  width: 94%;
+  height: 94%;
+  border-radius: 50%;
+  animation: goDrop 0.16s cubic-bezier(0.2, 1.4, 0.4, 1);
+  pointer-events: none;
+}
+@keyframes goDrop {
+  from { transform: scale(0.35); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.go-stone.black {
+  background:
+    radial-gradient(circle at 34% 26%, #8f8f8f 0 5%, #353535 26%, #101010 66%, #000 100%);
+  box-shadow:
+    inset 2px 2px 5px rgba(255, 255, 255, 0.16),
+    inset -3px -4px 8px rgba(0, 0, 0, 0.75),
+    0 3px 6px rgba(0, 0, 0, 0.6);
+}
+.go-stone.white {
+  background:
+    radial-gradient(circle at 34% 26%, #ffffff 0 6%, #f7f9fb 30%, #dfe6ec 62%, #aab6c2 100%);
+  box-shadow:
+    inset 2px 2px 5px rgba(255, 255, 255, 0.9),
+    inset -3px -4px 8px rgba(120, 135, 150, 0.35),
+    0 3px 6px rgba(0, 0, 0, 0.45);
+}
+.go-stone.ghost {
+  opacity: 0.45;
+  animation: goGhost 1s ease-in-out infinite;
+}
+@keyframes goGhost {
+  0%, 100% { transform: scale(0.9); }
+  50% { transform: scale(1); }
+}
+.go-cell.is-last .go-stone::after {
+  content: "";
+  position: absolute;
+  inset: 26%;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 206, 84, 0.95);
+}
+.go-stone.is-dead { opacity: 0.36; filter: grayscale(0.35); }
+.go-stone.is-captured {
+  animation: goCapture 0.44s ease-out forwards;
+}
+@keyframes goCapture {
+  from { transform: scale(1); opacity: 0.9; }
+  to { transform: scale(0.25); opacity: 0; }
+}
+.go-mark {
+  width: 36%;
+  height: 36%;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.go-mark.terr-black {
+  background: rgba(10, 10, 10, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+.go-mark.terr-white {
+  background: rgba(250, 250, 250, 0.9);
+  border: 1px solid rgba(0, 0, 0, 0.45);
+}
+
+/* 对局设置条（路数 / 让子 / 难度 / 执子） */
+.go-setup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  justify-content: center;
+  align-items: center;
+  margin: 14px auto 0;
+  font-size: 13px;
+  color: #8b949e;
+}
+.go-setup label { display: inline-flex; align-items: center; gap: 6px; }
+.go-setup select {
+  background: #21262d;
+  color: #e6edf3;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+/* 数子结算表 */
+.go-score {
+  margin: 16px auto 0;
+  max-width: 460px;
+  border: 1px solid rgba(242, 204, 96, 0.35);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(242, 204, 96, 0.08), rgba(242, 204, 96, 0.02));
+  padding: 14px 16px;
+  font-size: 13px;
+  color: #c9d1d9;
+}
+.go-score h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  letter-spacing: 1px;
+  color: #f2cc60;
+  text-align: center;
+}
+.go-score table { width: 100%; border-collapse: collapse; }
+.go-score th, .go-score td {
+  padding: 6px 4px;
+  text-align: center;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.go-score th { font-weight: 600; color: #8b949e; font-size: 12px; }
+.go-score td:first-child, .go-score th:first-child { text-align: left; }
+.go-score .total { font-weight: 800; color: #e6edf3; }
+.go-score .komi { color: #8b949e; }
+.go-score .verdict {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f2cc60;
+}
+
+/* 首页卡片与房间标签 */
+.card-icon-go {
+  background: linear-gradient(145deg, #c9a26a, #7a5426);
+  color: #1b1207;
+  box-shadow: 0 8px 22px rgba(201, 162, 106, 0.3);
+}
+.room-game.go {
+  background: rgba(201, 162, 106, 0.16);
+  border: 1px solid rgba(201, 162, 106, 0.45);
+  color: #e6c48a;
+}
+.feed-go { flex: 1 1 100%; max-width: 760px; margin: 2px auto 0; }
+
+@media (max-width: 640px) {
+  .go-board-wrap { width: min(96vw, 600px); }
+  .go-coords { font-size: 7px; }
+}
+
+

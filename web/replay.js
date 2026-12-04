@@ -16,6 +16,11 @@ let events = [];
 let states = [];
 let step = 0;
 let timer = null;
+// 围棋专用
+let goBoardApi = null;
+let goSize = 19;
+let goMoves = [];
+let goScore = null;
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -218,6 +223,64 @@ function renderGomoku() {
     : `第 ${step} 手 · ${cur.player === 1 ? "黑棋" : "白棋"}落子 (${cur.last.r + 1}, ${cur.last.c + 1})`;
 }
 
+// ===== 围棋：按棋谱重放（提子、劫、终局数子都由 go-core 重建）=====
+function buildGoStates(replay) {
+  goSize = Number(replay.size) || 19;
+  goMoves = replay.moves || [];
+  return MiniArcadeGo.replayStates(goSize, replay.handicap || 0, goMoves);
+}
+
+function goAction(mv) {
+  if (!mv) return "开局";
+  const who = mv[mv.length - 1] === 1 ? "黑棋" : "白棋";
+  if (mv[0] === "pass") return `${who} 虚手`;
+  return `${who} 落子 ${MiniArcadeGo.coordLabel(mv[0], mv[1], goSize)}`;
+}
+
+function renderGo() {
+  const cur = states[step];
+  const root = el("goReplayBoard");
+  if (!goBoardApi || goBoardApi.size !== goSize) {
+    goBoardApi = MiniArcadeGoBoard.mount(root, goSize, { coords: true });
+  }
+  const finished = !!goScore && step === states.length - 1;
+  goBoardApi.render({
+    board: cur.board,
+    lastMove: cur.lastMove,
+    ko: cur.ko,
+    territory: finished ? goScore.territory : null,
+    dead: finished ? goScore.dead : null,
+    current: cur.current,
+    interactive: false
+  });
+  el("goMeta").textContent = step === 0
+    ? `开局 · ${goSize} 路${cur.handicap ? `，让 ${cur.handicap} 子，白棋先行` : "，黑贴 7.5 目"}`
+    : `第 ${step} 手 · ${goAction(goMoves[step - 1])}`;
+
+  const box = el("goReplayScore");
+  if (!finished) {
+    box.classList.add("hidden");
+    return;
+  }
+  const sc = goScore;
+  const verdict = sc.winner === 0
+    ? "双方目数相同，本局和棋"
+    : `${sc.winner === 1 ? "黑" : "白"}胜 ${Math.abs(sc.diff).toFixed(1)} 目`;
+  box.innerHTML = `
+    <h3>终局数子（中国规则 · 子空皆地）</h3>
+    <table>
+      <thead><tr><th>项目</th><th>黑</th><th>白</th></tr></thead>
+      <tbody>
+        <tr><td>子</td><td>${sc.blackStones}</td><td>${sc.whiteStones}</td></tr>
+        <tr><td>围空</td><td>${sc.blackTerritory}</td><td>${sc.whiteTerritory}</td></tr>
+        <tr><td>贴目</td><td class="komi">—</td><td class="komi">+${sc.komi}</td></tr>
+        <tr class="total"><td>合计</td><td>${sc.black}</td><td>${(sc.white + sc.komi).toFixed(1)}</td></tr>
+      </tbody>
+    </table>
+    <p class="verdict">${verdict}</p>`;
+  box.classList.remove("hidden");
+}
+
 // ===== 老北京飞行棋回放 =====
 function ludoSeat(ev) {
   return ev ? (ev.seat || ev.by || 0) : 0;
@@ -373,9 +436,11 @@ function renderStep() {
   el("replayAction").textContent = gameType === "uno"
     ? actionLabel(events[step - 1])
     : gameType === "ludo" ? ludoAction(events[step - 1])
+    : gameType === "go" ? goAction(goMoves[step - 1])
     : (step === 0 ? "开局" : `第 ${step} 手`);
   if (gameType === "uno") renderUno();
   else if (gameType === "ludo") renderLudo();
+  else if (gameType === "go") renderGo();
   else renderGomoku();
 }
 
@@ -387,6 +452,17 @@ function setStep(next) {
 function playEventSound(i) {
   if (!window.MiniArcadeSound) return;
   if (gameType === "gomoku") { MiniArcadeSound.stone(i % 2 === 1 ? 1 : 2); return; }
+  if (gameType === "go") {
+    const mv = goMoves[i - 1];
+    if (!mv) return;
+    if (mv[0] === "pass") { if (MiniArcadeSound.pass) MiniArcadeSound.pass(); return; }
+    MiniArcadeSound.stone(mv[2]);
+    const before = states[i - 1], after = states[i];
+    if (after && before && (after.captures[mv[2]] || 0) > (before.captures[mv[2]] || 0)) {
+      if (MiniArcadeSound.take) MiniArcadeSound.take();
+    }
+    return;
+  }
   if (gameType === "ludo") {
     const ev = events[i - 1];
     if (ev && ev.t === "roll" && MiniArcadeSound.dice) MiniArcadeSound.dice();
@@ -421,7 +497,7 @@ function togglePlay() {
 
 function jumpTurn(dir) {
   stopPlay();
-  if (gameType === "gomoku") { setStep(step + dir); return; }
+  if (gameType === "gomoku" || gameType === "go") { setStep(step + dir); return; }
   if (gameType === "ludo") {
     // 飞行棋没有 play 事件：一个回合 = 同一个座位连续行动，跳到换手的那一步
     let i = step + dir;
@@ -472,7 +548,7 @@ async function boot() {
   if (res.status === 401) { showError("请先登录后再看回放"); return; }
   if (!res.ok) { showError("对局不存在，或你不是这局的参与者"); return; }
   const data = await res.json();
-  gameType = data.game === "uno" ? "uno" : data.game === "ludo" ? "ludo" : "gomoku";
+  gameType = data.game === "uno" ? "uno" : data.game === "ludo" ? "ludo" : data.game === "go" ? "go" : "gomoku";
   el("replayLoading").classList.add("hidden");
 
   if (gameType === "ludo") {
@@ -498,6 +574,14 @@ async function boot() {
     states = buildUnoStates(data.replay);
     el("unoReplay").classList.remove("hidden");
     el("replaySub").textContent = `UNO · ${seats.length} 人 · ${fmtTime(data.played_at)}`;
+  } else if (gameType === "go") {
+    const replay = data.replay || {};
+    const moves = Array.isArray(replay.moves) ? replay.moves : (Array.isArray(data.moves) ? data.moves : []);
+    if (!moves.length) { showError("这局没有可回放的棋谱"); return; }
+    goScore = replay.score || null;
+    states = buildGoStates({ size: replay.size || 19, handicap: replay.handicap || 0, moves });
+    el("goReplay").classList.remove("hidden");
+    el("replaySub").textContent = `围棋 · ${data.black_name || "黑方"} 对 ${data.white_name || "白方"} · ${fmtTime(data.played_at)}`;
   } else {
     const moves = Array.isArray(data.moves) ? data.moves : [];
     if (!moves.length) { showError("这局没有可回放的落子记录"); return; }

@@ -122,7 +122,7 @@ function renderPerGame(p) {
   const box = el("perGame");
   if (!box) return;
   const games = p.byGame || {};
-  const items = [["gomoku", "五子棋"], ["uno", "UNO"]];
+  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"]];
   box.innerHTML = "";
   for (const [key, label] of items) {
     const st = games[key] || { wins: 0, losses: 0, draws: 0, rating: 1000 };
@@ -387,7 +387,7 @@ el("copyUidBtn").addEventListener("click", async () => {
 });
 
 // ===== 最近对局（仅本人可见）=====
-const REASON_LABEL = { five: "五连", draw: "棋盘下满", resign: "认输" };
+const REASON_LABEL = { five: "五连", draw: "棋盘下满", resign: "认输", count: "数子" };
 
 function fmtDur(ms) {
   const total = Math.round((ms || 0) / 1000);
@@ -418,7 +418,7 @@ async function loadRecent() {
 function recentRow(g) {
   const isBlack = g.black_user_id === (profile && profile.userId);
   const oppName = isBlack ? g.white_name : g.black_name;
-  const draw = g.winner === 3;
+  const draw = g.winner === 3 || g.winner === 0;   // 五子棋用 3 表示平局，围棋数子后 0 表示和棋
   const iWon = !draw && g.winner === (isBlack ? 1 : 2);
 
   const row = document.createElement("div");
@@ -485,6 +485,25 @@ function recentRow(g) {
     const tag = document.createElement("span");
     tag.className = "recent-tag";
     tag.textContent = "飞行棋";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "回放";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 围棋：1v1，数子或认输结束；带棋谱回放
+  if (g.game === "go") {
+    l1.textContent = `围棋 · ${isBlack ? "执黑" : "执白"} 对 ${oppName || "对手"}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || "结束"}`;
+    info.append(l1, l2);
+
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "围棋";
     const replayBtn = document.createElement("button");
     replayBtn.className = "btn btn-ghost btn-small";
     replayBtn.textContent = "回放";
