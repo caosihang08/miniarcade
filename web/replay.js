@@ -341,16 +341,24 @@ function ludoAction(ev) {
   return "";
 }
 
+let ludoMounted = null;   // 飞行棋棋盘只挂载一次，避免每一步都整块重建
+
 function renderLudo() {
   const cur = states[step];
   const root = el("ludoReplayBoard");
-  // 与游戏页共用同一份棋盘美术，回放不会出现"另一种棋盘"
-  const mounted = MiniArcadeLudoBoard.mount(root, ludoBoardInfo, { flat: true });
-  const cells = mounted.cells;
-  const camps = mounted.camps || {};
-  const stage = mounted.homeStage;
+  // 与游戏页共用同一份棋盘美术，回放不会出现"另一种棋盘"。
+  // 棋盘本体只挂载一次：mount 每次都会 textContent="" 全量重建（15×15 格子 + 四块营地 + 多个 SVG），
+  // 2× 播放或拖动进度条时每秒要重建 3 次以上，这里改成只重画棋子层。
+  if (!ludoMounted) ludoMounted = MiniArcadeLudoBoard.mount(root, ludoBoardInfo, { flat: true });
+  const cells = ludoMounted.cells;
+  const camps = ludoMounted.camps || {};
+  const stage = ludoMounted.homeStage;
   Object.keys(camps).forEach((k) => { if (camps[k]) camps[k].textContent = ""; });
   if (stage) { stage.textContent = ""; stage.classList.remove("is-on"); }
+  // 清掉上一步画上去的棋子（棋盘格子本身保留）
+  for (const cell of cells.values()) {
+    cell.querySelectorAll(".replay-ludo-piece").forEach((n) => n.remove());
+  }
   const cellCounts = {};
   const cheerful = {};
   const stageItems = [];
@@ -529,9 +537,16 @@ function bindTimeline() {
   el("replayPlay").addEventListener("click", togglePlay);
   el("replaySpeed").addEventListener("change", () => { if (timer) { stopPlay(); togglePlay(); } });
   document.addEventListener("keydown", (e) => {
+    // 焦点在表单控件上时不抢按键：否则滑块按方向键会走两步、按钮按空格会双触发
+    const t = e.target;
+    if (t && t.closest && t.closest("input, select, textarea, button, a")) return;
     if (e.key === "ArrowLeft") { stopPlay(); setStep(step - 1); }
     else if (e.key === "ArrowRight") { stopPlay(); setStep(step + 1); }
     else if (e.key === " ") { e.preventDefault(); togglePlay(); }
+  });
+  // 标签页切到后台时停掉自动播放：后台定时器会被节流，但仍然会继续出声
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopPlay();
   });
 }
 

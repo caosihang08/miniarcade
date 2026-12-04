@@ -118,7 +118,7 @@ const MiniArcadeSettings = (() => {
     return Math.min(1.2, state.volume / 70);
   }
 
-  // 触屏确认：只在"粗指针 + 用户开启"时才需要二次确认
+  // 触屏二次确认：这里只返回用户开关，"是不是触屏设备"由调用方用 IS_COARSE_POINTER 判断
   function tapConfirm() {
     return !!state.tapConfirm;
   }
@@ -127,6 +127,9 @@ const MiniArcadeSettings = (() => {
   let accountId = null;
   let localDirty = false;
   let pushTimer = null;
+  // 每次本机改动 +1：应答回来时用它判断"发出之后是否又有新改动"，
+  // 否则旧请求的成功回调会把新改动的脏标记清掉，导致最后一次改动静默丢失。
+  let changeSeq = 0;
   const sync = { loggedIn: false, busy: true, lastSyncAt: 0, error: "" };
 
   function markDirty(on) {
@@ -149,6 +152,7 @@ const MiniArcadeSettings = (() => {
   }
 
   function pushPrefs() {
+    changeSeq++;
     localDirty = true;
     markDirty(true);          // 未登录也记下来，登录后第一次同步会补传
     if (!accountId) {
@@ -164,6 +168,7 @@ const MiniArcadeSettings = (() => {
   function flushPrefs() {
     if (!accountId || !localDirty) return;
     const body = JSON.stringify(buildPayload());
+    const seqAtSend = changeSeq;
     localDirty = false;
     // 先标记 pending：即使页面立刻关闭、请求没回来，下次也会以本地为准重传
     try { localStorage.setItem(PENDING_KEY, "1"); } catch (e) { /* 忽略 */ }
@@ -173,10 +178,28 @@ const MiniArcadeSettings = (() => {
       body,
       keepalive: true
     }).then((res) => {
+      if (res.status === 401) {
+        // 登录已过期：不能当成网络故障无限重试。保留脏标记，重新登录后会自动补传
+        accountId = null;
+        sync.loggedIn = false;
+        sync.error = "登录已过期，改动已暂存，重新登录后会自动补传";
+        localDirty = true;
+        markDirty(true);
+        try { localStorage.removeItem(PENDING_KEY); } catch (e) { /* 忽略 */ }
+        rerenderIfOpen();
+        return;
+      }
       if (!res.ok) throw new Error("save failed");
-      localDirty = false;
-      markDirty(false);
-      try { localStorage.removeItem(PENDING_KEY); } catch (e) { /* 忽略 */ }
+      if (changeSeq === seqAtSend) {
+        // 发出之后没有新改动：这次上传就是最新的，可以清脏标记
+        localDirty = false;
+        markDirty(false);
+        try { localStorage.removeItem(PENDING_KEY); } catch (e) { /* 忽略 */ }
+      } else {
+        // 发出之后又改了：保持脏标记，交给去抖定时器 / pagehide 补传
+        localDirty = true;
+        markDirty(true);
+      }
       sync.error = "";
       sync.lastSyncAt = Date.now();
       rerenderIfOpen();
@@ -244,6 +267,7 @@ const MiniArcadeSettings = (() => {
   let bodyEl = null;
   let opener = null;
   let suppressRender = false;
+  let rangeDragging = false;   // 正在拖滑块：期间不重建面板，否则滑块元素被替换、拖动被打断
 
   function h(tag, cls, text) {
     const el = document.createElement(tag);
@@ -290,8 +314,14 @@ const MiniArcadeSettings = (() => {
       value.textContent = input.value + "%";
       // 拖拽过程中不重建面板，否则滑块会失去焦点
       suppressRender = true;
+      rangeDragging = true;
       set(key, Number(input.value));
       suppressRender = false;
+    });
+    // 松手（键盘调整也会触发 change）之后再补一次状态刷新
+    input.addEventListener("change", () => {
+      rangeDragging = false;
+      rerenderIfOpen();
     });
     row.append(head, input);
     return row;
@@ -463,7 +493,7 @@ const MiniArcadeSettings = (() => {
       });
     }
 
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       // 还没加载好：先加载，提示再点一次（保证下一次点击仍在手势同步栈里）
       if (!window.MiniArcadeSound) {
         status.textContent = "正在加载音效模块，请再点一次…";
@@ -475,7 +505,8 @@ const MiniArcadeSettings = (() => {
         });
         return;
       }
-      const r = MiniArcadeSound.test();
+      const r = await MiniArcadeSound.test();
+      if (!status.isConnected) return;
       status.textContent = describe(r);
     });
 
@@ -485,6 +516,8 @@ const MiniArcadeSettings = (() => {
   }
 
   function rerenderIfOpen() {
+    // 正在拖滑块 / 正在处理滑块事件时不重建面板，否则滑块元素被替换、拖动被打断
+    if (suppressRender || rangeDragging) return;
     if (overlay && !overlay.classList.contains("hidden")) render();
   }
 
@@ -644,6 +677,8 @@ const MiniArcadeSettings = (() => {
   // 多标签页之间同步（首页开着设置、游戏页同时开着的情况）
   window.addEventListener("storage", (e) => {
     if (e.key !== KEY) return;
+    // 本机还有没上传的改动时不能让别的标签页覆盖：否则这份改动会在内存和服务器两边都消失
+    if (localDirty || isDirty()) { pushPrefs(); return; }
     state = load();
     apply();
     emit("*");

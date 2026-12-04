@@ -4,8 +4,10 @@ import { readJsonLimited } from "./security.js";
 import { screenMessage } from "./moderation.js";
 import { chatOptions } from "./chat.js";
 import { json } from "./http.js";
+import { liveRoomOf } from "./room-db.js";
 
 const BOARD_DAILY_LIMIT = 10;      // 对同一个人的留言板，每天最多 10 条
+const BOARD_GLOBAL_LIMIT = 30;      // 同一个人每天在所有留言板合计最多 30 条（防止逐个留言板刷屏）
 const BOARD_WINDOW_MS = 24 * 60 * 60 * 1000; // 按滚动 24 小时计算
 const BOARD_PAGE = 50;
 const LIVE_TTL_MS = 2 * 60 * 60 * 1000;
@@ -43,7 +45,7 @@ export async function handleSocial(pathname, request, env) {
       "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
     ).bind(row.user_id).all();
     const byGame = {};
-    for (const g of ["gomoku", "uno", "go"]) {
+    for (const g of ["gomoku", "go", "uno", "ludo"]) {
       const st = (perGame || []).find((r) => r.game === g);
       byGame[g] = {
         wins: st?.wins || 0,
@@ -55,7 +57,8 @@ export async function handleSocial(pathname, request, env) {
 
     const viewer = await getCurrentUser(request, env);
     const isSelf = !!viewer && viewer.userId === row.user_id;
-    const live = !!row.active_room && (row.active_at || 0) > Date.now() - LIVE_TTL_MS;
+    // 在局标记按 game 分行写：跨四款游戏找最新的一行，否则打 UNO / 飞行棋 / 围棋时这里没有观战入口
+    const live = await liveRoomOf(env, row.user_id, LIVE_TTL_MS);
 
     return json({
       profile: {
@@ -70,8 +73,9 @@ export async function handleSocial(pathname, request, env) {
         byGame,
         isSelf,
         silent: isSelf ? !!row.silent : false, // 静默只有本人能看到自己的设置
-        inGame: live,
-        activeRoom: live ? row.active_room : ""
+        inGame: !!live,
+        activeRoom: live ? live.room : "",
+        activeGame: live ? live.game : ""
       }
     });
   }
@@ -129,6 +133,15 @@ export async function handleSocial(pathname, request, env) {
     if ((used?.n || 0) >= BOARD_DAILY_LIMIT) {
       return json({
         error: `同一个人的留言板每天最多 ${BOARD_DAILY_LIMIT} 条，明天再来吧`
+      }, 429);
+    }
+    // 全站合计上限：否则一个账号可以在每个人的留言板上各刷 10 条
+    const usedAll = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM messages WHERE from_user_id = ? AND created_at >= ?`
+    ).bind(user.userId, Date.now() - BOARD_WINDOW_MS).first();
+    if ((usedAll?.n || 0) >= BOARD_GLOBAL_LIMIT) {
+      return json({
+        error: `今天留言已达上限（${BOARD_GLOBAL_LIMIT} 条），明天再来吧`
       }, 429);
     }
 

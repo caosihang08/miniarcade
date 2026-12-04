@@ -524,11 +524,20 @@ function handleMessage(data) {
 function syncBgm() {
   const S = window.MiniArcadeSound;
   if (!S || !S.bgmStart) return;
+  if (S.bgmSync) S.bgmSync();   // 音量/音效开关变化即时生效（说明书承诺"音量跟随设置"）
   if (phase === "playing") {
     if (!S.bgmPlaying()) S.bgmStart("ludo");
   } else if (S.bgmPlaying()) {
     S.bgmStop();
   }
+}
+
+// 设置里的音量或音效开关一变，背景音乐立刻跟着变（对局中不用等下一条状态消息）
+if (window.MiniArcadeSettings && MiniArcadeSettings.subscribe) {
+  MiniArcadeSettings.subscribe((key) => {
+    if (key !== "sound" && key !== "volume" && key !== "*") return;
+    syncBgm();
+  });
 }
 
 function applyState(s) {

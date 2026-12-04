@@ -18,6 +18,12 @@ const MiniArcadeNav = (() => {
     `<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"`
     + ` stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 
+  // data-* 里的值虽然现在全是静态字面量，但拼进 innerHTML 前统一转义：
+  // 以后任何页面改成从 URL 参数填充都不会变成注入点（CSP 拦不住 innerHTML 注入的 HTML）
+  const esc = (s) => String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
   function build(nav) {
     const guide = nav.dataset.guide || "site";
     const back = nav.dataset.back || "";
@@ -41,7 +47,7 @@ const MiniArcadeNav = (() => {
         </a>
       </div>
       <div class="nav-right">
-        ${back ? `<a class="nav-icon-btn nav-back" href="${backHref}" title="${backLabel}" aria-label="${backLabel}">${icon("back")}</a>` : ""}
+        ${back ? `<a class="nav-icon-btn nav-back" href="${esc(backHref)}" title="${esc(backLabel)}" aria-label="${esc(backLabel)}">${icon("back")}</a>` : ""}
         <a class="nav-icon-btn${current === "profile" ? " is-current" : ""}" href="profile.html"
           title="个人主页" aria-label="个人主页">${icon("user")}</a>
         <button type="button" class="nav-icon-btn" data-nav-guide title="新手指南"
@@ -93,12 +99,17 @@ const MiniArcadeNav = (() => {
     nav.querySelectorAll(".nav-panel-item").forEach((item) => {
       item.addEventListener("click", () => closePanel());
     });
-    document.addEventListener("click", (e) => {
+    // document 级监听必须可重复绑定：rebuild() 再跑一次时先解绑，否则监听会叠加
+    if (nav._docClick) document.removeEventListener("click", nav._docClick);
+    if (nav._docKey) document.removeEventListener("keydown", nav._docKey);
+    nav._docClick = (e) => {
       if (!nav.contains(e.target)) closePanel();
-    });
-    document.addEventListener("keydown", (e) => {
+    };
+    nav._docKey = (e) => {
       if (e.key === "Escape") closePanel();
-    });
+    };
+    document.addEventListener("click", nav._docClick);
+    document.addEventListener("keydown", nav._docKey);
 
     // data-back="auto"：从站内其他页面进来时回上一页，直接打开则回首页
     const backLink = nav.querySelector(".nav-back");

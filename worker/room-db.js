@@ -47,3 +47,24 @@ export async function syncRoomRow(env, roomId, playerCount, phase, maxPlayers, h
     ).bind(playerCount, phase, maxPlayers, now, roomId).run();
   } catch (e) { /* 列表展示是附加功能，失败不影响对局 */ }
 }
+
+// 某个用户"正在对局"的房间：在局标记是按 game 分行写的，
+// 所以要跨四款游戏找最新的一行（否则打 UNO / 飞行棋 / 围棋时别人主页上没有观战入口）
+export async function liveRoomOf(env, userId, ttlMs = 2 * 60 * 60 * 1000) {
+  const db = env.DB;
+  if (!db || !userId) return null;
+  try {
+    const { results } = await db.prepare(
+      "SELECT game, active_room, active_at FROM game_stats WHERE user_id = ? AND active_room != ''"
+    ).bind(userId).all();
+    const now = Date.now();
+    let best = null;
+    for (const r of results || []) {
+      if (!r.active_room || (r.active_at || 0) <= now - ttlMs) continue;
+      if (!best || (r.active_at || 0) > (best.active_at || 0)) best = r;
+    }
+    return best ? { room: best.active_room, game: best.game || "gomoku" } : null;
+  } catch (e) {
+    return null;
+  }
+}

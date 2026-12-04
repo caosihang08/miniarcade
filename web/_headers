@@ -44,3 +44,63 @@
   Cache-Control: public, max-age=3600
 /img/*
   Cache-Control: public, max-age=86400
+
+# 静态资源长缓存：页面里所有 <script>/<link> 引用都带 ?v= 版本号，改版即换 URL，
+# 所以可以放心 immutable（省掉重复访问时的 304 往返）。
+# 注意：改 JS/CSS 必须 bump 版本号（suite-ui 已强制全站版本一致）。
+/*.css
+  Cache-Control: public, max-age=31536000, immutable
+
+# JS 逐个列出而不是用 /*.js：Cloudflare 会把多条匹配规则的同名响应头**合并**，
+# 用通配 + 例外会得到 "public, no-cache, max-age=31536000, immutable" 这种自相矛盾的头。
+/ai-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/auth.js
+  Cache-Control: public, max-age=31536000, immutable
+/board-touch.js
+  Cache-Control: public, max-age=31536000, immutable
+/boot-check.js
+  Cache-Control: public, max-age=31536000, immutable
+/feed.js
+  Cache-Control: public, max-age=31536000, immutable
+/game.js
+  Cache-Control: public, max-age=31536000, immutable
+/go-board.js
+  Cache-Control: public, max-age=31536000, immutable
+/go-online.js
+  Cache-Control: public, max-age=31536000, immutable
+/go.js
+  Cache-Control: public, max-age=31536000, immutable
+/guide.js
+  Cache-Control: public, max-age=31536000, immutable
+/home.js
+  Cache-Control: public, max-age=31536000, immutable
+/ludo-board.js
+  Cache-Control: public, max-age=31536000, immutable
+/ludo.js
+  Cache-Control: public, max-age=31536000, immutable
+/multiplayer.js
+  Cache-Control: public, max-age=31536000, immutable
+/nav.js
+  Cache-Control: public, max-age=31536000, immutable
+/profile.js
+  Cache-Control: public, max-age=31536000, immutable
+/replay.js
+  Cache-Control: public, max-age=31536000, immutable
+/room-ui.js
+  Cache-Control: public, max-age=31536000, immutable
+/scoreboard.js
+  Cache-Control: public, max-age=31536000, immutable
+/settings.js
+  Cache-Control: public, max-age=31536000, immutable
+/sound.js
+  Cache-Control: public, max-age=31536000, immutable
+/uno.js
+  Cache-Control: public, max-age=31536000, immutable
+
+# 例外：这两个文件还会被无版本号加载（new Worker("go-worker.js") / importScripts("go-core.js")），
+# 必须每次校验，否则改版后围棋人机会长期跑旧代码、与服务端规则不一致。
+/go-core.js
+  Cache-Control: no-cache
+/go-worker.js
+  Cache-Control: no-cache

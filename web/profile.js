@@ -25,16 +25,14 @@ async function boot() {
     try {
       const res = await fetch("/api/user/" + encodeURIComponent(targetUid));
       if (!res.ok) {
-        el("displayName").textContent = "找不到这位玩家";
-        el("motto").textContent = "UID 可能有误，或者该账号已不存在";
-        el("boardList").innerHTML = '<p class="board-empty">无法加载留言板</p>';
+        renderError("找不到这位玩家", "UID 可能有误，或者该账号已不存在");
         return;
       }
       const data = await res.json();
       profile = data.profile;
       isSelf = false;
     } catch (e) {
-      el("displayName").textContent = "加载失败";
+      renderError("加载失败", "网络异常，请刷新重试");
       return;
     }
   } else {
@@ -53,7 +51,7 @@ async function boot() {
       cooldown = data.cooldown || cooldown;
       isSelf = true;
     } catch (e) {
-      el("displayName").textContent = "加载失败，请刷新重试";
+      renderError("加载失败，请刷新重试", "网络异常，稍后再试");
       return;
     }
   }
@@ -71,6 +69,25 @@ async function boot() {
   loadBoard();
 }
 
+// 找不到人 / 加载失败：只留一句说明，把所有"要有资料才有意义"的区块收起来，
+// 否则页面上会残留可点的编辑/复制按钮（profile 为 null 时点击会抛 TypeError）
+function renderError(title, sub) {
+  el("displayName").textContent = title;
+  el("motto").textContent = sub;
+  ["editBtn", "copyUidBtn"].forEach((id) => {
+    const node = el(id);
+    if (node) node.classList.add("hidden");
+  });
+  [".stats-grid", ".rate-bar-wrap", ".profile-meta", ".recent-section"].forEach((sel) => {
+    const node = document.querySelector(sel);
+    if (node) node.classList.add("hidden");
+  });
+  const perGame = el("perGame");
+  if (perGame) perGame.classList.add("hidden");
+  el("boardList").innerHTML = '<p class="board-empty">无法加载留言板</p>';
+  document.body.dataset.mode = "error";
+}
+
 function render() {
   const p = profile;
   el("displayName").textContent = p.displayName;
@@ -86,10 +103,16 @@ function render() {
     ? new Date(p.createdAt).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" })
     : "—";
 
-  // 正在对局：任何人都能从这里直接观战
+  // 正在对局：任何人都能从这里直接观战（观战页按游戏区分）
   const inGame = !!p.inGame && !!p.activeRoom;
   el("liveBadge").classList.toggle("hidden", !inGame);
-  if (inGame) el("liveBadge").href = "multiplayer.html?room=" + encodeURIComponent(p.activeRoom);
+  if (inGame) {
+    const watchPage = p.activeGame === "uno" ? "uno.html"
+      : p.activeGame === "ludo" ? "ludo.html"
+      : p.activeGame === "go" ? "go-online.html"
+      : "multiplayer.html";
+    el("liveBadge").href = watchPage + "?room=" + encodeURIComponent(p.activeRoom);
+  }
 
   const wins = p.wins || 0, losses = p.losses || 0, draws = p.draws || 0;
   const total = wins + losses + draws;
@@ -122,7 +145,7 @@ function renderPerGame(p) {
   const box = el("perGame");
   if (!box) return;
   const games = p.byGame || {};
-  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"]];
+  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"], ["ludo", "老北京飞行棋"]];
   box.innerHTML = "";
   for (const [key, label] of items) {
     const st = games[key] || { wins: 0, losses: 0, draws: 0, rating: 1000 };
@@ -307,6 +330,7 @@ function startTimer() {
 
 // ===== 编辑资料（仅本人）=====
 el("editBtn").addEventListener("click", () => {
+  if (!profile) return;
   el("editName").value = profile.displayName;
   el("editMotto").value = profile.motto || "";
   el("editMsg").textContent = "";
@@ -379,6 +403,7 @@ async function refreshSelf() {
 
 // ===== 复制 UID =====
 el("copyUidBtn").addEventListener("click", async () => {
+  if (!profile) return;
   try {
     await navigator.clipboard.writeText(String(profile.uid));
     el("copyUidBtn").textContent = "已复制 ✓";

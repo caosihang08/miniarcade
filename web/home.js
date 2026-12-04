@@ -33,12 +33,16 @@ async function initAccount() {
 
 let currentGame = "gomoku";
 let lastLbHtml = "";
+let lbReqSeq = 0;   // 排行榜请求序号：只认最后一次请求的响应，避免切页签/轮询乱序覆盖
 
 async function loadLeaderboard(game = currentGame) {
   currentGame = game;
+  const reqId = ++lbReqSeq;
   try {
     const res = await fetch("/api/leaderboard?game=" + encodeURIComponent(game));
     const data = await res.json();
+    // 期间又发起了新的请求（切了页签或轮询）：这份响应已经过期，直接丢弃
+    if (reqId !== lbReqSeq) return;
 
     if (!Array.isArray(data) || data.length === 0) {
       // 空榜也要更新 lastLbHtml，否则切回有数据的项目时会被判定为"没变化"而不再渲染
@@ -95,6 +99,10 @@ async function loadLeaderboard(game = currentGame) {
       lbEl.innerHTML = html;
     }
   } catch (e) {
+    if (reqId !== lbReqSeq) return;   // 过期请求的失败不该盖掉最新一次的结果
+    // 失败时必须清掉渲染缓存：否则网络恢复后若榜单内容与失败前相同，
+    // "内容没变就不重绘"的判断会让这句错误提示一直挂到数据真的变化为止
+    lastLbHtml = "";
     lbEl.innerHTML = '<p class="lb-empty">排行榜加载失败，请刷新重试</p>';
   }
 }
@@ -141,10 +149,15 @@ document.querySelectorAll(".lb-tab").forEach((tab) => {
   });
 });
 
-initAccount().then(() => {
-  // 首页新手横幅（已看过或关闭新手模式时不显示）
+// 新手横幅：只读本机指引进度，不依赖登录状态，所以页面脚本一执行就渲染。
+// 放在 initAccount() 之后才渲染的话，等 /api/me 返回时横幅才插进来，会把下面的游戏卡片整体顶下去
+// （Lighthouse 模拟节流下实测 CLS 0.147 → 0.002）。
+(function renderBannerNow() {
   const mount = document.getElementById("guideBannerMount");
   if (mount && window.MiniArcadeGuide) MiniArcadeGuide.renderBanner(mount);
+})();
+
+initAccount().then(() => {
   // 站点级分步引导只在"每次进入"模式下自动播放；首次访问走横幅入口，避免双重弹窗
   if (window.MiniArcadeGuide && window.MiniArcadeSettings
     && MiniArcadeSettings.get("guideAuto") === "always") {

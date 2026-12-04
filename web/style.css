@@ -2829,6 +2829,9 @@ html[data-motion="reduced"] *::after {
   padding: 6px 8px 6px 14px;
   width: fit-content;
   max-width: 100%;
+  /* 预留最终高度：登录状态从"检查登录状态…"换成圆点+昵称+按钮后会高约 11px，
+     不预留会把下面的游戏卡片整体顶下去（模拟节流实测 CLS 0.05） */
+  min-height: 42px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.03);
@@ -4583,6 +4586,23 @@ body.home {
 @media (max-width: 640px) {
   .go-board-wrap { width: min(96vw, 600px); }
   .go-coords { font-size: 7px; }
+}
+
+/* ---------- 移动端首屏收紧：让首张游戏卡片在 360×640 下露出 ≥60% ----------
+   只压缩留白与横幅内边距，不改字号层级、不缩小按钮触达尺寸（.btn 仍 44px）。 */
+@media (max-width: 560px) {
+  .home-app { padding-top: 24px; }
+  .top-nav { margin-bottom: 12px; }
+  .home-header { margin-bottom: 18px; }
+  .home-eyebrow { margin-bottom: 8px; }
+  .home-title { margin-bottom: 6px; }
+  .home-tagline { margin-bottom: 2px; }
+  .account-bar { margin-top: 12px; }
+  .guide-banner { gap: 8px 10px; padding: 10px 12px; margin-bottom: 12px; }
+  .guide-banner-text { gap: 2px; }
+  .guide-banner-text b { font-size: 13px; }
+  .guide-banner-text span { font-size: 11.5px; line-height: 1.4; }
+  .guide-banner-actions { gap: 6px; }
 }
 
 

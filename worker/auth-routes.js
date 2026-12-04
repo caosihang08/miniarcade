@@ -4,12 +4,13 @@ import {
   validateUsername, validatePassword, validateDisplayName, validateMotto,
   getSessionToken, sessionCookie, clearCookie,
   getCurrentUser, createSession, cleanExpiredSessions,
-  allocateUid, canChangeName,
+  allocateUid, canChangeName, NAME_COOLDOWN_MS,
   isLoginBlocked, recordLoginFail, clearLoginFails,
   isRegisterBlocked, recordRegister, clientIp, passwordIssue
 } from "./auth.js";
 import { readJsonLimited } from "./security.js";
 import { json } from "./http.js";
+import { liveRoomOf } from "./room-db.js";
 
 // 生成易读的恢复码：16 位，显示成 XXXX-XXXX-XXXX-XXXX
 function makeRecoveryCode() {
@@ -77,7 +78,7 @@ export async function handleAuth(pathname, request, env) {
       "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
     ).bind(user.userId).all();
     const byGame = {};
-    for (const g of ["gomoku", "uno", "go"]) {
+    for (const g of ["gomoku", "go", "uno", "ludo"]) {
       const row = (perGame || []).find(r => r.game === g);
       byGame[g] = {
         wins: row?.wins || 0,
@@ -87,6 +88,8 @@ export async function handleAuth(pathname, request, env) {
       };
     }
     const cooldown = await canChangeName(env, user.userId);
+    // 正在对局：四款游戏的在局标记都要看（否则打 UNO / 飞行棋 / 围棋时自己主页没有观战入口）
+    const live = await liveRoomOf(env, user.userId);
     return json({
       profile: {
         userId: user.userId,
@@ -100,7 +103,10 @@ export async function handleAuth(pathname, request, env) {
         losses: stats?.losses || 0,
         draws: stats?.draws || 0,
         rating: stats?.rating ?? 1000,
-        byGame
+        byGame,
+        inGame: !!live,
+        activeRoom: live ? live.room : "",
+        activeGame: live ? live.game : ""
       },
       cooldown
     });
@@ -157,14 +163,22 @@ export async function handleAuth(pathname, request, env) {
             nameError = "昵称 30 分钟内只能修改一次";
             cooldown = cd;
           } else {
-            await env.DB.prepare(
-              "UPDATE users SET display_name = ?, name_changed_at = ? WHERE user_id = ?"
-            ).bind(newName, Date.now(), user.userId).run();
-            // 同步排行榜里的显示名，避免改名后看板还是旧名
-            await env.DB.prepare(
-              "UPDATE game_stats SET name = ? WHERE user_id = ?"
-            ).bind(newName, user.userId).run();
-            nameChanged = true;
+            // 条件更新：只有 name_changed_at 仍是刚才读到的值才生效。
+            // 否则两个并发请求会同时通过冷却检查，30 分钟冷却形同虚设。
+            const expected = cd.nextAt - NAME_COOLDOWN_MS;
+            const upd = await env.DB.prepare(
+              "UPDATE users SET display_name = ?, name_changed_at = ? WHERE user_id = ? AND name_changed_at = ?"
+            ).bind(newName, Date.now(), user.userId, expected).run();
+            if (!upd.meta || upd.meta.changes !== 1) {
+              nameError = "昵称 30 分钟内只能修改一次";
+              cooldown = await canChangeName(env, user.userId);
+            } else {
+              // 同步排行榜里的显示名，避免改名后看板还是旧名
+              await env.DB.prepare(
+                "UPDATE game_stats SET name = ? WHERE user_id = ?"
+              ).bind(newName, user.userId).run();
+              nameChanged = true;
+            }
           }
         }
       }

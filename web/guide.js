@@ -2,7 +2,7 @@
 // 三层设计：
 //   1. 局外：首页新手横幅 + 站点分步引导（登录、选游戏、公开房、排行榜、设置）
 //   2. 局内：进入游戏时的一次性分步高亮，以及"第一次遇到某条规则"的小贴士
-//   3. 说明书：任意页面打开，按 基础 / 五子棋 / UNO / 超时 分类，可搜索
+//   3. 说明书：任意页面打开，按 基础 / 五子棋 / 围棋 / UNO / 飞行棋 / 超时 分类，可搜索
 // 进度存在本机 localStorage，设置面板可重置。
 const MiniArcadeGuide = (() => {
   const PROGRESS_KEY = "miniarcade_guide_v1";
@@ -168,7 +168,7 @@ const MiniArcadeGuide = (() => {
               "老北京飞行棋：按名次结算，两两 Elo 累加，同样守恒。",
               "含电脑的对局不计积分。"
             ] },
-            "排行榜按积分排序取前 10；正在对局的人会显示「观战」按钮，点进去就能看（房间解散后按钮会立刻消失）。"
+            "排行榜按积分排序取前 20 名真人玩家；正在对局的人会显示「观战」按钮，点进去就能看（房间解散后按钮会立刻消失）。"
           ]
         },
         {
@@ -782,6 +782,7 @@ const MiniArcadeGuide = (() => {
   }
 
   function stopTour(markCurrentSeen) {
+    cancelPendingTour();
     if (!tour.key) return;
     const key = tour.key;
     clearTourDom();
@@ -935,13 +936,23 @@ const MiniArcadeGuide = (() => {
   }
 
   // 自动触发：first = 只第一次；always = 每次都播；off = 不播
+  let tourTimer = null;   // maybeTour 的延时句柄：打开设置/说明书时必须能取消，否则引导会盖在浮层上面
+
+  function cancelPendingTour() {
+    if (tourTimer) { clearTimeout(tourTimer); tourTimer = null; }
+  }
+
   function maybeTour(key, opts = {}) {
     if (!enabled()) return;
     const mode = sg("guideAuto", "first");
     if (mode === "off") return;
     if (mode === "first" && progress(key) && progress(key).seen) return;
     const delay = opts.delay === undefined ? 420 : opts.delay;
-    setTimeout(() => startTour(key, opts), delay);
+    cancelPendingTour();
+    tourTimer = setTimeout(() => {
+      tourTimer = null;
+      startTour(key, opts);
+    }, delay);
   }
 
   // ===== 说明书 =====
@@ -993,7 +1004,6 @@ const MiniArcadeGuide = (() => {
       }
       box.appendChild(grid);
     }
-    box.dataset.search = manualText(section);
     return box;
   }
 
@@ -1004,7 +1014,6 @@ const MiniArcadeGuide = (() => {
       const main = h("div", "manual-limit-main");
       main.append(h("span", "manual-limit-label", row.label), h("span", "manual-limit-value", row.value));
       item.append(main, h("span", "manual-limit-note", row.note));
-      item.dataset.search = (row.label + row.value + row.note).toLowerCase();
       box.appendChild(item);
     }
     return box;
@@ -1148,6 +1157,7 @@ const MiniArcadeGuide = (() => {
 
   function openManual(game, opts = {}) {
     if (!manual) buildManual();
+    cancelPendingTour();        // 说明书盖在引导之上：连还没开始的延时引导一起取消
     if (tour.key) stopTour(false); // 说明书盖在引导之上，先把引导收起来
     activeTab = game === "limits" ? "limits" : (MANUAL[game] ? game : "site");
     if (!opts.keepSearch) searchInput.value = "";
@@ -1211,6 +1221,7 @@ const MiniArcadeGuide = (() => {
 
   // 打开设置时收起引导，避免两个浮层叠在一起
   window.addEventListener("miniarcade:settings-open", () => {
+    cancelPendingTour();
     if (tour.key) stopTour(false);
   });
 

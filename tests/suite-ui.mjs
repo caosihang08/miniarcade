@@ -435,6 +435,17 @@ export default async function run() {
   const emptyRules = headerBlocks.filter((b) => b.length && !b.slice(1).some((l) => l.startsWith("  ")));
   check("_headers 没有空规则（每条路径都带响应头）", emptyRules.length === 0,
     emptyRules.map((b) => b[0]).join(","));
+  // 静态资源长缓存：CSS 与所有"只在页面里带 ?v= 引用"的 JS 都要有 immutable 长缓存；
+  // go-core.js / go-worker.js 还会被无版本号加载（Worker / importScripts），必须是 no-cache。
+  const headersSrc = read("web/_headers").replace(/\r\n/g, "\n");
+  const jsFiles = fs.readdirSync("web").filter((f) => f.endsWith(".js"));
+  const noCacheJs = ["go-core.js", "go-worker.js"];
+  const missingLong = jsFiles.filter((f) => !noCacheJs.includes(f)
+    && !new RegExp(`/${f.replace(/\./g, "\\.")}\\n\\s+Cache-Control: public, max-age=31536000, immutable`).test(headersSrc));
+  check("每个页面脚本都有长缓存头（go-core/go-worker 除外）", missingLong.length === 0, missingLong.join(","));
+  check("无版本号加载的 go-core/go-worker 保持 no-cache",
+    noCacheJs.every((f) => new RegExp(`/${f.replace(/\./g, "\\.")}\\n\\s+Cache-Control: no-cache`).test(headersSrc))
+    && headersSrc.includes("/*.css\n  Cache-Control: public, max-age=31536000, immutable"));
   const noCache = read("web/_headers").replace(/\r\n/g, "\n");
   const missing = htmlFiles
     .map((f) => (f === "index.html" ? "/" : "/" + f.replace(/\.html$/, "")))

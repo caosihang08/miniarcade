@@ -166,10 +166,6 @@ window.MiniArcadeSound = (() => {
     truck: [{ f: 92, d: 0.26, decay: 3 }, { f: 140, d: 0.18 }],
     capture: [{ f: 180, d: 0.12, decay: 9 }, { f: 120, d: 0.14 }],
     didao: [{ f: 523, d: 0.16 }, { f: 659, d: 0.16 }, { f: 523, d: 0.2 }],
-    dice: [{ f: 240, d: 0.05, decay: 14 }, { f: 330, d: 0.05 }, { f: 190, d: 0.06 }],
-    truck: [{ f: 92, d: 0.26, decay: 3 }, { f: 140, d: 0.18 }],
-    capture: [{ f: 180, d: 0.12, decay: 9 }, { f: 120, d: 0.14 }],
-    didao: [{ f: 523, d: 0.16 }, { f: 659, d: 0.16 }, { f: 523, d: 0.2 }],
     win: [{ f: 523, d: 0.12 }, { f: 659, d: 0.12 }, { f: 784, d: 0.12 }, { f: 1046, d: 0.2 }],
     lose: [{ f: 392, d: 0.14 }, { f: 311, d: 0.16 }],
     resign: [{ f: 392, d: 0.14 }, { f: 311, d: 0.16 }],
@@ -249,11 +245,21 @@ window.MiniArcadeSound = (() => {
   }
 
   // 播放一个音频文件；被浏览器拦下或解码失败时调用 onFail 交给调用方兜底
+  // 同一个 key 复用同一个 <audio>（不每次新建），并且记住"已知播不了"，
+  // 否则一局里每次进地道都会重新发一次请求、再降级一次。
+  const fileEls = {};
   function playFile(key, vol, onFail) {
     const src = VOICE_FILES[key];
     if (!src) return false;
     const v = Math.min(1, Math.max(0.05, vol === undefined ? scale() : vol));
     if (!v) return false;
+    // 已知这个文件解不了：直接走兜底，不再重复请求。
+    // 注意"被自动播放策略拦下（blocked）"不算文件坏了——下一次手势里还要再试。
+    const known = fileState[key];
+    if (known && known.ok === false && known.why !== "blocked") {
+      if (typeof onFail === "function") { try { onFail(); } catch (e) { /* 忽略 */ } }
+      return true;
+    }
     let settled = false;
     const fail = (why) => {
       if (settled) return;
@@ -262,11 +268,15 @@ window.MiniArcadeSound = (() => {
       if (typeof onFail === "function") { try { onFail(); } catch (e) { /* 忽略 */ } }
     };
     try {
-      const el = new Audio(src);
-      el.preload = "auto";
-      el.setAttribute("playsinline", "");
+      let el = fileEls[key];
+      if (!el) {
+        el = fileEls[key] = new Audio(src);
+        el.preload = "auto";
+        el.setAttribute("playsinline", "");
+        el.addEventListener("error", () => fail("decode"));
+      }
       el.volume = v;
-      el.addEventListener("error", () => fail("decode"));
+      try { el.currentTime = 0; } catch (e) { /* 还没加载完时忽略 */ }
       const p = el.play();
       if (p && typeof p.then === "function") {
         p.then(() => { settled = true; fileState[key] = { ok: true }; })
@@ -362,6 +372,14 @@ window.MiniArcadeSound = (() => {
     return !!(bgm.el && !bgm.el.paused);
   }
 
+  // 背景音乐跟随设置：对局中改音量或关掉音效时立刻生效，不用等下一条状态消息
+  function bgmSync() {
+    if (!bgm.el) return;
+    const vol = scale();
+    if (!vol) { bgmStop(); return; }
+    try { bgm.el.volume = Math.min(1, Math.max(0.02, vol * 0.45)); } catch (e) { /* 忽略 */ }
+  }
+
   function bgmState() {
     return {
       key: bgm.key,
@@ -374,18 +392,44 @@ window.MiniArcadeSound = (() => {
   // 页面加载时就尝试声明播放通道；不支持的环境会被 try/catch 忽略
   setAudioSession();
 
-  // 首次手势解锁：pointerdown/touchstart/click 都在同步栈里
-  ["pointerdown", "touchstart", "touchend", "click", "keydown"].forEach((ev) => {
-    try { window.addEventListener(ev, unlock, { passive: true }); } catch (e) { /* 老浏览器 */ }
+  // 首次手势解锁：pointerdown/touchstart/click 都在同步栈里。
+  // 解锁成功后立刻解绑：否则之后每一次点击/触摸都会再建一个 BufferSource，白白消耗。
+  const UNLOCK_EVENTS = ["pointerdown", "touchstart", "touchend", "click", "keydown"];
+  function onFirstGesture() {
+    let ok = false;
+    try { ok = unlock(); } catch (e) { ok = false; }
+    if (!ok) return;   // 还没解锁成功（例如浏览器仍挂起）：保留监听，下次手势再试
+    UNLOCK_EVENTS.forEach((ev) => {
+      try { window.removeEventListener(ev, onFirstGesture, { capture: true }); } catch (e) { /* 老浏览器 */ }
+    });
+  }
+  UNLOCK_EVENTS.forEach((ev) => {
+    try { window.addEventListener(ev, onFirstGesture, { capture: true, passive: true }); } catch (e) { /* 老浏览器 */ }
   });
 
   return {
     unlock,
 
     // 自检：返回真实状态；Web Audio 不可用时用兼容模式发声
-    test() {
+    async test() {
       unlock();
       const ctx = audio();
+      // resume 是异步的：等它真正生效再判定，否则首次点击几乎必然读到 suspended，
+      // 自检会误报"浏览器把音频挂起了"。最多等 300ms，不阻塞用户。
+      if (ctx && ctx.state === "suspended") {
+        await new Promise((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            try { ctx.removeEventListener("statechange", done); } catch (e) { /* 忽略 */ }
+            resolve();
+          };
+          try { ctx.addEventListener("statechange", done); } catch (e) { /* 忽略 */ }
+          setTimeout(done, 300);
+          try { ctx.resume(); } catch (e) { done(); }
+        });
+      }
       const state = ctx ? ctx.state : "none";
       lastState = state;
       let viaFallback = false;
@@ -535,6 +579,7 @@ window.MiniArcadeSound = (() => {
     bgmStart,
     bgmStop,
     bgmPlaying,
+    bgmSync,
     bgmState,
     // 文件播放状态：设置里的"音效自检"可以据此提示
     fileState: () => ({ ...fileState }),
