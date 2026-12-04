@@ -52,11 +52,11 @@ export const cellColor = (idx) => ((idx % 4) + 4) % 4;
 // 大运站台：每家一个专属同色格，落上去直接开 12 格（替代传统飞行捷径）
 export const TRUCK_CELLS = STARTS.map((s) => (s + 8) % TRACK.length);
 
-// 安全格：四家起飞点。
-// 刚掷出 6 起飞的大运就停在这里，如果这里能被吃，等于白掷一个 6，
-// 所以起飞点一律不能发生吃子（对任何一方都成立）。
-export const SAFE_CELLS = [...STARTS];
-export const isSafeCell = (idx) => SAFE_CELLS.includes(idx);
+// 校门口：营地与本方起飞点之间额外的一格，四家按 4 折旋转对称各有一个。
+// 它不在外圈航路上，别家棋子既走不到这里，也吃不到停在这里的棋子；
+// 掷 6 出动的大运先停在校门口（不会被"刚出门就撞回营地"），
+// 下一次掷出任意点数都能上路，第 1 步落在本方起飞点。
+export const GATES = [[5, 1], [1, 9], [9, 13], [13, 5]];
 
 export const posKey = (pos) => (pos && pos.z) ? `${pos.z}:${pos.i === undefined ? "" : pos.i}` : "base:0";
 export const sameCell = (a, b) => !!a && !!b && a.z === b.z && a.i === b.i;
@@ -76,7 +76,11 @@ export function stepPiece(pos, color, steps, jump = true) {
   if (p.z === "base") return { pos: p, events };
 
   while (left > 0) {
-    if (p.z === "track") {
+    if (p.z === "gate") {
+      // 出校门：第 1 步落在本方起飞点，之后沿外圈继续
+      p = { z: "track", i: STARTS[color] };
+      left--;
+    } else if (p.z === "track") {
       if (p.i === ENTRIES[color]) {
         p = { z: "lane", i: 0 };
         events.push({ t: "lane", color });
@@ -126,16 +130,18 @@ export function coordFor(pos, color) {
   if (pos.z === "track") return TRACK[pos.i] || null;
   if (pos.z === "lane") return LANES[color]?.[pos.i] || null;
   if (pos.z === "base") return BASES[color]?.[pos.i] || null;
+  if (pos.z === "gate") return GATES[color] || null;
   if (pos.z === "home") return CENTER;
   return null;
 }
 
-// 排序进度：已进地道 > 归家道 > 外圈 > 营地
+// 排序进度：已进地道 > 归家道 > 外圈 > 校门口 > 营地
 export function progressOf(piece, color) {
   if (!piece) return -1;
   if (piece.z === "home") return 1000;
   if (piece.z === "lane") return 100 + piece.i;
   if (piece.z === "track") return ((piece.i - STARTS[color] + TRACK.length) % TRACK.length) + 10;
+  if (piece.z === "gate") return 5;
   return 0;
 }
 
@@ -149,6 +155,6 @@ export const HOME_SHOW_TURNS = 1;
 
 export function boardInfo() {
   return { track: TRACK, starts: STARTS, entries: ENTRIES, lanes: LANES, bases: BASES,
-    center: CENTER, truckCells: TRUCK_CELLS, safeCells: SAFE_CELLS, factions: FACTIONS,
+    center: CENTER, truckCells: TRUCK_CELLS, gates: GATES, factions: FACTIONS,
     laneLen: LANE_LEN, homeShowTurns: HOME_SHOW_TURNS };
 }

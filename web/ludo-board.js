@@ -168,12 +168,21 @@ const MiniArcadeLudoBoard = (() => {
     </svg>`;
   }
 
+  // 校门口小标：拱门 + 盾牌，提示"只有本校大运能停在这里"
+  function gateCellSvg() {
+    return `<svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M3.4 18V9.4a6.6 6.6 0 0 1 13.2 0V18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      <path d="M10 7.6l3.6 1.2v2.6c0 1.9-1.5 3.1-3.6 3.6-2.1-.5-3.6-1.7-3.6-3.6V8.8z" fill="currentColor"/>
+    </svg>`;
+  }
+
   function typeOf(data, r, c) {
     const at = (p) => p && p[0] === r && p[1] === c;
     if (at(data.center)) return { type: "center" };
     for (let f = 0; f < 4; f++) {
       if ((data.bases[f] || []).some(at)) return { type: "base", f };
       if ((data.lanes[f] || []).some(at)) return { type: "lane", f };
+      if (at((data.gates || [])[f])) return { type: "gate", f };
     }
     const idx = (data.track || []).findIndex(at);
     if (idx >= 0) return { type: "track", idx };
@@ -238,15 +247,6 @@ const MiniArcadeLudoBoard = (() => {
             d.innerHTML = `<span class="truck-mark">${truckStopSvg(data, t.idx % 4)}</span>`;
             d.title = "大运站台 · 停在这里直达 12 格";
           }
-          // 安全格（起飞点）：任何一方的棋子停在这里都不会被吃
-          if ((data.safeCells || data.starts || []).includes(t.idx)) {
-            d.classList.add("is-safe");
-            d.title = d.title ? `${d.title} · 安全格` : "安全格 · 停在这里不会被吃";
-            const shield = document.createElement("span");
-            shield.className = "safe-mark";
-            shield.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 .8 10.8 2.5v3.9c0 2.6-2 4.4-4.8 5-2.8-.6-4.8-2.4-4.8-5V2.5z" fill="currentColor"/></svg>';
-            d.appendChild(shield);
-          }
           const next = data.track[(t.idx + 1) % data.track.length];
           const ang = Math.atan2(next[0] - r, next[1] - c) * 180 / Math.PI;
           const arrow = document.createElement("span");
@@ -265,6 +265,11 @@ const MiniArcadeLudoBoard = (() => {
         } else if (t.type === "base") {
           d.classList.add("base", "base-" + t.f, "tone-" + t.f);
           d.innerHTML = `<span class="base-pad"></span>`;
+        } else if (t.type === "gate") {
+          // 校门口：营地与本方起飞点之间的专属格，不在外圈上，别人走不到也吃不到
+          d.classList.add("gate", "gate-" + t.f, "tone-" + t.f);
+          d.innerHTML = `<span class="gate-mark">${gateCellSvg()}</span>`;
+          d.title = "校门口 · 只有本校大运能停在这里，别家棋子进不来";
         } else if (t.type === "center") {
           d.classList.add("center");
           d.innerHTML = gateSvg() + `<div class="ludo-home-stage"></div>`;
@@ -283,6 +288,7 @@ const MiniArcadeLudoBoard = (() => {
       if (pos.z === "track") coords = data.track[pos.i];
       else if (pos.z === "lane") coords = data.lanes[faction] && data.lanes[faction][pos.i];
       else if (pos.z === "base") coords = data.bases[faction] && data.bases[faction][pos.i];
+      else if (pos.z === "gate") coords = (data.gates || [])[faction];
       else if (pos.z === "home") coords = data.center;
       return coords ? cells.get(coords[0] + "," + coords[1]) || null : null;
     }

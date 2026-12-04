@@ -349,13 +349,14 @@ export default async function run() {
     && !read("worker/uno-room.js").includes("Math.random")
     && !read("worker/ludo-room.js").includes("% 6")
     && read("worker/index.js").includes("randomInt"));
-  check("起飞点是安全格：不能吃子且前端有盾牌角标",
-    read("worker/ludo-rules.js").includes("SAFE_CELLS") && read("worker/ludo-rules.js").includes("isSafeCell")
-    && read("worker/ludo-room.js").includes("isSafeCell(to.i)")
-    && read("worker/ludo-room.js").includes("落在安全格，逮不住")
-    && read("web/ludo-board.js").includes("is-safe")
-    && read("web/style.css").includes(".safe-mark")
-    && read("web/guide.js").includes("安全格"));
+  check("校门口格：起飞先停在校门口，别人走不到也吃不到",
+    read("worker/ludo-rules.js").includes("GATES") && read("worker/ludo-rules.js").includes('z === "gate"')
+    && read("worker/ludo-room.js").includes('{ z: "gate", i: 0 }')
+    && !read("worker/ludo-room.js").includes("isSafeCell")
+    && !read("worker/ludo-rules.js").includes("SAFE_CELLS")
+    && read("web/ludo-board.js").includes("gate-mark")
+    && read("web/style.css").includes(".ludo-cell.gate")
+    && read("web/guide.js").includes("校门口"));
   check("错过喊 UNO 的窗口会在摸牌/过牌时关闭",
     read("worker/uno-room.js").includes("错过喊 UNO 的窗口随之关闭")
     && read("worker/uno-room.js").includes("错过喊 UNO 的窗口关闭"));

@@ -259,7 +259,7 @@ function ludoAction(ev) {
   if (!ev) return "开局";
   const who = nameOf(ev.seat || ev.by || ev.victim);
   if (ev.t === "roll") return `${who} 掷出 ${ev.value}`;
-  if (ev.t === "takeoff") return `${who} 的大运从校门出发`;
+  if (ev.t === "takeoff") return `${who} 的大运开到校门口`;
   if (ev.t === "move") {
     // 进地道必须看终点：点数超出时 effects 里也会有 home，但棋子其实回弹到了归家道
     const arrived = ev.to && ev.to.z === "home";
@@ -320,6 +320,7 @@ function renderLudo() {
       if (pos.z === "track") coord = ludoBoardInfo.track[pos.i];
       else if (pos.z === "lane") coord = ludoBoardInfo.lanes[faction][pos.i];
       else if (pos.z === "base") coord = ludoBoardInfo.bases[faction][pos.i];
+      else if (pos.z === "gate") coord = (ludoBoardInfo.gates || [])[faction];
       if (!coord) return;
       const key = coord[0] + "," + coord[1];
       const cell = cells.get(key);

@@ -4,7 +4,7 @@
 import { RoomCore } from "./room-core.js";
 import {
   TRACK, STARTS, ENTRIES, LANES, BASES, CENTER, TRUCK_CELLS, FACTIONS,
-  stepPiece, coordFor, sameCell, clonePos, progressOf, boardInfo, isSafeCell
+  stepPiece, coordFor, sameCell, clonePos, progressOf, boardInfo
 } from "./ludo-rules.js";
 import {
   ludoDeltas, gamesPlayed, clampRating, BASE_RATING,
@@ -306,7 +306,8 @@ export class LudoRoom extends RoomCore {
     const pieces = state.pieces[String(seat)];
     const from = clonePos(pieces[idx]);
     const walked = from.z === "base" ? null : stepPiece(from, faction, state.dice);
-    const to = walked ? walked.pos : { z: "track", i: STARTS[faction] };
+    // 掷 6 出动：先停在校门口（不在外圈航路上，谁也吃不到），下一次掷骰才上路
+    const to = walked ? walked.pos : { z: "gate", i: 0 };
     const effects = walked ? walked.events : [{ t: "takeoff", seat, faction }];
 
     pieces[idx] = to;
@@ -317,16 +318,13 @@ export class LudoRoom extends RoomCore {
     this.broadcast({ type: "moved", seat, piece: idx, from, to, steps: state.dice, effects });
 
     // 吃子：踩到对方大运，对方回营，己方再来一次
-    // 起飞点是安全格：刚出动的大运停在那里不会被吃，谁也逮不住谁
+    // 校门口不在外圈上，停在那里的大运天然吃不到
     let captured = false;
-    let shielded = 0;
     if (to.z === "track") {
-      const safe = isSafeCell(to.i);
       for (const other of this.seatedSeats(state)) {
         if (other === seat) continue;
         (state.pieces[String(other)] || []).forEach((op, oi) => {
           if (!op || op.z !== "track" || op.i !== to.i) return;
-          if (safe) { shielded++; return; }
           state.pieces[String(other)][oi] = { z: "base", i: oi };
           captured = true;
           this.recordEvent(state, { t: "capture", by: seat, victim: other, piece: oi, at: to.i });
@@ -349,7 +347,6 @@ export class LudoRoom extends RoomCore {
     const bits = [];
     if (to.z === "home") bits.push(`大运进地道（${homeCount}/${pieces.length}）`);
     if (captured) bits.push("逮住对手");
-    if (shielded) bits.push("落在安全格，逮不住");
     if (state.sixStreak > 0) bits.push("掷出 6");
     state.lastAction = bits.length
       ? `${this.seatName(state, seat)} ${bits.join("，")}${captured || state.sixStreak > 0 ? "，再来一次" : ""}`
@@ -600,7 +597,7 @@ export class LudoRoom extends RoomCore {
     const pieces = state.pieces[String(seat)] || [];
     const from = clonePos(pieces[idx]);
     const walked = from.z === "base" ? null : stepPiece(from, faction, state.dice);
-    const to = walked ? walked.pos : { z: "track", i: STARTS[faction] };
+    const to = walked ? walked.pos : { z: "gate", i: 0 };
     const events = walked ? walked.events : [{ t: "takeoff" }];
     // 吃子价值按被吃棋子的进度算；风险按"对手掷出确切点数的概率"算（每个点数 1/6）
     let capture = 0, captureValue = 0, risk = 0, threatValue = 0;
@@ -608,7 +605,6 @@ export class LudoRoom extends RoomCore {
       for (const other of this.seatedSeats(state)) {
         if (other === seat) continue;
         const of = state.factions[String(other)];
-        let baseThreat = false;
         for (const op of state.pieces[String(other)] || []) {
           if (!op) continue;
           if (op.z === "track") {
@@ -620,12 +616,12 @@ export class LudoRoom extends RoomCore {
             if (dist >= 1 && dist <= 6) risk += 1 / 6;
             const ahead = (op.i - to.i + 52) % 52;
             if (ahead >= 1 && ahead <= 6) threatValue += progressOf(op, of) / 6;
-          } else if (op.z === "base" && to.i === STARTS[of]) {
-            // 对手在营地，掷 6 起飞正好踩到你的落点；同一对手最多算一次
-            baseThreat = true;
+          } else if (op.z === "gate") {
+            // 对手停在校门口：任意点数都能上路，落点覆盖它的起飞点起 6 格
+            const dist = (to.i - STARTS[of] + 52) % 52;
+            if (dist >= 0 && dist <= 5) risk += 1 / 6;
           }
         }
-        if (baseThreat) risk += 1 / 6;
       }
       if (risk > 1) risk = 1;
     }

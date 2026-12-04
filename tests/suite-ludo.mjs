@@ -1,6 +1,6 @@
 // 老北京飞行棋：规则单测 + 真实房间联机冒烟
 import {
-  TRACK, STARTS, ENTRIES, LANES, BASES, TRUCK_CELLS, FACTIONS, SAFE_CELLS, isSafeCell,
+  TRACK, STARTS, ENTRIES, LANES, BASES, TRUCK_CELLS, FACTIONS, GATES,
   cellColor, stepPiece, coordFor, progressOf, boardInfo
 } from "../worker/ludo-rules.js";
 import { ludoDeltas } from "../worker/rating.js";
@@ -39,11 +39,28 @@ export default async function run() {
   check("大运站台为本校颜色且不重复",
     TRUCK_CELLS.length === 4 && TRUCK_CELLS.every((s, c) => cellColor(s) === c)
     && new Set(TRUCK_CELLS).size === 4, TRUCK_CELLS.join(","));
-  check("起飞点是安全格且随棋盘规则下发",
-    SAFE_CELLS.length === 4 && STARTS.every((s) => SAFE_CELLS.includes(s))
-    && isSafeCell(0) && isSafeCell(13) && !isSafeCell(1) && !isSafeCell(TRUCK_CELLS[0])
-    && (info.safeCells || []).join(",") === SAFE_CELLS.join(","),
-    SAFE_CELLS.join(","));
+  const keyOf = (p) => p.join(",");
+  const trackSet = new Set(TRACK.map(keyOf));
+  const laneSet = new Set(LANES.flat().map(keyOf));
+  const baseSet = new Set(BASES.flat().map(keyOf));
+  check("校门口各占一格：不在外圈/归家道/营地，且紧邻本方起飞点",
+    GATES.length === 4 && new Set(GATES.map(keyOf)).size === 4
+    && GATES.every((g, c) => !trackSet.has(keyOf(g)) && !laneSet.has(keyOf(g)) && !baseSet.has(keyOf(g))
+      && Math.abs(g[0] - TRACK[STARTS[c]][0]) + Math.abs(g[1] - TRACK[STARTS[c]][1]) === 1)
+    && (info.gates || []).join("|") === GATES.join("|"),
+    GATES.map(keyOf).join(" | "));
+
+  const gateOut = stepPiece({ z: "gate", i: 0 }, 0, 1);
+  check("校门口出动：第 1 步落在本方起飞点（同色再跳 4 格）",
+    gateOut.pos.z === "track" && gateOut.pos.i === STARTS[0] + 4
+    && gateOut.events.some((e) => e.t === "jump"), JSON.stringify(gateOut.pos));
+  const gateFar = stepPiece({ z: "gate", i: 0 }, 2, 3);
+  check("校门口出动后按点数沿外圈前进",
+    gateFar.pos.z === "track" && gateFar.pos.i === STARTS[2] + 2, JSON.stringify(gateFar.pos));
+  check("校门口坐标按阵营下发",
+    coordFor({ z: "gate", i: 0 }, 1).join(",") === GATES[1].join(",")
+    && coordFor({ z: "gate", i: 0 }, 3).join(",") === GATES[3].join(","),
+    GATES.map(keyOf).join(" | "));
 
   const hop = stepPiece({ z: "track", i: 3 }, 0, 1);
   check("落在同色格跳 4 格", hop.events.some((e) => e.t === "jump") && hop.pos.i === 8,
@@ -62,10 +79,11 @@ export default async function run() {
   const bounce = stepPiece({ z: "lane", i: 3 }, 0, 5);
   check("超过地道点数会回弹", bounce.pos.z === "lane" && bounce.events.some((e) => e.t === "bounce"),
     JSON.stringify(bounce.pos));
-  check("进度排序：地道 > 归家道 > 外圈 > 营地",
+  check("进度排序：地道 > 归家道 > 外圈 > 校门口 > 营地",
     progressOf({ z: "home" }, 0) > progressOf({ z: "lane", i: 4 }, 0)
     && progressOf({ z: "lane", i: 0 }, 0) > progressOf({ z: "track", i: 20 }, 0)
-    && progressOf({ z: "track", i: 20 }, 0) > progressOf({ z: "base", i: 0 }, 0));
+    && progressOf({ z: "track", i: 20 }, 0) > progressOf({ z: "gate", i: 0 }, 0)
+    && progressOf({ z: "gate", i: 0 }, 0) > progressOf({ z: "base", i: 0 }, 0));
 
   for (const n of [2, 3, 4]) {
     const ranks = Array.from({ length: n }, (_, i) => i + 1);
@@ -144,9 +162,9 @@ export default async function run() {
       else send(ws, { type: "pass" });
     }
     await wait(55);
-    tookOff = (last(a, "state")?.pieces?.["1"] || []).some((p) => p.z === "track");
+    tookOff = (last(a, "state")?.pieces?.["1"] || []).some((p) => p.z === "gate" || p.z === "track");
   }
-  check("掷 6 后大运从校门出发", tookOff,
+  check("掷 6 后大运开出校门", tookOff,
     JSON.stringify((last(a, "state")?.pieces?.["1"] || []).map((p) => p.z)));
   check("掷骰结果由服务端广播", !!last(a, "rolled") && last(a, "rolled").value >= 1
     && last(a, "rolled").value <= 6);

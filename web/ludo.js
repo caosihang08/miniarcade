@@ -221,13 +221,16 @@ function renderPieces() {
       const n = occupied.get(key) || 0;
       occupied.set(key, n + 1);
       const wrap = document.createElement("div");
-      wrap.className = "ludo-piece tone-" + faction + (pos.z === "base" ? " is-idle" : "");
+      const waiting = pos.z === "base" || pos.z === "gate";
+      wrap.className = "ludo-piece tone-" + faction + (waiting ? " is-idle" : "");
       wrap.style.setProperty("--stack", String(n));
       wrap.dataset.seat = String(seat);
       wrap.dataset.piece = String(idx);
       wrap.innerHTML = personSvg(faction, idx, pos.z === "base" ? 29 : 27,
-        pos.z === "base" ? "idle" : "march");
-      wrap.title = pieceLabel(seat, idx) + (pos.z === "base" ? " · 校门待发，掷 6 出发" : "");
+        waiting ? "idle" : "march");
+      wrap.title = pieceLabel(seat, idx)
+        + (pos.z === "base" ? " · 校门待发，掷 6 出发"
+          : pos.z === "gate" ? " · 停在校门口，掷任意点数上路" : "");
       if (mySeat === seat && phase === "playing" && dice) wrap.classList.add("movable");
       wrap.addEventListener("click", () => onPieceClick(idx));
       cell.appendChild(wrap);
@@ -639,7 +642,10 @@ function renderFleet() {
     const label = document.createElement("span");
     label.textContent = ["大一", "大二", "大三", "大四"][idx];
     const state = document.createElement("b");
-    state.textContent = !pos || pos.z === "base" ? "校门待发" : pos.z === "home" ? "已进地道" : pos.z === "lane" ? `归家道 ${pos.i + 1}/5` : `环路 ${pos.i + 1}/52`;
+    state.textContent = !pos || pos.z === "base" ? "校门待发"
+      : pos.z === "gate" ? "校门口待发"
+      : pos.z === "home" ? "已进地道"
+      : pos.z === "lane" ? `归家道 ${pos.i + 1}/5` : `环路 ${pos.i + 1}/52`;
     row.append(icon, label, state);
     myFleetEl.appendChild(row);
   });
