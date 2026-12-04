@@ -243,50 +243,67 @@ export class GameRoom extends RoomCore {
 
   // ===== 人机落子：与真人走同一套落盘/广播，但跳过 ws 身份校验 =====
   scheduleBotMove() {
-    this.bot.schedule(async () => {
-      const state = await this.getState();
-      if (state.phase !== PHASE.PLAYING || !isBot(state, state.currentPlayer)) return;
-      const seat = state.currentPlayer;
-      const step = ai().gomokuMove(state.board, seat, state.bots[String(seat)].level);
-      const other = seat === 1 ? 2 : 1;
-      // 棋盘已满（AI 返回 null）或落点非法：按平局收场，避免覆盖已有棋子把对局卡死
-      const illegal = !step
-        || !Number.isInteger(step.row) || !Number.isInteger(step.col)
-        || step.row < 0 || step.row >= SIZE || step.col < 0 || step.col >= SIZE
-        || state.board[step.row][step.col] !== 0;
-      if (illegal || state.moveCount >= SIZE * SIZE) {
-        state.winner = 3; state.winLine = []; state.resultReason = "draw";
-        state.phase = PHASE.FINISHED; state.turnStartedAt = 0;
-        await this.setState(state);
-        this.broadcast({ type: "result", winner: 3, winLine: [], reason: "draw" });
-        this.broadcast({ type: "system", text: "棋盘已满，本局平局" });
-        await this.recordResult(state, 0, 1, "draw");
-        return;
-      }
-      this.accrue(state, seat);
-      state.board[step.row][step.col] = seat;
-      state.moveCount = (state.moveCount || 0) + 1;
-      state.history.push({ row: step.row, col: step.col, player: seat });
-      state.lastMove = { row: step.row, col: step.col };
-      const line = checkWinner(state.board, step.row, step.col, seat);
-      if (line) {
-        state.winner = seat; state.winLine = line; state.resultReason = "five";
-        state.phase = PHASE.FINISHED; state.turnStartedAt = 0;
-        await this.setState(state);
-        this.broadcast({ type: "move", row: step.row, col: step.col, player: seat,
-          board: state.board, currentPlayer: seat, elapsed: state.elapsed,
-          turnStartedAt: 0, serverNow: Date.now() });
-        this.broadcast({ type: "result", winner: seat, winLine: line, reason: "five" });
-        this.broadcast({ type: "system", text: `电脑：${state.bots[String(seat)].name} 获胜！` });
-        await this.recordResult(state, seat, 0, "five");
-        return;
-      }
-      state.currentPlayer = other;
+    this.bot.schedule(360);
+  }
+
+  // alarm 到点：重新读状态确认轮到电脑再落子（DO 休眠后到点仍会触发）
+  async runBotMove() {
+    const state = await this.getState();
+    if (state.phase !== PHASE.PLAYING || !isBot(state, state.currentPlayer)) return;
+    const seat = state.currentPlayer;
+    const step = ai().gomokuMove(state.board, seat, state.bots[String(seat)].level);
+    const other = seat === 1 ? 2 : 1;
+    // 棋盘已满（AI 返回 null）或落点非法：按平局收场，避免覆盖已有棋子把对局卡死
+    const illegal = !step
+      || !Number.isInteger(step.row) || !Number.isInteger(step.col)
+      || step.row < 0 || step.row >= SIZE || step.col < 0 || step.col >= SIZE
+      || state.board[step.row][step.col] !== 0;
+    if (illegal || state.moveCount >= SIZE * SIZE) {
+      state.winner = 3; state.winLine = []; state.resultReason = "draw";
+      state.phase = PHASE.FINISHED; state.turnStartedAt = 0;
+      await this.setState(state);
+      this.broadcast({ type: "result", winner: 3, winLine: [], reason: "draw" });
+      this.broadcast({ type: "system", text: "棋盘已满，本局平局" });
+      await this.recordResult(state, 0, 1, "draw");
+      return;
+    }
+    this.accrue(state, seat);
+    state.board[step.row][step.col] = seat;
+    state.moveCount = (state.moveCount || 0) + 1;
+    state.history.push({ row: step.row, col: step.col, player: seat });
+    state.lastMove = { row: step.row, col: step.col };
+    const line = checkWinner(state.board, step.row, step.col, seat);
+    if (line) {
+      state.winner = seat; state.winLine = line; state.resultReason = "five";
+      state.phase = PHASE.FINISHED; state.turnStartedAt = 0;
       await this.setState(state);
       this.broadcast({ type: "move", row: step.row, col: step.col, player: seat,
-        board: state.board, currentPlayer: other, elapsed: state.elapsed,
-        turnStartedAt: state.turnStartedAt, serverNow: Date.now() });
-    }, 360);
+        board: state.board, currentPlayer: seat, elapsed: state.elapsed,
+        turnStartedAt: 0, serverNow: Date.now() });
+      this.broadcast({ type: "result", winner: seat, winLine: line, reason: "five" });
+      this.broadcast({ type: "system", text: `电脑：${state.bots[String(seat)].name} 获胜！` });
+      await this.recordResult(state, seat, 0, "five");
+      return;
+    }
+    state.currentPlayer = other;
+    await this.setState(state);
+    this.broadcast({ type: "move", row: step.row, col: step.col, player: seat,
+      board: state.board, currentPlayer: other, elapsed: state.elapsed,
+      turnStartedAt: state.turnStartedAt, serverNow: Date.now() });
+  }
+
+  async onTimer(t) {
+    if (t.kind === "bot") return this.runBotMove();
+    if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+  }
+
+  // 电脑替对手同意重开：到点重新确认邀请还在
+  async autoAgreeRematch(p) {
+    if (!p) return;
+    const st = await this.getState();
+    if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== p.player) return;
+    await this.applyRestart(st);
+    if (p.botSeat) botRematchLine(this, st, p.botSeat);
   }
 
   // ===== 重开：需双方同意 =====
@@ -309,12 +326,7 @@ export class GameRoom extends RoomCore {
         bot: true,
         text: `${name} 邀请再来一局`
       });
-      setTimeout(async () => {
-        const st = await this.getState();
-        if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== player) return;
-        await this.applyRestart(st);
-        if (botSeat) botRematchLine(this, st, botSeat);
-      }, 750);
+      await this.queueTimer("rematch", Date.now() + 750, { player, pid, botSeat });
       return;
     }
 

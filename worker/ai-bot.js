@@ -84,28 +84,20 @@ export function isBotPid(pid) {
   return String(pid || "").startsWith(BOT_PREFIX);
 }
 
-// 统一的 bot 调度器：避免重复 setTimeout，DO 休眠后也不会连续排两个
+// 统一的 bot 调度器：走 DO 的 alarm 队列，DO 休眠后到点仍会触发。
+// （setTimeout 在 hibernation WebSocket 的 DO 里会被丢弃，bot 会因此停摆）
 export class BotScheduler {
   constructor(doInstance) {
     this.do = doInstance;
-    this.timer = null;
-    this.serial = 0;
   }
 
-  // fn 必须返回一个 Promise；执行完如果还想继续（例如飞行棋掷出 6），再次调用 schedule
-  schedule(fn, delay = 320) {
-    if (this.timer) return;
-    const serial = ++this.serial;
-    this.timer = setTimeout(async () => {
-      this.timer = null;
-      if (serial !== this.serial) return;
-      try { await fn(); } catch (e) { /* bot 不能让房间崩溃 */ }
-    }, delay);
+  // 排一次"到点让电脑行动"；同类只保留最早的排程，到点由房间的 onTimer 重新读状态再决定
+  schedule(delay = 320) {
+    return this.do.queueTimer("bot", Date.now() + delay).catch(() => { /* 排不上就等下一次消息 */ });
   }
 
   clear() {
-    this.serial++;
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    return this.do.cancelTimer("bot").catch(() => { /* 同上 */ });
   }
 }
 

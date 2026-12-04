@@ -160,15 +160,7 @@ export class UnoRoom extends RoomCore {
 
     if (othersAllBots(state, a.player)) {
       const botSeat = firstBotSeat(state, a.player);
-      setTimeout(async () => {
-        const st = await this.getState();
-        if (st.phase !== PHASE.FINISHED || st.rematchBy !== a.player) return;
-        // 发起者可能已经离席：人数不足就不能开局（否则会出现 0/1 人局）
-        if (!this.isSeatOwner(st, a.player, a.pid)) return;
-        if (this.seatedSeats(st).length < 2) return;
-        await this.beginGame(st);
-        if (botSeat) botRematchLine(this, st, botSeat);
-      }, 750);
+      await this.queueTimer("rematch", Date.now() + 750, { a, botSeat });
     }
   }
 
@@ -552,19 +544,9 @@ export class UnoRoom extends RoomCore {
       // 结算异常时排一次 alarm 重试：alarm 会检查"已结束但结算表还没落盘"并补做，
       // 避免房间永久卡在 finished（DO 休眠后 setTimeout 不可靠，所以用 alarm）
       this._settling = false;
-      try { await this.armAlarmAt(Date.now() + 3000); } catch (e2) { /* 排不上就等下一条消息 */ }
+      try { await this.queueTimer("settle", Date.now() + 3000); } catch (e2) { /* 排不上就等下一条消息 */ }
       throw e;
     }
-  }
-
-  // alarm 钩子：finishGame 抛异常后房间会停在 finished 且没有结算表，这里补做一次。
-  // 只在 settledAt 还没写时重试，说明上一次失败在写结算表之前，recordResult 没执行过，不会重复写战绩。
-  async onAlarm(state) {
-    if (state.phase !== PHASE.FINISHED || state.settledAt) return false;
-    const winner = Number(state.winner || 0);
-    if (!winner) return false;
-    try { await this.finishGame(state, winner); } catch (e) { /* 仍然失败就等下一次 alarm */ }
-    return true;
   }
 
   // 汇总当局表现 → 名次 → 积分变动，产出可展示的结算表
@@ -927,14 +909,45 @@ export class UnoRoom extends RoomCore {
   // 每个人的手牌不同：分别下发
   // ===== 人机：bot 用与真人相同的规则效果，只是跳过 ws 身份校验 =====
   kickBot() {
-    this.bot.schedule(async () => {
-      const state = await this.getState();
-      if (state.phase !== PHASE.PLAYING || !isBot(state, state.turn)) return;
-      await this.botTurn(state);
-      // 摸到可出的牌时 bot 仍是当前回合，下一拍继续决策；轮到真人就停
-      const after = await this.getState();
-      if (after.phase === PHASE.PLAYING && isBot(after, after.turn)) this.kickBot();
-    }, 420);
+    this.bot.schedule(420);
+  }
+
+  // alarm 到点：重新读状态确认轮到电脑再行动（DO 休眠后到点仍会触发）
+  async runBotTurn() {
+    const state = await this.getState();
+    if (state.phase !== PHASE.PLAYING || !isBot(state, state.turn)) return;
+    await this.botTurn(state);
+    // 摸到可出的牌时 bot 仍是当前回合，下一拍继续决策；轮到真人就停
+    const after = await this.getState();
+    if (after.phase === PHASE.PLAYING && isBot(after, after.turn)) this.kickBot();
+  }
+
+  async onTimer(t) {
+    if (t.kind === "bot") return this.runBotTurn();
+    if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+    if (t.kind === "settle") return this.retrySettle();
+  }
+
+  // 电脑替对手同意重开：到点重新确认邀请还在、发起者还在座位上
+  async autoAgreeRematch(p) {
+    if (!p || !p.a) return;
+    const st = await this.getState();
+    if (st.phase !== PHASE.FINISHED || st.rematchBy !== p.a.player) return;
+    // 发起者可能已经离席：人数不足就不能开局（否则会出现 0/1 人局）
+    if (!this.isSeatOwner(st, p.a.player, p.a.pid)) return;
+    if (this.seatedSeats(st).length < 2) return;
+    await this.beginGame(st);
+    if (p.botSeat) botRematchLine(this, st, p.botSeat);
+  }
+
+  // 结算重试：finishGame 抛异常后房间会停在 finished 且没有结算表，这里补做一次。
+  // 只在 settledAt 还没写时重试，说明上一次失败在写结算表之前，recordResult 没执行过，不会重复写战绩。
+  async retrySettle() {
+    const state = await this.getState();
+    if (state.phase !== PHASE.FINISHED || state.settledAt) return;
+    const winner = Number(state.winner || 0);
+    if (!winner) return;
+    await this.finishGame(state, winner);
   }
 
   // 只用公开信息给 bot 记牌：弃牌堆 + 历史出牌 + 摸牌次数

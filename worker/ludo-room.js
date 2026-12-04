@@ -204,15 +204,7 @@ export class LudoRoom extends RoomCore {
 
     if (othersAllBots(state, a.player)) {
       const botSeat = firstBotSeat(state, a.player);
-      setTimeout(async () => {
-        const st = await this.getState();
-        if (st.phase !== PHASE.FINISHED || st.rematchBy !== a.player) return;
-        // 发起者可能已经离席：人数不足就不能开局（否则会出现 0/1 人局）
-        if (!this.isSeatOwner(st, a.player, a.pid)) return;
-        if (this.seatedSeats(st).length < 2) return;
-        await this.beginGame(st, a);
-        if (botSeat) botRematchLine(this, st, botSeat);
-      }, 750);
+      await this.queueTimer("rematch", Date.now() + 750, { a, botSeat });
     }
   }
 
@@ -582,14 +574,34 @@ export class LudoRoom extends RoomCore {
 
   // ===== 人机：骰子仍由服务端生成，bot 只选棋子 =====
   kickBot() {
-    this.bot.schedule(async () => {
-      const state = await this.getState();
-      if (state.phase !== PHASE.PLAYING || !isBot(state, state.turn)) return;
-      await this.botTurn(state);
-      const after = await this.getState();
-      // 掷 6 / 吃子会保留回合，继续让 bot 走；轮到真人就停
-      if (after.phase === PHASE.PLAYING && isBot(after, after.turn)) this.kickBot();
-    }, 380);
+    this.bot.schedule(380);
+  }
+
+  // alarm 到点：重新读状态确认轮到电脑再行动（DO 休眠后到点仍会触发）
+  async runBotTurn() {
+    const state = await this.getState();
+    if (state.phase !== PHASE.PLAYING || !isBot(state, state.turn)) return;
+    await this.botTurn(state);
+    const after = await this.getState();
+    // 掷 6 / 吃子会保留回合，继续让 bot 走；轮到真人就停
+    if (after.phase === PHASE.PLAYING && isBot(after, after.turn)) this.kickBot();
+  }
+
+  async onTimer(t) {
+    if (t.kind === "bot") return this.runBotTurn();
+    if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+  }
+
+  // 电脑替对手同意重开：到点重新确认邀请还在、发起者还在座位上
+  async autoAgreeRematch(p) {
+    if (!p || !p.a) return;
+    const st = await this.getState();
+    if (st.phase !== PHASE.FINISHED || st.rematchBy !== p.a.player) return;
+    // 发起者可能已经离席：人数不足就不能开局（否则会出现 0/1 人局）
+    if (!this.isSeatOwner(st, p.a.player, p.a.pid)) return;
+    if (this.seatedSeats(st).length < 2) return;
+    await this.beginGame(st, p.a);
+    if (p.botSeat) botRematchLine(this, st, p.botSeat);
   }
 
   moveSummary(state, seat, idx) {

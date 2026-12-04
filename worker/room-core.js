@@ -469,15 +469,61 @@ export class RoomCore extends DurableObject {
     if (cur == null || t < cur) await this.ctx.storage.setAlarm(t);
   }
 
-  async alarm() {
-    let state = await this.getState();
+  // ===== 持久化定时器（alarm 驱动）=====
+  // setTimeout 在 DO 休眠后会被丢弃（四个 DO 都用了 hibernation WebSocket，
+  // 玩家在线时也可能休眠），所以待触发的定时器放在 storage 里，由 alarm 统一触发。
+  // 同类定时器只保留最早的一个：到点时子类重新读状态确认再动手，不会重复执行。
+  async queueTimer(kind, at, payload = null) {
+    const list = (await this.ctx.storage.get("timers")) || [];
+    const cur = list.find((t) => t.kind === kind);
+    if (cur && cur.at <= at) return;
+    const kept = list.filter((t) => t.kind !== kind);
+    kept.push({ kind, at, payload });
+    await this.ctx.storage.put("timers", kept);
+    await this.armAlarmAt(Math.min(...kept.map((t) => t.at)));
+  }
 
-    // 子类可在这里补做被中断的收尾（例如结算重试）；返回 true 表示状态已变，需要重新读取
-    if (typeof this.onAlarm === "function" && await this.onAlarm(state)) {
-      state = await this.getState();
+  async cancelTimer(kind) {
+    const list = (await this.ctx.storage.get("timers")) || [];
+    const kept = list.filter((t) => t.kind !== kind);
+    if (kept.length !== list.length) await this.ctx.storage.put("timers", kept);
+  }
+
+  async takeDueTimers(now = Date.now()) {
+    const list = (await this.ctx.storage.get("timers")) || [];
+    const due = list.filter((t) => t.at <= now);
+    if (!due.length) return [];
+    await this.ctx.storage.put("timers", list.filter((t) => t.at > now));
+    return due;
+  }
+
+  async nextTimerAt() {
+    const list = (await this.ctx.storage.get("timers")) || [];
+    return list.length ? Math.min(...list.map((t) => t.at)) : null;
+  }
+
+  // 子类按需覆盖：处理到点的定时器（人机落子、自动同意重开、结算重试）
+  async onTimer() { /* 默认什么都不做 */ }
+
+  async alarm() {
+    // 1) 先触发到点的定时器
+    for (const t of await this.takeDueTimers()) {
+      try { await this.onTimer(t); } catch (e) { /* 定时任务不能让房间崩溃 */ }
     }
 
-    // 关键：alarm 除了回收房间，还必须清理过期座位，
+    // 2) 再做座位过期与房间号回收
+    await this.reclaim();
+
+    // 3) 还有定时器在排队：把 alarm 排到最早那个（回收检查已经排过，armAlarmAt 不会把它推后）
+    const nextAt = await this.nextTimerAt();
+    if (nextAt != null) await this.armAlarmAt(nextAt);
+  }
+
+  // 原 alarm 主体：清理过期座位 + 决定是否回收房间号
+  async reclaim() {
+    const state = await this.getState();
+
+    // 关键：除了回收房间，还必须清理过期座位，
     // 否则"对手掉线、自己留在房间"的人会永远卡在等待
     const { removed, aborted } = this.expireSeats(state);
     if (removed) {

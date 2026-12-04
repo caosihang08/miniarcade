@@ -189,7 +189,13 @@ export default async function run() {
   await wait(800);
   check("终局后可以直接开下一局（3 人）", last(a, "state")?.phase === "playing",
     last(a, "state")?.phase);
-  const actions3 = await playToEnd([{ seat: 1, ws: a }, { seat: 2, ws: b }, { seat: 3, ws: c }]);
+  // 先让当前回合主动摸一张（规则允许主动摸牌），这样回放里确定有一条 draw 事件，
+  // 不依赖发牌运气——之前这条断言会因为"整局都摸得到可出的牌"偶发失败
+  const conns3 = [{ seat: 1, ws: a }, { seat: 2, ws: b }, { seat: 3, ws: c }];
+  const firstTurn = last(a, "state")?.turn;
+  const firstWs = conns3.find((x) => x.seat === firstTurn)?.ws;
+  if (firstWs) { firstWs.send(JSON.stringify({ type: "draw" })); await wait(300); }
+  const actions3 = await playToEnd(conns3);
   check("3 人局能跑完", last(a, "state")?.phase === "finished", `步数=${actions3}`);
 
   const fin3 = last(a, "finished");

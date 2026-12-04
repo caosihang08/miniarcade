@@ -236,26 +236,43 @@ export class GoRoom extends RoomCore {
 
   // ===== 人机：与真人走同一套落盘 / 广播，只是跳过身份校验 =====
   scheduleBotMove() {
-    this.bot.schedule(async () => {
-      const state = await this.getState();
-      if (state.phase !== PHASE.PLAYING || !isBot(state, state.go.current)) return;
-      const seat = state.go.current;
-      const level = state.bots[String(seat)].level;
-      const mv = Go.aiMove(state.go, level, { seed: Date.now() });
-      this.accrue(state, seat);
-      if (mv && !mv.pass && Number.isInteger(mv.row) && Number.isInteger(mv.col)) {
-        const res = Go.play(state.go, mv.row, mv.col);
-        if (res.ok) {
-          await this.afterAction(state, seat, {
-            kind: "move", row: mv.row, col: mv.col, captured: res.captured, ko: res.ko
-          });
-          return;
-        }
+    this.bot.schedule(420);
+  }
+
+  // alarm 到点：重新读状态确认轮到电脑再落子（DO 休眠后到点仍会触发）
+  async runBotMove() {
+    const state = await this.getState();
+    if (state.phase !== PHASE.PLAYING || !isBot(state, state.go.current)) return;
+    const seat = state.go.current;
+    const level = state.bots[String(seat)].level;
+    const mv = Go.aiMove(state.go, level, { seed: Date.now() });
+    this.accrue(state, seat);
+    if (mv && !mv.pass && Number.isInteger(mv.row) && Number.isInteger(mv.col)) {
+      const res = Go.play(state.go, mv.row, mv.col);
+      if (res.ok) {
+        await this.afterAction(state, seat, {
+          kind: "move", row: mv.row, col: mv.col, captured: res.captured, ko: res.ko
+        });
+        return;
       }
-      // 电脑选择虚手（或给出非法着法的兜底）：按虚手处理，绝不卡死对局
-      Go.pass(state.go);
-      await this.afterAction(state, seat, { kind: "pass" });
-    }, 420);
+    }
+    // 电脑选择虚手（或给出非法着法的兜底）：按虚手处理，绝不卡死对局
+    Go.pass(state.go);
+    await this.afterAction(state, seat, { kind: "pass" });
+  }
+
+  async onTimer(t) {
+    if (t.kind === "bot") return this.runBotMove();
+    if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+  }
+
+  // 电脑替对手同意重开：到点重新确认邀请还在
+  async autoAgreeRematch(p) {
+    if (!p) return;
+    const st = await this.getState();
+    if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== p.player) return;
+    await this.applyRestart(st);
+    if (p.botSeat) botRematchLine(this, st, p.botSeat);
   }
 
   // ===== 重开：需双方同意 =====
@@ -274,12 +291,7 @@ export class GoRoom extends RoomCore {
         type: "restartRequested", by: player, byName: name, bot: true,
         text: `${name} 邀请再来一局`
       });
-      setTimeout(async () => {
-        const st = await this.getState();
-        if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== player) return;
-        await this.applyRestart(st);
-        if (botSeat) botRematchLine(this, st, botSeat);
-      }, 750);
+      await this.queueTimer("rematch", Date.now() + 750, { player, pid, botSeat });
       return;
     }
 
