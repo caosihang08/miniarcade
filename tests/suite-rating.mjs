@@ -1,9 +1,9 @@
 // 积分规则单元测试：不依赖服务器，直接验证算法
+import fs from "node:fs";
 import { check } from "./lib.mjs";
 import {
   gomokuDeltas, unoDeltas, unoStandings, unoCardPoints,
-  kFactor, clampRating, botVirtualRating, botGameFactor, settleWithBots,
-  capBotGain, dayKey
+  kFactor, clampRating, botVirtualRating, botGameFactor, settleWithBots
 } from "../worker/rating.js";
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
@@ -162,23 +162,11 @@ export default async function run() {
   const pure = settleWithBots([18, -18], [false, false], 2, 2);
   check("纯真人对局折算后不变", pure.applied[0] === 18 && pure.applied[1] === -18, pure.applied.join(","));
 
-  // ===== 每日人机加分上限 =====
-  const day = dayKey(1796314189543);
-  check("日期键按北京时间切日", /^\d{4}-\d{2}-\d{2}$/.test(day), day);
-  const first = capBotGain(13, day, "", 0);
-  check("第一局人机加分正常入账", first.delta === 13 && first.gain === 13 && !first.capped,
-    JSON.stringify(first));
-  const second = capBotGain(13, day, day, 13);
-  check("同一天第二局被上限截断",
-    second.delta === 11 && second.gain === 24 && second.capped, JSON.stringify(second));
-  const third = capBotGain(13, day, day, 24);
-  check("达到上限后不再加分", third.delta === 0 && third.gain === 24 && third.capped,
-    JSON.stringify(third));
-  const nextDay = capBotGain(13, dayKey(1796400589543), day, 24);
-  check("跨天额度重置", nextDay.delta === 13 && nextDay.gain === 13 && !nextDay.capped,
-    JSON.stringify(nextDay));
-  const loss = capBotGain(-13, day, day, 24);
-  check("输给电脑照常扣分、不占额度", loss.delta === -13 && loss.gain === 24, JSON.stringify(loss));
+  // ===== 铁律：人机对局不计分、不落库 =====
+  const ratingSrc = fs.readFileSync(new URL("../worker/rating.js", import.meta.url), "utf8");
+  check("已移除每日人机加分上限（人机对局整体不计分）",
+    !ratingSrc.includes("capBotGain") && !ratingSrc.includes("BOT_DAILY_GAIN_CAP")
+    && !ratingSrc.includes("dayKey"));
 
   // 随机不变量：零和、冠军最多、末位最少、全为整数
   let bad = 0;

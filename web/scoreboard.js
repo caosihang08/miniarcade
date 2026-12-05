@@ -42,7 +42,8 @@ const MiniArcadeScoreboard = {
     if (summaryEl) {
       const winner = rows.find((r) => r.rank === 1);
       summaryEl.textContent = `${opts.title || "本局"} · ${rows.length} 人局 · 冠军 ${winner ? winner.name : "—"}`
-        + (mine ? ` · 你第 ${mine.rank} 名 · 积分 ${MiniArcadeScoreboard.signed(mine.delta)}` : "");
+        + (mine ? ` · 你第 ${mine.rank} 名 · `
+          + (mine.unrated ? "人机局不计分" : `积分 ${MiniArcadeScoreboard.signed(mine.delta)}`) : "");
     }
 
     for (const r of rows) {
@@ -82,20 +83,16 @@ const MiniArcadeScoreboard = {
       deltaBox.className = "score-delta";
       const delta = document.createElement("b");
       const d = Number(r.delta) || 0;
+      // 人机局里的真人：这一局不计分、不写战绩、不进排行榜
+      const unrated = !!r.unrated;
       delta.className = d >= 0 ? "score-plus" : "score-minus";
-      delta.textContent = MiniArcadeScoreboard.signed(d);
+      delta.textContent = unrated ? "—" : MiniArcadeScoreboard.signed(d);
       const after = document.createElement("span");
       // 人机没有账号：只展示这一局的表现分，不产生实际加减分
       after.textContent = r.isBot
         ? "表现分 · 不计分"
-        : `${r.ratingAfter ?? r.ratingBefore ?? 1000} 分`;
+        : (unrated ? "人机局 · 不计分" : `${r.ratingAfter ?? r.ratingBefore ?? 1000} 分`);
       deltaBox.append(delta, after);
-      if (r.capped) {
-        const cap = document.createElement("span");
-        cap.className = "score-cap";
-        cap.textContent = "今日人机加分已达上限";
-        deltaBox.appendChild(cap);
-      }
 
       row.append(rank, main, deltaBox);
       rowsEl.appendChild(row);

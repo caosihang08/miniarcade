@@ -215,7 +215,7 @@ export default async function run() {
 
   // ---- 9) 人机对局：电脑接受再来一局（同房间重开） ----
   {
-    const { ws, room } = await openBotRoom("gomoku", "easy");
+    const { ws, room, user } = await openBotRoom("gomoku", "easy");
     send(ws, { type: "resign" });
     const finished = await waitFor(() => last(ws, "result"), 6000);
     check("认输后对局结束", !!finished, JSON.stringify(finished || {}));
@@ -231,12 +231,26 @@ export default async function run() {
     const emptyBoard = (restarted?.board || []).every((row) => row.every((v) => v === 0));
     check("重开后棋盘已清空", emptyBoard);
 
-    // 人机对局结束后，排行榜里不允许出现任何电脑行
+    // 铁律：人机对局结束后，排行榜里既不能有电脑行，也不能有这一局真人的战绩
     const lb = await get("/api/leaderboard?game=gomoku");
-    const botRows = (lb.data || []).filter((p) => String(p.name || "").startsWith("电脑"));
+    const rows = Array.isArray(lb.data) ? lb.data : [];
+    const botRows = rows.filter((p) => String(p.name || "").startsWith("电脑"));
     check("排行榜不含人机数据且不超过 20 行",
-      Array.isArray(lb.data) && lb.data.length <= 20 && botRows.length === 0,
-      `rows=${(lb.data || []).length} bots=${botRows.length}`);
+      rows.length <= 20 && botRows.length === 0,
+      `rows=${rows.length} bots=${botRows.length}`);
+
+    const me = await get("/api/me", { cookie: user.cookie });
+    const myUid = String(me.data?.user?.uid || "");
+    const myRow = rows.find((p) => String(p.uid || "") === myUid);
+    const myGames = myRow ? (myRow.wins || 0) + (myRow.losses || 0) + (myRow.draws || 0) : 0;
+    check("人机对局不写战绩：排行榜上没有这一局的战绩",
+      myGames === 0 && (!myRow || myRow.rating === 1000), JSON.stringify(myRow || {}));
+
+    const prof = await get("/api/profile", { cookie: user.cookie });
+    const mine = prof.data?.profile?.byGame?.gomoku || {};
+    check("人机对局不写战绩：个人主页仍是 0 胜 0 负 1000 分",
+      (mine.wins || 0) === 0 && (mine.losses || 0) === 0 && (mine.draws || 0) === 0
+      && (mine.rating ?? 1000) === 1000, JSON.stringify(mine));
     closeAll([ws]);
   }
 

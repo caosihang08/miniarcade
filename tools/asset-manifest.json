@@ -1,5 +1,5 @@
 {
-  "version": "20261205j",
+  "version": "20261205k",
   "note": "带 ?v= 的资源清单与内容指纹。改了 web/ 下任何 JS / CSS / 图片 / 音频后必须运行 node tools/bump-version.mjs <新版本号>，否则 tests/suite-ui.mjs 会失败。",
   "files": {
     "a11y.js": "4a1cbd2585f1911bb782e9379ac1914f",
@@ -30,19 +30,19 @@
     "img/ludo-gate.jpg": "d74276bb188dd5305def118756e9082f",
     "img/uno-felt.jpg": "c25f9a7eedab29ef4ac1c46ae3d4ca24",
     "ludo-board.js": "6b605074951c9e681b43a7827765cdbf",
-    "ludo.js": "29dd3fa580db6aef6b404a29d8baa233",
+    "ludo.js": "ab5d15fd46789afd8ec8e1d4e988c6d2",
     "multiplayer.js": "5df84e159bc5b071677e7905a05f58e4",
     "nav.js": "ee85e02bdaf8c6d76460a8cae01010f1",
     "prefs.js": "31d12b59b61e64e5387d0212259ed2cc",
     "profile.js": "b968b81d8ed86cd0b3e1d0c8a63cc024",
     "replay.js": "5de5a03ae41f40d3cac79bb59a8cfeb1",
     "room-ui.js": "1f8bf003154989ab764462c493f435ee",
-    "scoreboard.js": "f07beb7416307b3554f5b6ffca826ab8",
+    "scoreboard.js": "f678495d225faff8aee8243a57e305b2",
     "settings.js": "cd813c29202cbe4e99a6c0f084361b98",
-    "sound-files.js": "1e0eafc3cc00c44ddac16830b8571d92",
+    "sound-files.js": "65f20fd2cc721b50dd79c14e398d5410",
     "sound-synth.js": "d2253de2f2835ec27917a38bf09a13d3",
     "sound.js": "7ac0dbcacd72e28a77416c9cbb2e1203",
-    "style.css": "12696fdfa3312a9557136a10c86d4db9",
+    "style.css": "da0418cfa48267c22e14addb1f83d51d",
     "uno.js": "b7193d9c3a05cb0cdf15dfc4e85e4087"
   }
 }

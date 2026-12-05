@@ -84,6 +84,12 @@ export function isBotPid(pid) {
   return String(pid || "").startsWith(BOT_PREFIX);
 }
 
+// 铁律：只要对局里有一台电脑，这一局就不计分、不写战绩、不进排行榜。
+// 四个房间的 recordResult 都用它拦住写入，排行榜上永远不会出现人机数据。
+export function hasBotSeat(state, seats) {
+  return (seats || []).some((n) => isBotPid(state?.seats?.[String(n)]?.pid));
+}
+
 // 统一的 bot 调度器：走 DO 的 alarm 队列，DO 休眠后到点仍会触发。
 // （setTimeout 在 hibernation WebSocket 的 DO 里会被丢弃，bot 会因此停摆）
 export class BotScheduler {

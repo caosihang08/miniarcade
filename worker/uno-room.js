@@ -4,14 +4,13 @@
 import { RoomCore } from "./room-core.js";
 import {
   unoDeltas, unoStandings, unoCardPoints, gamesPlayed, clampRating,
-  BASE_RATING, RATING_FLOOR, botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots,
-  capBotGain, dayKey
+  BASE_RATING, RATING_FLOOR, botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots
 } from "./rating.js";
 import { randomInt, shuffle } from "./rng.js";
 import { hostInfo } from "./room-host.js";
 import {
   ai, botLevelAt,
-  isBot, isBotPid, BotScheduler,
+  isBot, isBotPid, hasBotSeat, BotScheduler,
   othersAllBots, firstBotSeat, botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
 
@@ -577,29 +576,27 @@ export class UnoRoom extends RoomCore {
     });
     const standings = unoStandings(players);
 
-    // 人机没有账号、不进榜，但必须一起参与名次与表现分计算，
+    // 电脑没有账号、不进榜，但必须一起参与名次与表现分计算，
     // 否则只剩真人时会出现"所有人都加分"或"所有人都减分"。
     const humans = players.filter((p) => p.pid && !isBotPid(p.pid));
+    const botFlags = standings.map((s) => isBotPid(s.pid));
+    const hasBot = botFlags.some(Boolean);
 
     // 读真人座位的当前积分与已赛局数（新手期分变动更大）
     const ratingMap = new Map();
     const gamesMap = new Map();
-    const botDayMap = new Map();
-    const botGainMap = new Map();
     const db = this.env.DB;
     if (db && humans.length) {
       try {
         const ids = humans.map((p) => p.pid);
         const ph = ids.map(() => "?").join(",");
         const { results } = await db.prepare(
-          `SELECT user_id, rating, wins, losses, draws, bot_day, bot_gain FROM game_stats
+          `SELECT user_id, rating, wins, losses, draws FROM game_stats
             WHERE game = 'uno' AND user_id IN (${ph})`
         ).bind(...ids).all();
         for (const r of results || []) {
           ratingMap.set(r.user_id, r.rating ?? BASE_RATING);
           gamesMap.set(r.user_id, gamesPlayed(r));
-          botDayMap.set(r.user_id, r.bot_day || "");
-          botGainMap.set(r.user_id, r.bot_gain || 0);
         }
       } catch (e) { /* 按初始分算 */ }
     }
@@ -607,11 +604,11 @@ export class UnoRoom extends RoomCore {
     const deltaBySeat = new Map();
     const displayBySeat = new Map();
     const beforeBySeat = new Map();
-    const capBySeat = new Map();
-    // 至少要有一个真人；全人机对局不算分（防刷分）
-    const rated = humans.length >= 1 && standings.length >= 2;
-    if (rated) {
-      const botFlags = standings.map((s) => isBotPid(s.pid));
+    // 铁律：只要场上有电脑，这一局就不计分 —— 真人不动积分、不写战绩，
+    // 排行榜上永远不会出现人机数据；电脑的变动只作为"表现分"展示。
+    // 全人机对局同样不算分（防刷分）。
+    const rated = humans.length >= 1 && standings.length >= 2 && !hasBot;
+    if (standings.length >= 2) {
       const ratings = standings.map((s, i) => botFlags[i]
         ? botVirtualRating(botLevelAt(state, s.seat))
         : (ratingMap.get(s.pid) ?? BASE_RATING));
@@ -620,22 +617,12 @@ export class UnoRoom extends RoomCore {
         : (gamesMap.get(s.pid) ?? 0));
       const deltas = unoDeltas({ ratings, games: gameCounts, standings });
       const settled = settleWithBots(deltas, botFlags, humans.length, standings.length);
-      const applied = settled.applied;
-      // 含人机的牌局再套每日加分上限（只限正分），真人之间不受影响
-      if (botFlags.some(Boolean)) {
-        const today = dayKey();
-        standings.forEach((s, i) => {
-          if (botFlags[i]) return;
-          const c = capBotGain(applied[i] || 0, today, botDayMap.get(s.pid), botGainMap.get(s.pid));
-          applied[i] = c.delta;
-          settled.display[i] = c.delta;
-          capBySeat.set(s.seat, c);
-        });
-      }
       standings.forEach((s, i) => {
-        deltaBySeat.set(s.seat, applied[i] || 0);
         displayBySeat.set(s.seat, settled.display[i] || 0);
-        if (!botFlags[i]) beforeBySeat.set(s.seat, ratings[i]);
+        if (rated && !botFlags[i]) {
+          deltaBySeat.set(s.seat, settled.applied[i] || 0);
+          beforeBySeat.set(s.seat, ratings[i]);
+        }
       });
     }
 
@@ -646,7 +633,6 @@ export class UnoRoom extends RoomCore {
         const has = deltaBySeat.has(s.seat);
         const before = beforeBySeat.get(s.seat);
         const delta = bot ? (displayBySeat.get(s.seat) || 0) : (has ? deltaBySeat.get(s.seat) : 0);
-        const cap = capBySeat.get(s.seat);
         return {
           seat: s.seat,
           name: s.name,
@@ -667,12 +653,10 @@ export class UnoRoom extends RoomCore {
           discipline: s.discipline,
           merit: s.merit,
           isBot: bot,
+          unrated: hasBot && !bot,     // 人机局里的真人：这一局不计分、不进榜
           rated: !bot && has && rated,
           ratingBefore: before === undefined ? null : before,
           delta,
-          capped: !!(cap && cap.capped),
-          botDay: cap ? cap.day : "",
-          botGain: cap ? cap.gain : 0,
           ratingAfter: before === undefined ? null : Math.max(RATING_FLOOR, before + delta)
         };
       })
@@ -695,32 +679,31 @@ export class UnoRoom extends RoomCore {
     const now = Date.now();
     const scoreboard = Array.isArray(state.scoreboard) ? state.scoreboard : [];
     const rowBySeat = new Map(scoreboard.map((r) => [r.seat, r]));
-    // 入库前去掉仅结算内部使用的字段
-    const publicScore = scoreboard.map(({ botDay, botGain, capped, ...r }) => r);
+    const publicScore = scoreboard;
 
     const statements = [];
-    for (const n of seats) {
-      const seat = state.seats[String(n)];
-      if (!seat || !seat.pid || isBotPid(seat.pid)) continue;
-      const row = rowBySeat.get(n) || {};
-      const d = row.delta || 0;
-      const win = n === winnerSeat ? 1 : 0;
-      const loss = n === winnerSeat ? 0 : 1;
-      statements.push(
-        db.prepare(
-          `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
-           VALUES (?, 'uno', ?, ?, ?, 0, ?, ?, ?, ?)
-           ON CONFLICT(user_id, game) DO UPDATE SET
-             name = excluded.name,
-             wins = wins + excluded.wins,
-             losses = losses + excluded.losses,
-             rating = MAX(100, rating + ?),
-             bot_day = excluded.bot_day,
-             bot_gain = excluded.bot_gain,
-             updated_at = excluded.updated_at`
-        ).bind(seat.pid, seat.name, win, loss, clampRating(BASE_RATING + d),
-          row.botDay || "", row.botGain || 0, now, d)
-      );
+    // 铁律：场上有电脑 → 这一局不写任何战绩与积分，排行榜上永远不会出现人机数据
+    if (!hasBotSeat(state, seats)) {
+      for (const n of seats) {
+        const seat = state.seats[String(n)];
+        if (!seat || !seat.pid) continue;
+        const row = rowBySeat.get(n) || {};
+        const d = row.delta || 0;
+        const win = n === winnerSeat ? 1 : 0;
+        const loss = n === winnerSeat ? 0 : 1;
+        statements.push(
+          db.prepare(
+            `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
+             VALUES (?, 'uno', ?, ?, ?, 0, ?, '', 0, ?)
+             ON CONFLICT(user_id, game) DO UPDATE SET
+               name = excluded.name,
+               wins = wins + excluded.wins,
+               losses = losses + excluded.losses,
+               rating = MAX(100, rating + ?),
+               updated_at = excluded.updated_at`
+          ).bind(seat.pid, seat.name, win, loss, clampRating(BASE_RATING + d), now, d)
+        );
+      }
     }
 
     // 对局记录（UNO 存出牌序列 + 结算明细，供复盘与统计）
