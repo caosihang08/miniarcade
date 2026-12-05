@@ -5,7 +5,7 @@ import { RoomCore } from "./room-core.js";
 import {
   unoDeltas, unoStandings, unoCardPoints, gamesPlayed, clampRating,
   BASE_RATING, RATING_FLOOR, botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots,
-  capBotGain, dayKey
+  capBotGain, dayKey, weekStartKey
 } from "./rating.js";
 import { randomInt, shuffle } from "./rng.js";
 import { hostInfo } from "./room-host.js";
@@ -639,7 +639,9 @@ export class UnoRoom extends RoomCore {
     const gamesMap = new Map();
     const botDayMap = new Map();
     const botGainMap = new Map();
+    const botWeekMap = new Map();
     const db = this.env.DB;
+    const hasBot = players.some((p) => isBotPid(p.pid));
     if (db && humans.length) {
       try {
         const ids = humans.map((p) => p.pid);
@@ -655,6 +657,18 @@ export class UnoRoom extends RoomCore {
           botGainMap.set(r.user_id, r.bot_gain || 0);
         }
       } catch (e) { /* 按初始分算 */ }
+    }
+    // 本周已入账的人机正分：用于周上限与递减收益
+    if (db && hasBot && humans.length) {
+      try {
+        const ids = humans.map((p) => p.pid);
+        const ph = ids.map(() => "?").join(",");
+        const { results } = await db.prepare(
+          `SELECT user_id, SUM(gain) AS gain FROM bot_daily_gain
+            WHERE game = 'uno' AND day >= ? AND user_id IN (${ph}) GROUP BY user_id`
+        ).bind(weekStartKey(), ...ids).all();
+        for (const r of results || []) botWeekMap.set(r.user_id, Number(r.gain) || 0);
+      } catch (e) { /* 读失败按本周 0 分算 */ }
     }
 
     const deltaBySeat = new Map();
@@ -679,7 +693,8 @@ export class UnoRoom extends RoomCore {
         const today = dayKey();
         standings.forEach((s, i) => {
           if (botFlags[i]) return;
-          const c = capBotGain(applied[i] || 0, today, botDayMap.get(s.pid), botGainMap.get(s.pid));
+          const c = capBotGain(applied[i] || 0, today, botDayMap.get(s.pid),
+            botGainMap.get(s.pid), botWeekMap.get(s.pid) || 0);
           applied[i] = c.delta;
           settled.display[i] = c.delta;
           capBySeat.set(s.seat, c);
@@ -779,6 +794,8 @@ export class UnoRoom extends RoomCore {
     const rowBySeat = new Map(scoreboard.map((r) => [r.seat, r]));
     // 入库前去掉仅结算内部使用的字段
     const publicScore = scoreboard.map(({ botDay, botGain, capped, ...r }) => r);
+    const hasBot = scoreboard.some((r) => r.isBot)
+      || seats.some((n) => isBotPid(state.seats[String(n)]?.pid || ""));
 
     const statements = [];
     for (const n of seats) {
@@ -803,6 +820,18 @@ export class UnoRoom extends RoomCore {
         ).bind(seat.pid, seat.name, win, loss, clampRating(BASE_RATING + d),
           row.botDay || "", row.botGain || 0, now, d)
       );
+      // 人机局正分流水：用于本周累计与递减收益（输棋不写行）
+      if (hasBot && d > 0) {
+        statements.push(
+          db.prepare(
+            `INSERT INTO bot_daily_gain (user_id, game, day, gain, updated_at)
+             VALUES (?, 'uno', ?, ?, ?)
+             ON CONFLICT(user_id, game, day) DO UPDATE SET
+               gain = gain + excluded.gain,
+               updated_at = excluded.updated_at`
+          ).bind(seat.pid, dayKey(now), d, now)
+        );
+      }
     }
 
     // 对局记录（UNO 存出牌序列 + 结算明细，供复盘与统计）

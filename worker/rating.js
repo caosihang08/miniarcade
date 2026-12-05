@@ -328,30 +328,69 @@ export function settleWithBots(deltas, isBot, humans, total) {
   return { applied, display, factor };
 }
 
-// ===== 每日人机局加分上限 =====
+// ===== 每日 / 每周人机局加分上限 =====
 // 即使压制了单局收益，理论上仍可靠"长时间反复刷人机"缓慢抬分；
-// 这里再给一道日上限：只限制正分，输给电脑照常扣分。
+// 这里再给两道上限：只限制正分，输给电脑照常扣分。
+// 日上限防止一天内无限刷；周上限 + 递减防止"每天刚好刷满"长期抬分。
 export const BOT_DAILY_GAIN_CAP = 24;
+export const BOT_WEEKLY_GAIN_CAP = 60;
 
 /** 以北京时间（UTC+8）切日，返回 YYYY-MM-DD */
 export function dayKey(ts = Date.now()) {
   return new Date(ts + 8 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
+/** 以北京时间（UTC+8）切周（周一为第一天），返回本周一的 YYYY-MM-DD */
+export function weekStartKey(ts = Date.now()) {
+  const bj = new Date(ts + 8 * 3600 * 1000);
+  const dow = bj.getUTCDay() || 7;               // 周一=1 … 周日=7
+  bj.setUTCDate(bj.getUTCDate() - (dow - 1));
+  return bj.toISOString().slice(0, 10);
+}
+
+/** 本周已入账越多，单局正分上限越低：<20 → 24；20–40 → 12；40–60 → 6；≥60 → 0 */
+export function botWeeklyCapOf(weeklyGain) {
+  const w = Math.max(0, Number(weeklyGain) || 0);
+  if (w >= BOT_WEEKLY_GAIN_CAP) return 0;
+  if (w >= 40) return 6;
+  if (w >= 20) return 12;
+  return BOT_DAILY_GAIN_CAP;
+}
+
 /**
  * 计算这一局人机局实际落库的积分变动。
- * @param {number} delta    折算后的变动（正=加分）
- * @param {string} day      今天的日期键（dayKey()）
- * @param {string} prevDay  上次记录人机加分的日期键
- * @param {number} prevGain 当天已累计的人机加分
+ * @param {number} delta      折算后的变动（正=加分）
+ * @param {string} day        今天的日期键（dayKey()）
+ * @param {string} prevDay    上次记录人机加分的日期键
+ * @param {number} prevGain   当天已累计的人机加分
+ * @param {number} weeklyGain 本周已累计的人机加分（bot_daily_gain 近 7 天求和）
  * @returns {{ delta:number, day:string, gain:number, capped:boolean }}
  */
-export function capBotGain(delta, day, prevDay, prevGain, cap = BOT_DAILY_GAIN_CAP) {
+export function capBotGain(delta, day, prevDay, prevGain, weeklyGain = 0) {
   const d = Number(delta) || 0;
   const today = day || dayKey();
   const already = prevDay === today ? Math.max(0, Number(prevGain) || 0) : 0;
   if (d <= 0) return { delta: d, day: today, gain: already, capped: false };
-  const room = Math.max(0, cap - already);
-  const out = Math.min(d, room);
+  const room = Math.max(0, BOT_DAILY_GAIN_CAP - already);
+  const weekRoom = Math.max(0, BOT_WEEKLY_GAIN_CAP - (Number(weeklyGain) || 0));
+  const out = Math.min(d, room, weekRoom, botWeeklyCapOf(weeklyGain));
   return { delta: out, day: today, gain: already + out, capped: out < d };
+}
+
+export const BOT_GAIN_RETENTION_DAYS = 90;
+
+/**
+ * 清理过旧的人机加分流水（cron 兜底）：有界删除，默认保留 90 天。
+ * 流水只用于本周求和，清理不影响 game_stats 里已有的积分与战绩。
+ */
+export async function pruneBotDailyGain(db, now = Date.now(), days = BOT_GAIN_RETENTION_DAYS, limit = 200) {
+  if (!db) return 0;
+  const span = Math.max(1, Number(days) || BOT_GAIN_RETENTION_DAYS) * 86400000;
+  const cutoff = dayKey(now - span);
+  const res = await db.prepare(
+    `DELETE FROM bot_daily_gain WHERE rowid IN (
+       SELECT rowid FROM bot_daily_gain WHERE day < ? LIMIT ?
+     )`
+  ).bind(cutoff, Math.max(1, Math.trunc(Number(limit) || 200))).run();
+  return Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
 }

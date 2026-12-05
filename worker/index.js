@@ -11,7 +11,11 @@ import { handleAchievements } from "./achievements.js";
 import { handleOdds } from "./odds.js";
 import { handleReview } from "./review.js";
 import { handleSeasons } from "./seasons.js";
-import { handleChallenges, sweepExpiredChallenges, notifyChallenge, SWEEP_LIMIT } from "./challenges.js";
+import {
+  handleChallenges, sweepExpiredChallenges, pruneFinishedChallenges,
+  notifyChallenge, SWEEP_LIMIT
+} from "./challenges.js";
+import { pruneBotDailyGain } from "./rating.js";
 import { getCurrentUser } from "./auth.js";
 import { withSecurityHeaders, checkPostOrigin } from "./security.js";
 import { json, parseJsonArray } from "./http.js";
@@ -67,6 +71,16 @@ async function sweepExpiredForCron(env) {
     }
     if (settled.length) {
       console.log(`[challenges] cron 兜底：结算 ${settled.length} 局已过期的挑战书`);
+    }
+    // 单批已满说明可能有积压：下一轮会接着处理，这里只留一条告警便于观察趋势
+    if (settled.length >= SWEEP_LIMIT) {
+      console.warn(`[challenges] cron 单批结算已达上限 ${SWEEP_LIMIT}，可能有积压`);
+    }
+    // 保留期清理：已结束的挑战书 30 天、人机加分流水 90 天（均为有界删除）
+    const prunedChallenges = await pruneFinishedChallenges(db, now);
+    const prunedGains = await pruneBotDailyGain(db, now);
+    if (prunedChallenges || prunedGains) {
+      console.log(`[maintenance] 清理挑战书 ${prunedChallenges} 行、人机加分流水 ${prunedGains} 行`);
     }
   } catch (e) {
     console.error("[challenges] cron 超时扫描失败", (e && e.message) || e);

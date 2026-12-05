@@ -3,7 +3,7 @@ import { check } from "./lib.mjs";
 import {
   gomokuDeltas, unoDeltas, unoStandings, unoCardPoints,
   kFactor, clampRating, botVirtualRating, botGameFactor, settleWithBots,
-  capBotGain, dayKey
+  capBotGain, dayKey, weekStartKey, botWeeklyCapOf, BOT_WEEKLY_GAIN_CAP
 } from "../worker/rating.js";
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
@@ -179,6 +179,24 @@ export default async function run() {
     JSON.stringify(nextDay));
   const loss = capBotGain(-13, day, day, 24);
   check("输给电脑照常扣分、不占额度", loss.delta === -13 && loss.gain === 24, JSON.stringify(loss));
+
+  // ===== 每周人机加分上限 + 递减收益 =====
+  const monday = weekStartKey(Date.UTC(2026, 11, 6, 4, 0, 0)); // 北京时间 2026-12-06 12:00（周日）
+  check("周键按北京时间周一取整", monday === "2026-11-30", monday);
+  check("本周累计 <20 时单局上限 24", botWeeklyCapOf(0) === 24 && botWeeklyCapOf(19) === 24,
+    String(botWeeklyCapOf(19)));
+  check("本周累计 20–40 时单局上限降到 12", botWeeklyCapOf(20) === 12 && botWeeklyCapOf(39) === 12,
+    String(botWeeklyCapOf(20)));
+  check("本周累计 40–60 时单局上限降到 6", botWeeklyCapOf(40) === 6 && botWeeklyCapOf(59) === 6,
+    String(botWeeklyCapOf(40)));
+  check("本周累计达到周上限后不再加分", botWeeklyCapOf(BOT_WEEKLY_GAIN_CAP) === 0,
+    String(botWeeklyCapOf(BOT_WEEKLY_GAIN_CAP)));
+  const weekMid = capBotGain(24, day, "", 0, 20);
+  check("周中递减：本周已加 20 分时单局最多 +12", weekMid.delta === 12, JSON.stringify(weekMid));
+  const weekTail = capBotGain(24, day, "", 0, 55);
+  check("周尾封顶：本周已加 55 分时单局最多 +5", weekTail.delta === 5, JSON.stringify(weekTail));
+  const weekFull = capBotGain(24, day, "", 0, BOT_WEEKLY_GAIN_CAP);
+  check("周上限已满时正分归零", weekFull.delta === 0 && weekFull.capped, JSON.stringify(weekFull));
 
   // 随机不变量：零和、冠军最多、末位最少、全为整数
   let bad = 0;

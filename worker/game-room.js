@@ -4,7 +4,7 @@
 import { RoomCore } from "./room-core.js";
 import {
   gomokuDeltas, gamesPlayed, clampRating, BASE_RATING,
-  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain, dayKey
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain, dayKey, weekStartKey
 } from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import { gomokuThreat } from "./game-events.js";
@@ -643,13 +643,26 @@ export class GameRoom extends RoomCore {
       applied = settleWithBots([d1, d2], [side[0].bot, side[1].bot], seated.length, 2).applied;
     }
 
-    // 含人机的对局再套一层每日加分上限（只限正分）
+    // 含人机的对局再套一层每日 / 每周加分上限（只限正分）
     const hasBot = side.some(p => p.bot);
+    const weeklyGain = new Map();
+    if (hasBot && seated.length) {
+      try {
+        const ids = seated.map(s => s.pid);
+        const ph = ids.map(() => "?").join(",");
+        const { results } = await db.prepare(
+          `SELECT user_id, SUM(gain) AS gain FROM bot_daily_gain
+            WHERE game = 'gomoku' AND day >= ? AND user_id IN (${ph}) GROUP BY user_id`
+        ).bind(weekStartKey(now), ...ids).all();
+        for (const r of results || []) weeklyGain.set(r.user_id, Number(r.gain) || 0);
+      } catch (e) { /* 读失败按本周 0 分算，不影响结算 */ }
+    }
     if (hasBot) {
       const today = dayKey(now);
       for (const p of side) {
         if (p.bot || !p.s || !p.s.pid) continue;
-        const c = capBotGain(applied[p.num - 1], today, p.botDay, p.botGain);
+        const c = capBotGain(applied[p.num - 1], today, p.botDay, p.botGain,
+          weeklyGain.get(p.s.pid) || 0);
         applied[p.num - 1] = c.delta;
         p.botDay = c.day;
         p.botGain = c.gain;
@@ -681,6 +694,18 @@ export class GameRoom extends RoomCore {
         ).bind(s.pid, s.name, win, loss, draw, clampRating(BASE_RATING + d),
           p.botDay || "", p.botGain || 0, now, d)
       );
+      // 人机局正分流水：用于本周累计与递减收益（输棋不写行）
+      if (hasBot && d > 0) {
+        statements.push(
+          db.prepare(
+            `INSERT INTO bot_daily_gain (user_id, game, day, gain, updated_at)
+             VALUES (?, 'gomoku', ?, ?, ?)
+             ON CONFLICT(user_id, game, day) DO UPDATE SET
+               gain = gain + excluded.gain,
+               updated_at = excluded.updated_at`
+          ).bind(s.pid, dayKey(now), d, now)
+        );
+      }
     }
 
     // 棋谱入库：完整走子序列，供复盘

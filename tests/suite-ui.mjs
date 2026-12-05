@@ -471,6 +471,14 @@ export default async function run() {
     && fs.existsSync("migrate-v8.sql")
     && read("schema.sql").includes("bot_gain")
     && read("web/scoreboard.js").includes("今日人机加分已达上限"));
+  check("人机加分周上限与维护清理已接入",
+    ratingSrc.includes("BOT_WEEKLY_GAIN_CAP") && ratingSrc.includes("pruneBotDailyGain")
+    && read("schema.sql").includes("bot_daily_gain")
+    && fs.existsSync("migrate-v21.sql")
+    && read("worker/index.js").includes("pruneFinishedChallenges")
+    && read("worker/index.js").includes("pruneBotDailyGain")
+    && read("worker/go-room.js").includes("capBotGain")
+    && read("tools/odds-calibration.mjs").includes("Brier"));
   // 铁律：人机是"每局临时"的 —— 结算后销毁、新一局补全新电脑；排行榜只可能有真人数据
   const roomFiles = ["worker/game-room.js", "worker/go-room.js", "worker/uno-room.js", "worker/ludo-room.js"];
   check("临时人机：结算后销毁、新一局补全新电脑",

@@ -8,7 +8,7 @@ import {
 } from "./ludo-rules.js";
 import {
   ludoDeltas, gamesPlayed, clampRating, BASE_RATING,
-  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain, dayKey
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain, dayKey, weekStartKey
 } from "./rating.js";
 import { rollD6 } from "./rng.js";
 import { hostInfo } from "./room-host.js";
@@ -492,12 +492,29 @@ export class LudoRoom extends RoomCore {
       applied.push(...new Array(order.length).fill(0));
       display.push(...new Array(order.length).fill(0));
     }
-    // 含人机的牌局再套每日加分上限（只限正分）
+    // 含人机的牌局再套每日 / 每周加分上限（只限正分）
     const hasBot = botFlags.some(Boolean);
+    const botWeekGains = new Map();
+    if (hasBot && humans.length) {
+      try {
+        const ids = order
+          .filter((_, i) => !botFlags[i])
+          .map((n) => state.seats[String(n)]?.pid || "")
+          .filter(Boolean);
+        const ph = ids.map(() => "?").join(",");
+        const { results } = await this.env.DB.prepare(
+          `SELECT user_id, SUM(gain) AS gain FROM bot_daily_gain
+            WHERE game = 'ludo' AND day >= ? AND user_id IN (${ph}) GROUP BY user_id`
+        ).bind(weekStartKey(), ...ids).all();
+        for (const r of results || []) botWeekGains.set(r.user_id, Number(r.gain) || 0);
+      } catch (e) { /* 读失败按本周 0 分算，不影响结算 */ }
+    }
     const today = dayKey();
     for (let i = 0; i < order.length; i++) {
       if (botFlags[i] || !hasBot) { capped.push(false); continue; }
-      const c = capBotGain(applied[i] || 0, today, botDays[i], botGains[i]);
+      const pid = state.seats[String(order[i])]?.pid || "";
+      const c = capBotGain(applied[i] || 0, today, botDays[i], botGains[i],
+        botWeekGains.get(pid) || 0);
       applied[i] = c.delta;
       display[i] = c.delta;
       botDays[i] = c.day;
@@ -566,6 +583,8 @@ export class LudoRoom extends RoomCore {
     const rowBySeat = new Map(scoreboard.map((r) => [r.seat, r]));
     // 入库前去掉仅结算内部使用的字段
     const publicScore = scoreboard.map(({ botDay, botGain, capped, ...r }) => r);
+    const hasBot = scoreboard.some((r) => r.isBot)
+      || seats.some((n) => isBotPid(state.seats[String(n)]?.pid || ""));
     const statements = [];
     for (const seat of seats) {
       const s = state.seats[String(seat)];
@@ -586,6 +605,16 @@ export class LudoRoom extends RoomCore {
            updated_at = excluded.updated_at`
       ).bind(s.pid, s.name, win, win ? 0 : 1, clampRating(BASE_RATING + d),
         row.botDay || "", row.botGain || 0, now, d));
+      // 人机局正分流水：用于本周累计与递减收益（输棋不写行）
+      if (hasBot && d > 0) {
+        statements.push(db.prepare(
+          `INSERT INTO bot_daily_gain (user_id, game, day, gain, updated_at)
+           VALUES (?, 'ludo', ?, ?, ?)
+           ON CONFLICT(user_id, game, day) DO UPDATE SET
+             gain = gain + excluded.gain,
+             updated_at = excluded.updated_at`
+        ).bind(s.pid, dayKey(now), d, now));
+      }
     }
     const participants = seats.map((n) => state.seats[String(n)].pid)
       .filter((pid) => pid && !isBotPid(pid));

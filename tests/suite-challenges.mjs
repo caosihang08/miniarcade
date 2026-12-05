@@ -585,8 +585,16 @@ export default async function run() {
       id: C.newChallengeId(), challengerUserId: "cu1", opponentUserId: "cu2", now: 1000
     });
     doneRow.status = "finished"; doneRow.winner = 1; doneRow.reason = "five";
-    doneRow.turn_deadline = 0; doneRow.finished_at = 1000;
+    doneRow.turn_deadline = 0; doneRow.finished_at = Date.now();   // 保留期内的已结束对局
     await C.insertChallenge(cEnv.DB, doneRow);
+    // 超过 30 天保留期的已结束对局：应被 cron 清理
+    const oldRow = C.newChallengeRow({
+      id: C.newChallengeId(), challengerUserId: "cu1", opponentUserId: "cu2", now: 1000
+    });
+    oldRow.status = "finished"; oldRow.winner = 1; oldRow.reason = "five";
+    oldRow.turn_deadline = 0;
+    oldRow.finished_at = Date.now() - 40 * 86400000;
+    await C.insertChallenge(cEnv.DB, oldRow);
 
     let job = null;
     await IDX.default.scheduled({ cron: "*/15 * * * *" }, cEnv, { waitUntil: (p) => { job = p; } });
@@ -601,9 +609,11 @@ export default async function run() {
       `${e0.status}/${e0.reason}/${e0.winner} ${e2.status}/${e2.reason}/${e2.winner}`);
     const stillAlive = await C.loadChallenge(cEnv.DB, aliveRow.id);
     const stillDone = await C.loadChallenge(cEnv.DB, doneRow.id);
-    check("cron 兜底：未过期与已结束的对局不受影响",
+    check("cron 兜底：未过期与保留期内的已结束对局不受影响",
       stillAlive.status === "active" && Number(stillAlive.turn_deadline) === Number(aliveRow.turn_deadline)
       && stillDone.reason === "five" && stillDone.winner === 1);
+    const oldLeft = Number(cDb.prepare("SELECT COUNT(*) AS n FROM challenges WHERE id = ?").get(oldRow.id).n);
+    check("cron 保留期清理：超过 30 天的已结束对局被删除", oldLeft === 0, String(oldLeft));
     const beforeAt = e0.finished_at;
     await IDX.default.scheduled({ cron: "*/15 * * * *" }, cEnv, null);
     const e0again = await C.loadChallenge(cEnv.DB, expiredRows[0].id);

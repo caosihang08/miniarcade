@@ -27,6 +27,8 @@ export const TURN_MS = 72 * 60 * 60 * 1000;
 export const MAX_ACTIVE_AS_CHALLENGER = 3;   // 一个人最多同时挂着 3 局自己发起的挑战书
 export const MAX_ACTIVE_AS_OPPONENT = 20;    // 一个人最多同时收到 20 局未完成的挑战书（防刷）
 export const SWEEP_LIMIT = 50;               // 每次请求最多结算多少局已过期的挑战书（有界，不全表扫）
+export const CHALLENGE_RETENTION_DAYS = 30;  // 已结束的挑战书保留天数
+export const PRUNE_LIMIT = 200;              // 每次 cron 最多删除多少行（有界，避免长事务）
 export const LIST_LIMIT = 30;
 export const LIVE_TTL_MS = 2 * 60 * 60 * 1000;
 export const UID_RE = /^\d{6,12}$/;
@@ -249,6 +251,21 @@ export async function sweepExpiredChallenges(db, now = Date.now(), limit = SWEEP
   return settled;
 }
 
+// 保留期清理：已结束的对局只保留最近 30 天，有界删除，避免 challenges 表无限增长。
+// 只删 status <> 'active' 的行，绝不碰进行中的对局。
+export async function pruneFinishedChallenges(db, now = Date.now(), days = CHALLENGE_RETENTION_DAYS, limit = PRUNE_LIMIT) {
+  if (!db) return 0;
+  const span = Math.max(1, Number(days) || CHALLENGE_RETENTION_DAYS) * 86400000;
+  const cutoff = now - span;
+  const res = await db.prepare(
+    `DELETE FROM challenges WHERE rowid IN (
+       SELECT rowid FROM challenges
+       WHERE status <> 'active' AND finished_at > 0 AND finished_at < ?
+       LIMIT ?
+     )`
+  ).bind(cutoff, Math.max(1, Math.trunc(Number(limit) || PRUNE_LIMIT))).run();
+  return Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
+}
 // 惰性判定：这一行已经过期就立刻判负；返回结算后的权威行（没过期返回 null）
 export async function settleIfExpired(db, row, now = Date.now()) {
   if (!db || !isExpired(row, now)) return null;
