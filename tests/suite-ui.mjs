@@ -457,26 +457,20 @@ export default async function run() {
     && read("worker/room-db.js").includes("isBotPid")
     && read("web/index.html").includes("前 20 名真人玩家"));
   const ratingSrc = read("worker/rating.js");
-  check("含人机的对局：人机只参与局内表现分计算",
+  check("含人机的对局：人机参与计算但不落库",
     ratingSrc.includes("settleWithBots") && ratingSrc.includes("botVirtualRating")
+    && read("worker/game-room.js").includes("settleWithBots")
     && read("worker/uno-room.js").includes("settleWithBots")
     && read("worker/ludo-room.js").includes("settleWithBots")
     && read("web/scoreboard.js").includes("表现分"));
-  // 铁律：只要对局里有电脑，就不写战绩、不计积分 —— 排行榜上永远不会出现人机数据
-  const rooms = ["worker/game-room.js", "worker/go-room.js", "worker/uno-room.js", "worker/ludo-room.js"];
-  const missingGuard = rooms.filter((f) => !read(f).includes("hasBotSeat"));
-  check("铁律：四个房间都用人机判定拦住战绩写入", missingGuard.length === 0, missingGuard.join(","));
-  check("铁律：排行榜查询过滤人机、房间在局标记排除人机",
-    read("worker/ai-bot.js").includes("hasBotSeat")
-    && read("worker/index.js").includes("NOT LIKE 'bot:%'")
-    && read("worker/room-db.js").includes("isBotPid"));
-  check("人机局在结算表里明确标成不计分",
-    read("web/scoreboard.js").includes("人机局 · 不计分")
-    && read("web/ludo.js").includes("人机局 · 不计分"));
-  check("人机加分上限已随铁律移除（人机对局整体不计分）",
-    !ratingSrc.includes("capBotGain") && !rooms.some((f) => read(f).includes("capBotGain"))
-    && !read("web/scoreboard.js").includes("今日人机加分已达上限")
-    && !read("web/ludo.js").includes("今日人机上限"));
+  check("每日人机加分上限已接入三个房间",
+    ratingSrc.includes("capBotGain") && ratingSrc.includes("BOT_DAILY_GAIN_CAP")
+    && read("worker/game-room.js").includes("capBotGain")
+    && read("worker/uno-room.js").includes("capBotGain")
+    && read("worker/ludo-room.js").includes("capBotGain")
+    && fs.existsSync("migrate-v8.sql")
+    && read("schema.sql").includes("bot_gain")
+    && read("web/scoreboard.js").includes("今日人机加分已达上限"));
   check("骰子与洗牌使用 crypto 随机源",
     fs.existsSync("worker/rng.js")
     && read("worker/uno-room.js").includes('from "./rng.js"')

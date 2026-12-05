@@ -8,13 +8,13 @@ import {
 } from "./ludo-rules.js";
 import {
   ludoDeltas, gamesPlayed, clampRating, BASE_RATING,
-  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain, dayKey
 } from "./rating.js";
 import { rollD6 } from "./rng.js";
 import { hostInfo } from "./room-host.js";
 import {
   ai, botLevelAt,
-  isBot, isBotPid, hasBotSeat, BotScheduler,
+  isBot, isBotPid, BotScheduler,
   othersAllBots, firstBotSeat, botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
 
@@ -405,39 +405,63 @@ export class LudoRoom extends RoomCore {
     const order = [winnerSeat, ...rest];
     state.ranks = order;
 
-    // 电脑没有账号、不进榜，但必须一起参与名次计算（否则只剩真人时名次分不成立）。
+    // 人机没有账号、不进榜，但必须一起参与名次计算：
+    // 人机用固定虚拟分（按难度），只有真人才会落库；全人机对局不算分。
     const botFlags = order.map((seat) => isBotPid(state.seats[String(seat)]?.pid || ""));
-    const hasBot = botFlags.some(Boolean);
     const humans = order.filter((_, i) => !botFlags[i]);
     const ratings = [];
     const games = [];
+    const botDays = [];
+    const botGains = [];
     for (let i = 0; i < order.length; i++) {
       if (botFlags[i]) {
         ratings.push(botVirtualRating(botLevelAt(state, order[i])));
         games.push(BOT_VIRTUAL_GAMES);
+        botDays.push("");
+        botGains.push(0);
         continue;
       }
       const pid = state.seats[String(order[i])]?.pid || "";
       try {
         const row = await this.env.DB.prepare(
-          "SELECT rating, wins, losses, draws FROM game_stats WHERE game = 'ludo' AND user_id = ?"
+          "SELECT rating, wins, losses, draws, bot_day, bot_gain FROM game_stats WHERE game = 'ludo' AND user_id = ?"
         ).bind(pid).first();
         ratings.push(row?.rating ?? BASE_RATING);
         games.push(gamesPlayed(row));
+        botDays.push(row?.bot_day || "");
+        botGains.push(row?.bot_gain || 0);
       } catch (e) {
         ratings.push(BASE_RATING);
         games.push(0);
+        botDays.push("");
+        botGains.push(0);
       }
     }
     const ranks = order.map((_, i) => i + 1);
-    // 铁律：只要场上有电脑，这一局就不计分 —— 真人不动积分、不写战绩，
-    // 排行榜上永远不会出现人机数据；电脑的变动只作为"表现分"展示。
-    const rated = humans.length >= 1 && order.length >= 2 && !hasBot;
-    const display = new Array(order.length).fill(0);
-    if (order.length >= 2) {
+    const rated = humans.length >= 1 && order.length >= 2;
+    const applied = [];
+    const display = [];
+    const capped = [];
+    if (rated) {
       const deltas = ludoDeltas({ ratings, games, ranks });
       const settled = settleWithBots(deltas, botFlags, humans.length, order.length);
-      settled.display.forEach((v, i) => { display[i] = v || 0; });
+      applied.push(...settled.applied);
+      display.push(...settled.display);
+    } else {
+      applied.push(...new Array(order.length).fill(0));
+      display.push(...new Array(order.length).fill(0));
+    }
+    // 含人机的牌局再套每日加分上限（只限正分）
+    const hasBot = botFlags.some(Boolean);
+    const today = dayKey();
+    for (let i = 0; i < order.length; i++) {
+      if (botFlags[i] || !hasBot) { capped.push(false); continue; }
+      const c = capBotGain(applied[i] || 0, today, botDays[i], botGains[i]);
+      applied[i] = c.delta;
+      display[i] = c.delta;
+      botDays[i] = c.day;
+      botGains[i] = c.gain;
+      capped.push(c.capped);
     }
 
     state.scoreboard = order.map((seat, i) => ({
@@ -445,9 +469,11 @@ export class LudoRoom extends RoomCore {
       name: state.seats[String(seat)]?.name || "玩家",
       rank: i + 1,
       isBot: botFlags[i],
-      unrated: hasBot && !botFlags[i],     // 人机局里的真人：这一局不计分、不进榜
       rated: rated && !botFlags[i],
-      delta: (botFlags[i] || rated) ? (display[i] || 0) : 0,
+      delta: display[i] || 0,
+      capped: !!capped[i],
+      botDay: botDays[i] || "",
+      botGain: botGains[i] || 0,
       done: i === 0
     }));
 
@@ -475,27 +501,28 @@ export class LudoRoom extends RoomCore {
     const now = Date.now();
     const scoreboard = state.scoreboard || [];
     const rowBySeat = new Map(scoreboard.map((r) => [r.seat, r]));
-    const publicScore = scoreboard;
+    // 入库前去掉仅结算内部使用的字段
+    const publicScore = scoreboard.map(({ botDay, botGain, capped, ...r }) => r);
     const statements = [];
-    // 铁律：场上有电脑 → 这一局不写任何战绩与积分，排行榜上永远不会出现人机数据
-    if (!hasBotSeat(state, seats)) {
-      for (const seat of seats) {
-        const s = state.seats[String(seat)];
-        if (!s || !s.pid) continue;
-        const row = rowBySeat.get(seat) || {};
-        const d = row.delta || 0;
-        const win = seat === winnerSeat ? 1 : 0;
-        statements.push(db.prepare(
-          `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
-           VALUES (?, 'ludo', ?, ?, ?, 0, ?, '', 0, ?)
-           ON CONFLICT(user_id, game) DO UPDATE SET
-             name = excluded.name,
-             wins = wins + excluded.wins,
-             losses = losses + excluded.losses,
-             rating = MAX(100, rating + ?),
-             updated_at = excluded.updated_at`
-        ).bind(s.pid, s.name, win, win ? 0 : 1, clampRating(BASE_RATING + d), now, d));
-      }
+    for (const seat of seats) {
+      const s = state.seats[String(seat)];
+      if (!s || !s.pid || isBotPid(s.pid)) continue;
+      const row = rowBySeat.get(seat) || {};
+      const d = row.delta || 0;
+      const win = seat === winnerSeat ? 1 : 0;
+      statements.push(db.prepare(
+        `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
+         VALUES (?, 'ludo', ?, ?, ?, 0, ?, ?, ?, ?)
+         ON CONFLICT(user_id, game) DO UPDATE SET
+           name = excluded.name,
+           wins = wins + excluded.wins,
+           losses = losses + excluded.losses,
+           rating = MAX(100, rating + ?),
+           bot_day = excluded.bot_day,
+           bot_gain = excluded.bot_gain,
+           updated_at = excluded.updated_at`
+      ).bind(s.pid, s.name, win, win ? 0 : 1, clampRating(BASE_RATING + d),
+        row.botDay || "", row.botGain || 0, now, d));
     }
     const participants = seats.map((n) => state.seats[String(n)].pid)
       .filter((pid) => pid && !isBotPid(pid));

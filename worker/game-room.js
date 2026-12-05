@@ -2,11 +2,14 @@
 // 负责：显式阶段状态机、座位（绑稳定 playerId）、断线重连、
 //       落子校验、胜负/平局判定、战绩写入、消息广播
 import { RoomCore } from "./room-core.js";
-import { gomokuDeltas, gamesPlayed, clampRating, BASE_RATING } from "./rating.js";
+import {
+  gomokuDeltas, gamesPlayed, clampRating, BASE_RATING,
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain, dayKey
+} from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import {
   ai, botLevelAt,
-  isBot, isBotPid, hasBotSeat, BotScheduler,
+  isBot, isBotPid, BotScheduler,
   othersAllBots, firstBotSeat, botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
 
@@ -503,64 +506,93 @@ export class GameRoom extends RoomCore {
     if (seated.length === 0) return;
     await this.clearLive(state);
 
-    const statements = [];
-    // 铁律：场上有电脑 → 这一局不写任何战绩与积分，排行榜上永远不会出现人机数据
-    if (!hasBotSeat(state, SEATS)) {
-      // 纯真人对局：读双方当前积分与已赛局数（没有记录按 1000 起算）
-      const side = [1, 2].map((n) => ({ num: n, s: seats[String(n)], rating: BASE_RATING, games: 0 }));
-      try {
-        const ids = seated.map(s => s.pid);
-        const ph = ids.map(() => "?").join(",");
-        const { results } = await db.prepare(
-          `SELECT user_id, rating, wins, losses, draws FROM game_stats
-            WHERE game = 'gomoku' AND user_id IN (${ph})`
-        ).bind(...ids).all();
-        for (const r of results || []) {
-          const games = gamesPlayed(r);
-          for (const p of side) {
-            if (p.s && p.s.pid === r.user_id) {
-              p.rating = r.rating ?? BASE_RATING;
-              p.games = games;
-            }
+    // 两侧都参与计算：真人取库里积分，人机取固定虚拟分（按难度），但只有真人会落库
+    const side = [1, 2].map((n) => {
+      const s = seats[String(n)];
+      const bot = !!(s && s.pid && isBotPid(s.pid));
+      return {
+        num: n,
+        s,
+        bot,
+        rating: bot ? botVirtualRating(botLevelAt(state, n)) : BASE_RATING,
+        games: bot ? BOT_VIRTUAL_GAMES : 0,
+        botDay: "",
+        botGain: 0
+      };
+    });
+
+    // 读真人座位的当前积分与已赛局数（没有记录按 1000 起算）
+    try {
+      const ids = seated.map(s => s.pid);
+      const ph = ids.map(() => "?").join(",");
+      const { results } = await db.prepare(
+        `SELECT user_id, rating, wins, losses, draws, bot_day, bot_gain FROM game_stats
+          WHERE game = 'gomoku' AND user_id IN (${ph})`
+      ).bind(...ids).all();
+      for (const r of results || []) {
+        const games = gamesPlayed(r);
+        for (const p of side) {
+          if (!p.bot && p.s && p.s.pid === r.user_id) {
+            p.rating = r.rating ?? BASE_RATING;
+            p.games = games;
+            p.botDay = r.bot_day || "";
+            p.botGain = r.bot_gain || 0;
           }
         }
-      } catch (e) { /* 读失败就按初始分算，不影响战绩写入 */ }
-
-      // 积分：胜 1 / 平 0.5 / 负 0，K 值随对局数衰减，赢负至少 ±1
-      // 注意 winner === 0 表示平局（handleMove 传 0），必须走 0.5 分支
-      const seatReady = side.every(p => p.s && p.s.pid);
-      let applied = [0, 0];
-      if (seatReady) {
-        const score1 = winner === 1 ? 1 : winner === 2 ? 0 : 0.5;
-        const [d1, d2] = gomokuDeltas({
-          rating1: side[0].rating, rating2: side[1].rating,
-          score1, games1: side[0].games, games2: side[1].games
-        });
-        applied = [d1, d2];
       }
+    } catch (e) { /* 读失败就按初始分算，不影响战绩写入 */ }
 
+    // 积分：胜 1 / 平 0.5 / 负 0，K 值随对局数衰减，赢负至少 ±1
+    // 注意 winner === 0 表示平局（handleMove 传 0），必须走 0.5 分支
+    const seatReady = side.every(p => p.s && p.s.pid);
+    let applied = [0, 0];
+    if (seatReady) {
+      const score1 = winner === 1 ? 1 : winner === 2 ? 0 : 0.5;
+      const [d1, d2] = gomokuDeltas({
+        rating1: side[0].rating, rating2: side[1].rating,
+        score1, games1: side[0].games, games2: side[1].games
+      });
+      applied = settleWithBots([d1, d2], [side[0].bot, side[1].bot], seated.length, 2).applied;
+    }
+
+    // 含人机的对局再套一层每日加分上限（只限正分）
+    const hasBot = side.some(p => p.bot);
+    if (hasBot) {
+      const today = dayKey(now);
       for (const p of side) {
-        const s = p.s;
-        if (!s || !s.pid) continue;
-        const num = p.num;
-        const win = winner === num ? 1 : 0;
-        const loss = winner !== 0 && winner !== num ? 1 : 0;
-        const draw = isDraw ? 1 : 0;
-        const d = applied[num - 1];
-        statements.push(
-          db.prepare(
-            `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
-             VALUES (?, 'gomoku', ?, ?, ?, ?, ?, '', 0, ?)
-             ON CONFLICT(user_id, game) DO UPDATE SET
-               name = excluded.name,
-               wins = wins + excluded.wins,
-               losses = losses + excluded.losses,
-               draws = draws + excluded.draws,
-               rating = MAX(100, rating + ?),
-               updated_at = excluded.updated_at`
-          ).bind(s.pid, s.name, win, loss, draw, clampRating(BASE_RATING + d), now, d)
-        );
+        if (p.bot || !p.s || !p.s.pid) continue;
+        const c = capBotGain(applied[p.num - 1], today, p.botDay, p.botGain);
+        applied[p.num - 1] = c.delta;
+        p.botDay = c.day;
+        p.botGain = c.gain;
       }
+    }
+
+    const statements = [];
+    for (const p of side) {
+      const s = p.s;
+      if (!s || !s.pid || p.bot) continue;
+      const num = p.num;
+      const win = winner === num ? 1 : 0;
+      const loss = winner !== 0 && winner !== num ? 1 : 0;
+      const draw = isDraw ? 1 : 0;
+      const d = applied[num - 1];
+      statements.push(
+        db.prepare(
+          `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
+           VALUES (?, 'gomoku', ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, game) DO UPDATE SET
+             name = excluded.name,
+             wins = wins + excluded.wins,
+             losses = losses + excluded.losses,
+             draws = draws + excluded.draws,
+             rating = MAX(100, rating + ?),
+             bot_day = excluded.bot_day,
+             bot_gain = excluded.bot_gain,
+             updated_at = excluded.updated_at`
+        ).bind(s.pid, s.name, win, loss, draw, clampRating(BASE_RATING + d),
+          p.botDay || "", p.botGain || 0, now, d)
+      );
     }
 
     // 棋谱入库：完整走子序列，供复盘

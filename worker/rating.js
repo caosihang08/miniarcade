@@ -278,12 +278,11 @@ export function clampRating(rating) {
 }
 
 // ===== 含人机的对局 =====
-// 铁律：人机对局一律不计分、不写战绩，排行榜上永远不会出现人机数据。
-// 电脑没有账号，但仍然参与名次与表现分计算，只用于局内展示：
+// 人机没有账号、不进排行榜，但必须参与名次与表现分计算：
 //  1. 全是人机的对局：不计算积分，也不写任何战绩（防止刷人机）
 //  2. 人机用固定的"虚拟分"按难度取值，不随对局变化 → 反复刷同一台电脑不会越刷越高
 //  3. 真人占比越低，积分变动越小 → 人机越多，刷分收益越低
-//  4. 算完后真人一律不落库（见各房间 recordResult 的 hasBotSeat 拦截）；人机的变动只作为"表现分"展示
+//  4. 算完后只给真人落库；人机的变动只作为"表现分"展示，不产生实际加减
 
 export const BOT_VIRTUAL_RATING = { easy: 900, normal: 1000, hard: 1100 };
 // 人机按老手的 K 值（16）参与，避免新手被人机一把打穿
@@ -307,7 +306,7 @@ export function botGameFactor(humans, total) {
  * @param {number} humans    真人数量
  * @param {number} total     参与者总数
  * @returns {{ applied: number[], display: number[], factor: number }}
- *   applied：只对真人生效（人机恒为 0）；含人机的对局里这个值不落库
+ *   applied：只对真人生效（人机恒为 0，不落库）
  *   display：结算展示用，真人显示折算后的值，人机显示原始表现分
  */
 export function settleWithBots(deltas, isBot, humans, total) {
@@ -327,4 +326,32 @@ export function settleWithBots(deltas, isBot, humans, total) {
     display.push(v);
   });
   return { applied, display, factor };
+}
+
+// ===== 每日人机局加分上限 =====
+// 即使压制了单局收益，理论上仍可靠"长时间反复刷人机"缓慢抬分；
+// 这里再给一道日上限：只限制正分，输给电脑照常扣分。
+export const BOT_DAILY_GAIN_CAP = 24;
+
+/** 以北京时间（UTC+8）切日，返回 YYYY-MM-DD */
+export function dayKey(ts = Date.now()) {
+  return new Date(ts + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * 计算这一局人机局实际落库的积分变动。
+ * @param {number} delta    折算后的变动（正=加分）
+ * @param {string} day      今天的日期键（dayKey()）
+ * @param {string} prevDay  上次记录人机加分的日期键
+ * @param {number} prevGain 当天已累计的人机加分
+ * @returns {{ delta:number, day:string, gain:number, capped:boolean }}
+ */
+export function capBotGain(delta, day, prevDay, prevGain, cap = BOT_DAILY_GAIN_CAP) {
+  const d = Number(delta) || 0;
+  const today = day || dayKey();
+  const already = prevDay === today ? Math.max(0, Number(prevGain) || 0) : 0;
+  if (d <= 0) return { delta: d, day: today, gain: already, capped: false };
+  const room = Math.max(0, cap - already);
+  const out = Math.min(d, room);
+  return { delta: out, day: today, gain: already + out, capped: out < d };
 }
