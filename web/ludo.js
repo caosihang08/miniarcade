@@ -463,6 +463,14 @@ function handleMessage(data) {
     case "say":
       showBubble(data);
       break;
+    case "cheer":
+      // T4：观战应援条（观战者用快捷语面板发言也会落到这里），只做展示
+      if (window.MiniArcadeCheer) MiniArcadeCheer.onMessage(data);
+      break;
+    case "cheerPrompt":
+      // T4：T0 大事件触发的应援按钮，服务端只发给观战者
+      if (window.MiniArcadeCheer) MiniArcadeCheer.onPrompt(data);
+      break;
     case "presence":
       if (data.name && data.name !== (currentUser && currentUser.displayName)) {
         if (window.MiniArcadeSound) {
@@ -511,6 +519,10 @@ function handleMessage(data) {
       break;
     case "opponentLeft":
       showNotice(data.text || "有人掉线了，60 秒内可重连回原座位", "info");
+      break;
+    case "odds":
+      // T6：服务端算完这一步的胜率后推来的轻量消息，只做展示
+      if (window.MiniArcadeOdds) MiniArcadeOdds.onMessage(data);
       break;
     case "leaderboardStale":
       showNotice("战绩写入失败，稍后刷新页面即可看到最新积分", "error");
@@ -881,6 +893,7 @@ document.querySelectorAll(".chat-tab").forEach((tab) => {
   });
 });
 loadChatOptions();
+if (window.MiniArcadeCheer) MiniArcadeCheer.setSender(send);
 
 // ===== 启动 =====
 async function requireLogin() {

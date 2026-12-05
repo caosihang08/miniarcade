@@ -21,6 +21,10 @@ let goBoardApi = null;
 let goSize = 19;
 let goMoves = [];
 let goScore = null;
+// T6：服务端胜率曲线（按 game_id 拉一次，折线只画一次，之后只移动竖线）
+let oddsCurve = null;
+// T3：AI 复盘报告（按 game_id 拉一次，面板只渲染一次，之后只切换当前步高亮）
+let reviewPanel = null;
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -450,6 +454,8 @@ function renderStep() {
   else if (gameType === "ludo") renderLudo();
   else if (gameType === "go") renderGo();
   else renderGomoku();
+  if (oddsCurve) oddsCurve.setStep(step);
+  if (reviewPanel) reviewPanel.setStep(step);
 }
 
 function setStep(next) {
@@ -606,8 +612,39 @@ async function boot() {
   }
 
   el("replayTimeline").classList.remove("hidden");
+  // T6：按 game_id 拉服务端胜率曲线；拉不到（老对局 / 无权限）就整块隐藏，不报错
+  try {
+    const res = await fetch("/api/odds?game_id=" + encodeURIComponent(gameId), { cache: "no-store" });
+    if (res.ok) {
+      const odds = await res.json();
+      if (window.MiniArcadeOdds) {
+        if (gameType === "gomoku" || gameType === "go") MiniArcadeOdds.setLabels({ 1: "黑", 2: "白" });
+        oddsCurve = MiniArcadeOdds.mountCurve(el("oddsCurve"), odds.rows || []);
+      }
+    }
+  } catch (e) { /* 曲线只是辅助信息，拉不到不影响回放 */ }
   bindTimeline();
   setStep(states.length - 1); // 默认停在终局，像看录像一样可以往回拖
+  // T3：复盘报告放在最后拉（不 await，不阻塞回放）；拉不到就整块隐藏，不报错
+  loadReview();
+}
+
+// T3：按 game_id 拉一页复盘报告。面板只渲染一次，点关键手跳到那一步。
+async function loadReview() {
+  const host = el("reviewPanel");
+  if (!host || !window.MiniArcadeReview) return;
+  try {
+    const res = await fetch("/api/review?game_id=" + encodeURIComponent(gameId), { cache: "no-store" });
+    if (!res.ok) return;
+    const report = await res.json();
+    reviewPanel = MiniArcadeReview.mount(host, report, {
+      onJump(ply) {
+        stopPlay();
+        setStep(ply);
+      }
+    });
+    if (reviewPanel) reviewPanel.setStep(step);
+  } catch (e) { /* 复盘只是辅助信息，拉不到不影响回放 */ }
 }
 
 boot();

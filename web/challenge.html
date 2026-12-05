@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 挑战书</title>
+  <link rel="stylesheet" href="style.css?v=20261205u">
+  <script src="a11y.js?v=20261205u"></script>
+  <script src="prefs.js?v=20261205u"></script>
+  <script src="settings.js?v=20261205u"></script>
+</head>
+<body>
+  <div class="app challenge-app">
+    <nav class="top-nav" data-nav="home" data-guide="site" data-back="index.html" data-back-label="返回游戏列表"></nav>
+
+    <header class="challenge-head">
+      <h1>挑战书</h1>
+      <p class="home-tagline">给对方下一封挑战书：对方不在线也能在方便时走一步</p>
+    </header>
+
+    <section class="challenge-create">
+      <div class="section-head">
+        <h2 class="section-title">发起挑战书</h2>
+        <span class="section-hint">目前只支持五子棋</span>
+      </div>
+      <div class="challenge-create-row">
+        <label class="challenge-label" for="challengeUid">对手 UID</label>
+        <input id="challengeUid" class="challenge-input" type="text" inputmode="numeric"
+               autocomplete="off" placeholder="对方主页里的 8 位数字">
+        <button id="challengeCreate" class="btn btn-small" type="button">发起挑战书</button>
+      </div>
+      <p id="challengeCreateHint" class="challenge-hint"></p>
+      <p class="challenge-note">每一步有 72 小时时限，超时自动判负；挑战书与主积分、排行榜、历史战绩完全独立。</p>
+    </section>
+
+    <section class="challenge-main">
+      <div class="challenge-side">
+        <h2 class="section-title">我的挑战书</h2>
+        <ul id="challengeList" class="challenge-list"></ul>
+        <p id="challengeListHint" class="challenge-hint">加载中…</p>
+        <button id="challengeRefresh" class="btn btn-ghost btn-small" type="button">刷新</button>
+      </div>
+
+      <div class="challenge-detail">
+        <p id="challengeStatus" class="challenge-status">从左边选一封挑战书</p>
+        <p id="challengeMeta" class="challenge-meta"></p>
+        <div class="board-wrap">
+          <div id="challengeBoard" class="board challenge-board"></div>
+        </div>
+        <div class="challenge-actions">
+          <button id="challengeResign" class="btn btn-ghost btn-small" type="button" disabled>认输</button>
+        </div>
+        <p id="challengeHint" class="challenge-hint"></p>
+      </div>
+    </section>
+  </div>
+
+  <script src="guide-data.js?v=20261205u"></script>
+  <script src="guide.js?v=20261205u"></script>
+  <script src="nav.js?v=20261205u"></script>
+  <script src="sound-synth.js?v=20261205u"></script>
+  <script src="sound-files.js?v=20261205u"></script>
+  <script src="sound.js?v=20261205u"></script>
+  <script src="challenge.js?v=20261205u"></script>
+</body>
+</html>

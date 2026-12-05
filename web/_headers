@@ -38,6 +38,8 @@
   Cache-Control: no-cache
 /replay
   Cache-Control: no-cache
+/challenge
+  Cache-Control: no-cache
 
 # 音频与贴图：现在所有引用都带 ?v= 版本号（style.css 的 url()、sound.js 的路径），
 # 换图/换录音必须跑 node tools/bump-version.mjs，所以可以放心 immutable。
@@ -65,6 +67,10 @@
   Cache-Control: public, max-age=31536000, immutable
 /boot-check.js
   Cache-Control: public, max-age=31536000, immutable
+/cheer.js
+  Cache-Control: public, max-age=31536000, immutable
+/challenge.js
+  Cache-Control: public, max-age=31536000, immutable
 /feed.js
   Cache-Control: public, max-age=31536000, immutable
 /game.js
@@ -89,13 +95,19 @@
   Cache-Control: public, max-age=31536000, immutable
 /nav.js
   Cache-Control: public, max-age=31536000, immutable
+/odds.js
+  Cache-Control: public, max-age=31536000, immutable
 /profile.js
   Cache-Control: public, max-age=31536000, immutable
 /replay.js
   Cache-Control: public, max-age=31536000, immutable
+/review.js
+  Cache-Control: public, max-age=31536000, immutable
 /room-ui.js
   Cache-Control: public, max-age=31536000, immutable
 /scoreboard.js
+  Cache-Control: public, max-age=31536000, immutable
+/seasons.js
   Cache-Control: public, max-age=31536000, immutable
 /prefs.js
   Cache-Control: public, max-age=31536000, immutable

@@ -117,3 +117,159 @@ CREATE TABLE IF NOT EXISTS game_stats (
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_stats_game ON game_stats(game, rating DESC, wins DESC);
+
+-- 对局事件流（T0 服务端事件底座，与 migrate-v13.sql 一致）：
+-- 只记录服务端已判定的事实，供成就 / 复盘 / 胜率共用。
+-- 幂等唯一键是 4 列：同一回合（seq）可能出现多个同类事件，
+-- 三列键会把它们吞掉，所以必须带上 payload_json 的哈希一起判重。
+CREATE TABLE IF NOT EXISTS game_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game_id TEXT NOT NULL,
+  room_id TEXT NOT NULL DEFAULT '',
+  game TEXT NOT NULL DEFAULT 'gomoku',
+  seq INTEGER NOT NULL DEFAULT 0,
+  actor_user_id TEXT NOT NULL DEFAULT '',
+  actor_name TEXT NOT NULL DEFAULT '',
+  event_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  payload_hash TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE(game_id, seq, event_type, payload_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_events_game ON game_events(game_id, seq, id);
+CREATE INDEX IF NOT EXISTS idx_game_events_actor ON game_events(actor_user_id, created_at DESC);
+-- 按事件类型过滤（T4 观战应援的「收到 10 次应援」计数，与 migrate-v18.sql 一致）
+CREATE INDEX IF NOT EXISTS idx_game_events_type ON game_events(event_type, created_at DESC);
+
+-- 成就解锁记录与跨局进度（T1 全站成就系统，与 migrate-v14.sql 一致）：
+-- 成就定义在 worker/achievements.js（配置即代码），这里只存解锁事实；
+-- 与主积分、排行榜完全独立，不写 game_stats，不影响 rating。
+-- 主键 (user_id, ach_key) 保证重复触发只留一行（幂等）。
+CREATE TABLE IF NOT EXISTS user_achievements (
+  user_id TEXT NOT NULL,
+  ach_key TEXT NOT NULL,
+  unlocked_at INTEGER NOT NULL,
+  game_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (user_id, ach_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_achievements_key ON user_achievements(ach_key, user_id);
+
+-- 跨局进度：win_gomoku / win_go / win_uno / win_ludo（四款各赢一局）、bot_streak（人机连胜）
+CREATE TABLE IF NOT EXISTS achievement_progress (
+  user_id TEXT NOT NULL,
+  ach_key TEXT NOT NULL,
+  value INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, ach_key)
+);
+
+-- 每一步的胜率时序（T6 服务端实时胜率引擎，与 migrate-v15.sql 一致）：
+-- 只记录服务端算出来的估算胜率，与主积分、排行榜、成就表完全独立。
+-- 主键 (game_id, ply, seat) 保证"每一步每个座位一行"；INSERT OR REPLACE 写入（悔棋会回退步号）。
+-- position_hash 是局面快照的 SHA-256：同一局面不重复计算（内存缓存 + D1 缓存）。
+CREATE TABLE IF NOT EXISTS game_odds (
+  game_id TEXT NOT NULL,
+  ply INTEGER NOT NULL DEFAULT 0,
+  seat INTEGER NOT NULL DEFAULT 0,
+  win_prob REAL NOT NULL DEFAULT 0.5,
+  delta REAL NOT NULL DEFAULT 0,
+  method TEXT NOT NULL DEFAULT '',
+  compute_ms REAL NOT NULL DEFAULT 0,
+  position_hash TEXT NOT NULL DEFAULT '',
+  computed_at INTEGER NOT NULL,
+  PRIMARY KEY (game_id, ply, seat)
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_odds_game ON game_odds(game_id, ply, seat);
+CREATE INDEX IF NOT EXISTS idx_game_odds_hash ON game_odds(position_hash, game_id);
+
+-- 对局复盘报告（T3 AI 复盘教练，与 migrate-v16.sql 一致）：
+-- 一局一份，主键 game_id；第一次请求时预计算并落库，之后直接读缓存（回放播放不卡顿）。
+-- 只存复盘结论，与主积分、排行榜、成就表、胜率表完全独立。
+CREATE TABLE IF NOT EXISTS game_reviews (
+  game_id TEXT NOT NULL,
+  game TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '',
+  key_count INTEGER NOT NULL DEFAULT 0,
+  ai_calls INTEGER NOT NULL DEFAULT 0,
+  compute_ms REAL NOT NULL DEFAULT 0,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (game_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_reviews_status ON game_reviews(status, created_at DESC);
+
+-- 周赛主题与周榜分数（T2 周赛制 + 独立赛季榜，与 migrate-v17.sql 一致）：
+-- 与主积分、主排行榜、历史战绩完全独立：不写 game_stats，不影响 rating，不改 games 表。
+-- seasons 每个周 ID 一行（第一次有人得分时落库），season_scores 主键 (week_id, user_id)。
+CREATE TABLE IF NOT EXISTS seasons (
+  week_id TEXT PRIMARY KEY,
+  theme_key TEXT NOT NULL DEFAULT '',
+  game TEXT NOT NULL DEFAULT '',
+  variant TEXT NOT NULL DEFAULT '',
+  metric TEXT NOT NULL DEFAULT '',
+  starts_at INTEGER NOT NULL,
+  ends_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS season_scores (
+  week_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  game TEXT NOT NULL DEFAULT '',
+  variant TEXT NOT NULL DEFAULT '',
+  score INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (week_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_season_scores_rank ON season_scores(week_id, score DESC, updated_at ASC);
+
+-- 周赛每日得分上限（P9 防刷，与 migrate-v20.sql 一致）：
+-- 按北京时间自然日记录每人每天已计入周榜的分数，超出上限的部分不再计分。
+-- 与主积分、主排行榜、历史战绩完全独立：只增一张独立表，不动 seasons / season_scores / game_stats / games。
+CREATE TABLE IF NOT EXISTS season_daily_scores (
+  day_key TEXT NOT NULL,
+  week_id TEXT NOT NULL DEFAULT '',
+  user_id TEXT NOT NULL,
+  score INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day_key, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_season_daily_user ON season_daily_scores (user_id, day_key);
+
+-- 异步对弈 / 挑战书（T5，与 migrate-v19.sql 一致）：
+-- 对局状态全部存 D1（棋盘 / 走子序列 / 轮次 / 时间戳），不复用实时房间的 DO 对局状态机，
+-- WS 只做"对手走了一步"的在线通知。与主积分、主排行榜、历史战绩、成就、胜率、周赛表完全独立：
+-- 不写 game_stats，不影响 rating，不改 games 表，不参与任何对局判定。
+CREATE TABLE IF NOT EXISTS challenges (
+  id TEXT PRIMARY KEY,
+  game TEXT NOT NULL DEFAULT 'gomoku',
+  challenger_user_id TEXT NOT NULL,
+  challenger_name TEXT NOT NULL DEFAULT '',
+  challenger_uid TEXT NOT NULL DEFAULT '',
+  opponent_user_id TEXT NOT NULL,
+  opponent_name TEXT NOT NULL DEFAULT '',
+  opponent_uid TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',      -- active | finished
+  board_json TEXT NOT NULL DEFAULT '[]',
+  moves_json TEXT NOT NULL DEFAULT '[]',
+  move_count INTEGER NOT NULL DEFAULT 0,
+  turn INTEGER NOT NULL DEFAULT 1,
+  winner INTEGER NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL DEFAULT '',
+  win_line_json TEXT NOT NULL DEFAULT '[]',
+  turn_started_at INTEGER NOT NULL DEFAULT 0,
+  turn_deadline INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  finished_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_challenges_challenger ON challenges(challenger_user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_challenges_opponent ON challenges(opponent_user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_challenges_deadline ON challenges(status, turn_deadline);

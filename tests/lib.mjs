@@ -33,6 +33,86 @@ export function summary() {
 
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 轮询直到条件成立（或超时返回 null）：优先用"轮询条件"而不是固定 sleep，
+// 本地 wrangler dev 的 DO 唤醒 / 广播时序不稳定，固定 sleep 会读到上一份旧状态。
+export async function waitFor(fn, timeoutMs = 10000, intervalMs = 80) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() >= end) return null;
+    await wait(intervalMs);
+  }
+}
+
+// 飞行棋状态签名：只在服务端状态真的变了时才发下一条消息，
+// 状态长时间不变（消息被丢弃 / DO 还没醒）就按 retryMs 重发同一条。
+export function ludoSignature(s) {
+  if (!s) return "";
+  return JSON.stringify([s.phase, s.turn, s.turnSeq, s.dice, s.needPass ? 1 : 0, s.sixStreak || 0]);
+}
+
+// 飞行棋对局驱动：只读服务端广播的状态来推进对局（掷骰 / 走棋 / 过牌），
+// 不上报任何结果。时间上限用毫秒而不是固定次数，给足余量；开局用轮询条件等待。
+// opts: { maxMs, intervalMs, retryMs, stopWhen(state, result) }
+export async function driveLudo(a, b, opts = {}) {
+  const maxMs = Number(opts.maxMs) || 20000;
+  const intervalMs = Number(opts.intervalMs) || 60;
+  const retryMs = Number(opts.retryMs) || 700;
+  const stopWhen = typeof opts.stopWhen === "function" ? opts.stopWhen : null;
+  const result = { started: false, moved: false, tookOff: false, finished: false, iterations: 0, elapsedMs: 0 };
+  const begin = Date.now();
+
+  // 1) 先等开局：轮询到 phase 离开 waiting 为止（不再靠固定 700ms）
+  const first = await waitFor(() => {
+    const s = last(a, "state");
+    return s && s.phase !== "waiting" ? s : null;
+  }, 20000, 100);
+  result.started = !!first;
+  if (!first) { result.elapsedMs = Date.now() - begin; return result; }
+
+  let lastSig = "";
+  let lastSendAt = 0;
+  while (Date.now() - begin < maxMs) {
+    const s = last(a, "state");
+    result.iterations++;
+    if (!s) { await wait(intervalMs); continue; }
+    if (s.phase === "finished") { result.finished = true; break; }
+    // 还没开局 / 状态滞后：继续等，不直接放弃（旧写法在这里 break，会让整局一个事件都没有）
+    if (s.phase !== "playing") { await wait(intervalMs); continue; }
+
+    const mine = (s.pieces && s.pieces["1"]) || [];
+    if (mine.some((p) => p && p.z !== "base")) result.moved = true;
+    if (mine.some((p) => p && p.z !== "base" && p.z !== "home")) result.tookOff = true;
+    if (stopWhen && stopWhen(s, result)) break;
+
+    const ws = s.turn === 1 ? a : b;
+    const sig = ludoSignature(s);
+    const now = Date.now();
+    if (sig === lastSig && now - lastSendAt < retryMs) { await wait(intervalMs); continue; }
+    lastSig = sig;
+    lastSendAt = now;
+
+    if (!s.dice) {
+      send(ws, { type: "roll" });
+    } else if (s.needPass) {
+      send(ws, { type: "pass" });
+    } else {
+      const list = (s.pieces && s.pieces[String(s.turn)]) || [];
+      // 掷 6 时优先出动（起飞），否则走第一枚能走的棋子
+      let idx = -1;
+      if (s.dice === 6) idx = list.findIndex((p) => p && p.z === "base");
+      if (idx < 0) idx = list.findIndex((p) => p && p.z !== "base" && p.z !== "home");
+      if (idx < 0) idx = list.findIndex((p) => p && p.z !== "home");
+      if (idx >= 0) send(ws, { type: "move", piece: idx });
+      else send(ws, { type: "pass" });
+    }
+    await wait(intervalMs);
+  }
+  result.elapsedMs = Date.now() - begin;
+  return result;
+}
+
 export function unique(prefix) {
   return prefix + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 4);
 }

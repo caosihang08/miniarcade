@@ -4,6 +4,9 @@
 const el = (id) => document.getElementById(id);
 const Go = window.MiniArcadeGo;
 
+// T6：胜率提示里的座位名（围棋是黑 / 白）
+if (window.MiniArcadeOdds) MiniArcadeOdds.setLabels({ 1: "黑", 2: "白" });
+
 const lobby = el("lobby");
 const gameRoom = el("gameRoom");
 const nameInput = el("nameInput");
@@ -378,11 +381,23 @@ function handleMessage(data) {
     case "say":
       showBubble(data);
       break;
+    case "cheer":
+      // T4：观战应援条（观战者用快捷语面板发言也会落到这里），只做展示
+      if (window.MiniArcadeCheer) MiniArcadeCheer.onMessage(data);
+      break;
+    case "cheerPrompt":
+      // T4：T0 大事件触发的应援按钮，服务端只发给观战者
+      if (window.MiniArcadeCheer) MiniArcadeCheer.onPrompt(data);
+      break;
     case "system":
       showNotice(data.text, "info");
       break;
     case "players":
       updatePlayers(data.players);
+      break;
+    case "odds":
+      // T6：服务端算完这一步的胜率后推来的轻量消息，只做展示
+      if (window.MiniArcadeOdds) MiniArcadeOdds.onMessage(data);
       break;
     case "leaderboardStale":
       showNotice("战绩写入失败，排行榜可能未更新", "error");
@@ -1151,6 +1166,7 @@ document.querySelectorAll(".chat-tab").forEach((tab) => {
 });
 
 loadChatOptions();
+if (window.MiniArcadeCheer) MiniArcadeCheer.setSender(send);
 
 // 建房默认公开与否跟设置走
 if (window.MiniArcadeSettings && el("publicRoom")) {

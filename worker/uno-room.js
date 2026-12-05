@@ -9,6 +9,7 @@ import {
 } from "./rating.js";
 import { randomInt, shuffle } from "./rng.js";
 import { hostInfo } from "./room-host.js";
+import { UNO_KEY_VALUES } from "./odds.js";
 import {
   ai, botLevelAt,
   isBot, isBotPid, BotScheduler,
@@ -45,6 +46,9 @@ export class UnoRoom extends RoomCore {
 
   // ===== 连接入口 =====
   async fetch(request) {
+    // T5：挑战书在线通知（Worker 内部请求；只转发一条通知，不承载任何对局状态）
+    const internal = await this.handleInternalNotify(request);
+    if (internal) return internal;
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected websocket", { status: 426 });
     }
@@ -112,6 +116,7 @@ export class UnoRoom extends RoomCore {
       case "leave": await this.handleLeave(ws, a, state, data); break;
       case "peek": await this.handlePeek(ws, a, state, data); break;
       case "say": await this.handleSay(ws, a, data); break;
+      case "cheer": await this.handleCheer(ws, a, data); break;
     }
   }
 
@@ -131,9 +136,17 @@ export class UnoRoom extends RoomCore {
 
   // 开一局（首次开始与再来一局共用）
   async beginGame(state) {
+    const wasFinished = state.phase === PHASE.FINISHED;
+    const by = state.rematchBy;
+    const prevGameId = state.eventGameId || "";
     this.reseatBotsForNewGame(state);   // 上一局的电脑已销毁：这里补一台全新的临时人机
+    this.beginEventStream(state);
     state.rematchBy = 0;
     this.startGame(state);
+    // T6：开局局面（ply=0）；手牌已发完，快照只读不改判定
+    this.noteOdds(state, 0, this.oddsSnapshot(state));
+    // T0 埋点：重开属于新一局的事件，seq 从 0 起
+    if (wasFinished) this.emitGameEvent(state, "rematch", by, { by, prevGameId });
     await this.setState(state);
     await this.markLive(state);
     await this.broadcastState(state);
@@ -212,6 +225,7 @@ export class UnoRoom extends RoomCore {
     state.unoPending = null;
     state.hasDrawn = 0;
     state.history = [];
+    state.actSeq = 0;               // T0：本局动作序号，只用于事件 seq，不参与任何判定
     state.startedAt = Date.now();
     state.lastAction = `开局：翻开 ${cardName(top)}`;
 
@@ -256,6 +270,11 @@ export class UnoRoom extends RoomCore {
   }
 
   // ===== 出牌 =====
+  // T0：本局事件的 seq 用动作序号（每个动作 +1）
+  eventSeq(state) {
+    return Number(state.actSeq) || 0;
+  }
+
   async handlePlay(ws, a, state, data) {
     if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
     const seat = a.player;
@@ -285,6 +304,7 @@ export class UnoRoom extends RoomCore {
     }
 
     // 出牌
+    state.actSeq = (state.actSeq || 0) + 1;
     hand.splice(idx, 1);
     this.perfOf(state, seat).plays += 1;
     state.discard.push(card);
@@ -304,6 +324,11 @@ export class UnoRoom extends RoomCore {
         t: "play", seat, card: { ...card }, color: state.currentColor,
         turn: 0, dir: state.direction, draws: [], skipped: [], win: true
       });
+      // T0 埋点：只记录服务端已判定的出牌事实，不改任何判定
+      this.emitGameEvent(state, "move", seat, {
+        kind: "play", seat, card: { c: card.c, v: card.v }, color: state.currentColor, win: true
+      });
+      if (card.v === "w4") this.emitGameEvent(state, "four", seat, { seat, victim: 0, color: state.currentColor });
       this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v }, color: state.currentColor, effect: card.v, win: true });
       await this.finishGame(state, seat);
       return;
@@ -313,11 +338,21 @@ export class UnoRoom extends RoomCore {
     state.unoPending = hand.length === 1 ? { seat, at: Date.now(), called: false } : null;
 
     const effects = this.applyEffect(state, card, seat);
+    // T0 埋点：出牌 / +4 / 罚摸
+    this.emitGameEvent(state, "move", seat, {
+      kind: "play", seat, card: { c: card.c, v: card.v }, color: state.currentColor,
+      turn: state.turn, dir: state.direction
+    });
+    if (card.v === "w4") this.emitGameEvent(state, "four", seat, { seat, victim: effects.draws[0]?.seat || 0, color: state.currentColor });
+    for (const d of effects.draws) {
+      this.emitGameEvent(state, "penalty", seat, { seat, victim: d.seat, cards: (d.cards || []).length, by: card.v });
+    }
     this.recordEvent(state, {
       t: "play", seat, card: { ...card }, color: state.currentColor,
       turn: state.turn, dir: state.direction,
       draws: effects.draws, skipped: effects.skipped
     });
+    this.noteUnoHands(state);   // T1：只统计手牌落后幅度，不改判定
     this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v }, color: state.currentColor, effect: card.v });
     await this.setState(state);
     await this.broadcastState(state);
@@ -368,6 +403,7 @@ export class UnoRoom extends RoomCore {
     if (state.hasDrawn === seat) return this.err(ws, "这一轮已经摸过了");
 
     const card = this.drawCards(state, seat, 1)[0];
+    state.actSeq = (state.actSeq || 0) + 1;
     this.perfOf(state, seat).draws += 1;   // 主动摸牌；被罚摸不算失误
     const top = state.discard[state.discard.length - 1];
     const playable = card && isPlayable(card, top, state.currentColor)
@@ -389,6 +425,9 @@ export class UnoRoom extends RoomCore {
       t: "draw", seat, card: card ? { ...card } : null,
       turn: state.turn, hasDrawn: state.hasDrawn === seat
     });
+    // T0 埋点：主动摸牌
+    this.emitGameEvent(state, "move", seat, { kind: "draw", seat, playable: !!playable, turn: state.turn });
+    this.noteUnoHands(state);   // T1：只统计手牌落后幅度，不改判定
     this.broadcast({ type: "drew", seat, playable: !!playable });
     await this.setState(state);
     await this.broadcastState(state);
@@ -409,7 +448,10 @@ export class UnoRoom extends RoomCore {
     // 过牌同样意味着回合已经推进，错过喊 UNO 的窗口关闭
     if (state.unoPending) state.unoPending = null;
     this.syncUnoPending(state);
+    state.actSeq = (state.actSeq || 0) + 1;
     this.recordEvent(state, { t: "pass", seat, turn: state.turn });
+    // T0 埋点：主动过牌
+    this.emitGameEvent(state, "move", seat, { kind: "pass", seat, turn: state.turn });
     this.broadcast({ type: "passed", seat });
     await this.setState(state);
     await this.broadcastState(state);
@@ -431,7 +473,12 @@ export class UnoRoom extends RoomCore {
     state.unoPending.called = true;
     this.perfOf(state, seat).unoCalls += 1;
     state.lastAction = `${a.name} 喊了 UNO！`;
+    state.actSeq = (state.actSeq || 0) + 1;
     this.recordEvent(state, { t: "uno", seat });
+    // T0 埋点：喊 UNO
+    this.emitGameEvent(state, "uno_call", seat, { seat });
+    // T1：喊 UNO 是服务端已判定的事实 → 解锁「UNO 喊出口」
+    this.unlockForSeat(state, seat, ["first_uno_call"]);
     this.broadcast({ type: "unoCalled", seat });
     await this.setState(state);
     await this.broadcastState(state);
@@ -456,7 +503,12 @@ export class UnoRoom extends RoomCore {
     this.markPressure(state, seat, victim, got.length);
     state.unoPending = null;
     state.lastAction = `${a.name} 抓到 ${this.seatName(state, victim)} 没喊 UNO，罚摸 2 张`;
+    state.actSeq = (state.actSeq || 0) + 1;
     this.recordEvent(state, { t: "catch", actor: seat, victim, cards: got });
+    // T0 埋点：抓 UNO + 罚摸
+    this.emitGameEvent(state, "uno_catch", seat, { actor: seat, victim, cards: got.length });
+    this.emitGameEvent(state, "penalty", seat, { seat, victim, cards: got.length, by: "catch" });
+    this.noteUnoHands(state);   // T1：只统计手牌落后幅度，不改判定
     this.broadcast({ type: "caught", actor: seat, victim });
     await this.setState(state);
     await this.broadcastState(state);
@@ -689,6 +741,27 @@ export class UnoRoom extends RoomCore {
   }
 
   async settleResult(state, winnerSeat) {
+    // T0 埋点：终局事件只在这里发（服务端权威结算点），不改任何判定
+    this.emitGameEvent(state, "win", winnerSeat, {
+      winner: winnerSeat,
+      cardsLeft: Object.fromEntries(
+        this.seatedSeats(state).map((n) => [n, (state.hands?.[String(n)] || []).length])
+      )
+    });
+    // T2 周赛：胜场只在服务端权威结算点记分（独立表，不碰主积分与排行榜）
+    this.noteSeasonScore(state, "wins", winnerSeat);
+    // T1 结算点判定：只写独立表，不改判定、不碰主积分与排行榜
+    // UNO 没有服务端逐手计时（quickMs = -1，不参与「读秒反杀」）；被抓 UNO 后仍取胜用服务端 perf 判定
+    const deficit = this.achStat(state).deficit;
+    this.judgeSettle(state, this.seatedSeats(state).map((n) => ({
+      seat: n,
+      won: n === winnerSeat,
+      quickMs: -1,
+      deficit: deficit[String(n)] || 0,
+      extra: n === winnerSeat && ((state.perf && state.perf[String(n)] && state.perf[String(n)].caught) || 0) > 0
+        ? ["caught_uno_win"]
+        : []
+    })));
     const db = this.env.DB;
     if (!db) return;
     const seats = this.seatedSeats(state);
@@ -742,7 +815,7 @@ export class UnoRoom extends RoomCore {
                             move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
          VALUES (?, ?, 'uno', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
-        `${state.roomId}-${now}`,
+        state.eventGameId || `${state.roomId}-${now}`,
         state.roomId,
         state.seats["1"]?.pid && !isBotPid(state.seats["1"].pid) ? state.seats["1"].pid : null,
         state.seats["2"]?.pid && !isBotPid(state.seats["2"].pid) ? state.seats["2"].pid : null,
@@ -774,6 +847,24 @@ export class UnoRoom extends RoomCore {
   // 回放事件：只记录"发生了什么"，前端按顺序重放即可还原任意一步
   recordEvent(state, event) {
     if (state.replay && Array.isArray(state.replay.events)) state.replay.events.push(event);
+    // T6：每个回放事件对应一个胜率时序点；ply = 回放事件序号，与回放页的步号一一对应
+    const ply = state.replay && Array.isArray(state.replay.events) ? state.replay.events.length : 0;
+    this.noteOdds(state, ply, this.oddsSnapshot(state));
+  }
+
+  // T6：本步局面快照（只读拷贝，不改任何判定）
+  oddsSnapshot(state) {
+    const seats = this.seatedSeats(state);
+    return {
+      seats: seats.slice(),
+      deckCount: (state.deck || []).length,
+      hands: seats.map((n) => {
+        const hand = (state.hands && state.hands[String(n)]) || [];
+        let key = 0;
+        for (const c of hand) if (c && UNO_KEY_VALUES.has(c.v)) key++;
+        return { seat: n, count: hand.length, key };
+      })
+    };
   }
 
   // 当局表现采集（服务端权威，前端无法伪造）
@@ -980,6 +1071,7 @@ export class UnoRoom extends RoomCore {
     const seat = state.turn;
     const bot = state.bots[String(seat)];
     if (!bot) return;
+    state.actSeq = (state.actSeq || 0) + 1;   // T0：电脑的一次行动也算一个动作序号
     const hand = state.hands[String(seat)] || [];
     const counts = Object.fromEntries(
       this.seatedSeats(state).map((n) => [n, (state.hands?.[String(n)] || []).length])
@@ -1013,6 +1105,8 @@ export class UnoRoom extends RoomCore {
       state.lastAction = `${bot.name} 选择过牌`;
       this.syncUnoPending(state);
       this.recordEvent(state, { t: "pass", seat, turn: state.turn });
+      // T0 埋点：电脑过牌
+      this.emitGameEvent(state, "move", seat, { kind: "pass", seat, turn: state.turn });
       this.broadcast({ type: "passed", seat });
     } else {
       await this.botDraw(state, seat, bot.name);
@@ -1038,6 +1132,9 @@ export class UnoRoom extends RoomCore {
       t: "draw", seat, card: card ? { ...card } : null,
       turn: state.turn, hasDrawn: state.hasDrawn === seat
     });
+    // T0 埋点：电脑摸牌
+    this.emitGameEvent(state, "move", seat, { kind: "draw", seat, playable: !!playable, turn: state.turn });
+    this.noteUnoHands(state);   // T1：只统计手牌落后幅度，不改判定
     this.broadcast({ type: "drew", seat, playable: !!playable });
   }
 
@@ -1059,6 +1156,11 @@ export class UnoRoom extends RoomCore {
         t: "play", seat, card: { ...card }, color: state.currentColor,
         turn: 0, dir: state.direction, draws: [], skipped: [], win: true
       });
+      // T0 埋点：电脑出完最后一张
+      this.emitGameEvent(state, "move", seat, {
+        kind: "play", seat, card: { c: card.c, v: card.v }, color: state.currentColor, win: true
+      });
+      if (card.v === "w4") this.emitGameEvent(state, "four", seat, { seat, victim: 0, color: state.currentColor });
       this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v },
         color: state.currentColor, effect: card.v, win: true });
       this.bot.clear();
@@ -1069,16 +1171,37 @@ export class UnoRoom extends RoomCore {
     if (hand.length === 1) {
       this.perfOf(state, seat).unoCalls += 1;
       this.recordEvent(state, { t: "uno", seat });
+      // T0 埋点：电脑自动喊 UNO
+      this.emitGameEvent(state, "uno_call", seat, { seat, auto: true });
       this.broadcast({ type: "unoCalled", seat });
     }
     const effects = this.applyEffect(state, card, seat);
+    // T0 埋点：出牌 / +4 / 罚摸
+    this.emitGameEvent(state, "move", seat, {
+      kind: "play", seat, card: { c: card.c, v: card.v }, color: state.currentColor,
+      turn: state.turn, dir: state.direction
+    });
+    if (card.v === "w4") this.emitGameEvent(state, "four", seat, { seat, victim: effects.draws[0]?.seat || 0, color: state.currentColor });
+    for (const d of effects.draws) {
+      this.emitGameEvent(state, "penalty", seat, { seat, victim: d.seat, cards: (d.cards || []).length, by: card.v });
+    }
     this.recordEvent(state, {
       t: "play", seat, card: { ...card }, color: state.currentColor,
       turn: state.turn, dir: state.direction,
       draws: effects.draws, skipped: effects.skipped
     });
+    this.noteUnoHands(state);   // T1：只统计手牌落后幅度，不改判定
     this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v },
       color: state.currentColor, effect: card.v });
+  }
+
+  // T1：本局手牌落后幅度（只增字段，供「逆转胜」判定；不改任何判定）
+  noteUnoHands(state) {
+    const seats = this.seatedSeats(state);
+    if (seats.length < 2) return;
+    const counts = seats.map((n) => (state.hands?.[String(n)] || []).length);
+    const least = Math.min(...counts);
+    seats.forEach((n, i) => this.noteDeficit(state, n, counts[i] - least));
   }
 
   snapshotFor(state, seat) {

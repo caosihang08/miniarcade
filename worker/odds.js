@@ -1,0 +1,695 @@
+// T6 服务端实时胜率引擎：纯函数估算 + 局面哈希缓存 + 熔断降级 + 时序存储 + 查询 API。
+//
+// 铁律：
+//  - 只做"轻量可复现估算"，不是真实胜率真值；所有数字都能追溯到「输入局面 → 公式/参数 → 输出」。
+//  - 不改任何游戏的规则、计分、胜负判定；不改 web/ai-core.js / web/go-core.js 的决策算法。
+//    围棋只**只读复用** go-core.js 里现成的 areaScore + 1/(1+exp(-diff/12))（k=12），不另造公式。
+//  - 胜率只写独立表 game_odds，不写 game_stats，不影响主积分与排行榜。
+//  - 计算是纯函数：同一局面重复计算结果逐位一致（测试里有断言）。
+import { getCurrentUser } from "./auth.js";
+import { json, parseJsonArray } from "./http.js";
+import { TRACK, ENTRIES, LANE_LEN, stepPiece, progressOf } from "./ludo-rules.js";
+import "../web/go-core.js";
+
+const Go = globalThis.MiniArcadeGo;
+
+// ===================================================================
+// 参数常量（全部写进 innovation-log.md，测试里逐条断言）
+// ===================================================================
+
+// ---- 熔断与缓存 ----
+export const CIRCUIT_MS = 50;                 // 单次计算超过 50ms → 降级
+export const CIRCUIT_CONSECUTIVE_ALERT = 3;   // 连续降级达到 3 次 → 报警到日志
+export const CACHE_LIMIT = 512;               // 内存缓存条目上限（超出按先进先出淘汰）
+export const MAX_ODDS_ROWS = 4000;            // 单局曲线最多返回多少行
+export const GAME_ID_RE = /^[\w.:-]{1,64}$/;
+export const ODDS_NOTE = "这是轻量估算，不是真实胜率真值";
+
+// ---- 五子棋：连子威胁评分 → sigmoid(w·score + b) ----
+export const GOMOKU_SIZE = 15;
+export const GOMOKU_WEIGHTS = {
+  five: 100,        // 五连（已获胜）
+  openFour: 30,     // 活四
+  four: 12,         // 冲四
+  openThree: 6,     // 活三
+  sleepThree: 2,    // 眠三
+  openTwo: 1,       // 活二
+  sleepTwo: 0.4     // 眠二
+};
+export const GOMOKU_SCALE = 0.08;             // w：sigmoid 的斜率
+export const GOMOKU_BIAS = 0;                 // b：sigmoid 的偏置
+export const GOMOKU_LIGHT_STONE = 0.15;       // 降级方法里"子数差"的折算权重
+export const GOMOKU_ITER_CAP = 20000;        // 扫描步数上限（15×15×4 方向 = 900，远小于上限）
+
+// ---- 围棋：只读复用 go-core.js 的目差映射 ----
+export const GO_K = 12;                       // 1/(1+exp(-diff/12))，与 go-core.js 第 713 行一致
+export const GO_ITER_CAP = 4000;
+
+// ---- UNO：剩余手牌 + 关键牌 → 期望轮次 → softmax（多项 logistic）----
+export const UNO_KEY_VALUES = new Set(["w4", "wild", "skip"]);
+export const UNO_BASE_PLAYS = 1.0;            // 每轮基础出牌张数
+export const UNO_KEY_PLAY_BONUS = 0.35;       // 每张关键牌带来的额外出牌效率
+export const UNO_HAND_EPS = 0.5;              // 手牌数 +0.5：避免 0 张时除出 0 轮
+export const UNO_TEMPERATURE = 3.0;           // softmax 温度（单位：期望轮次）
+export const UNO_ITER_CAP = 64;
+
+// ---- 飞行棋：马尔可夫 DP 期望剩余掷骰数 → 领先度 → softmax ----
+export const LUDO_DIE = [1, 2, 3, 4, 5, 6];
+export const LUDO_DIE_PROB = 1 / 6;
+export const LUDO_TEMPERATURE = 12;           // softmax 温度（单位：期望剩余掷骰数）
+export const LUDO_DP_ITER_CAP = 400;          // 归家道值迭代上限
+export const LUDO_DP_EPS = 1e-9;              // 归家道值迭代收敛阈值
+export const LUDO_ITER_CAP = 20000;           // 状态转移总步数上限（实测约 3.7k，远小于上限）
+export const LUDO_LIGHT_TEMPERATURE = 250;    // 降级方法：按 progressOf 进度之和做 softmax
+
+// ---- 方法名（写进 game_odds.method；降级方法以 _light 结尾）----
+export const METHODS = {
+  gomoku: "gomoku_threat_sigmoid_v1",
+  gomokuLight: "gomoku_threat_light_v1",
+  go: "go_area_diff_k12_v1",
+  goLight: "go_stone_diff_light_v1",
+  uno: "uno_hand_logistic_v1",
+  unoLight: "uno_hand_light_v1",
+  ludo: "ludo_dp_expected_rolls_v1",
+  ludoLight: "ludo_progress_light_v1"
+};
+export const DEGRADED_METHODS = new Set([
+  METHODS.gomokuLight, METHODS.goLight, METHODS.unoLight, METHODS.ludoLight
+]);
+
+export const ODDS_INSERT_SQL = `INSERT OR REPLACE INTO game_odds
+  (game_id, ply, seat, win_prob, delta, method, compute_ms, position_hash, computed_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+// ===================================================================
+// 小工具
+// ===================================================================
+
+function nowMs() {
+  return (typeof performance !== "undefined" && performance && performance.now)
+    ? performance.now()
+    : Date.now();
+}
+
+export function sigmoid(x) {
+  return 1 / (1 + Math.exp(-x));
+}
+
+// 多项 logistic（softmax）：保证各座位胜率之和为 1
+export function softmax(scores, temperature) {
+  const t = temperature > 0 ? temperature : 1;
+  const list = scores.map((s) => (Number.isFinite(s) ? s : 0));
+  if (!list.length) return [];
+  const max = Math.max(...list);
+  const exps = list.map((s) => Math.exp((s - max) / t));
+  const sum = exps.reduce((a, b) => a + b, 0) || 1;
+  return exps.map((e) => e / sum);
+}
+
+function clampProb(p) {
+  if (!Number.isFinite(p)) return 0.5;
+  return Math.max(0, Math.min(1, p));
+}
+
+// 迭代计数器：超过上限就标记 capped，交给外层降级
+function makeCounter(cap) {
+  const c = Number.isFinite(cap) ? cap : Infinity;
+  return {
+    n: 0,
+    capped: false,
+    tick(k = 1) {
+      this.n += k;
+      if (this.n > c) this.capped = true;
+    }
+  };
+}
+
+function stableStringify(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
+  const keys = Object.keys(value).sort();
+  return "{" + keys.map((k) => JSON.stringify(k) + ":" + stableStringify(value[k])).join(",") + "}";
+}
+
+// 局面快照的 SHA-256（十六进制）：内存缓存与 D1 缓存的键
+export async function hashSnapshot(game, snapshot) {
+  const text = String(game || "") + "|" + stableStringify(snapshot);
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// ===================================================================
+// 五子棋：连子威胁评分
+// ===================================================================
+
+// 扫描全盘，统计某一方的连子威胁得分。light=true 时只数四连 / 五连（降级方法）。
+export function gomokuThreatScore(board, size, player, light = false, counter = null) {
+  const W = GOMOKU_WEIGHTS;
+  const dirs = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  const inside = (r, c) => r >= 0 && r < size && c >= 0 && c < size;
+  let score = 0;
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (!board[r] || board[r][c] !== player) continue;
+      for (const [dr, dc] of dirs) {
+        if (counter) counter.tick(1);
+        const pr = r - dr;
+        const pc = c - dc;
+        // 不是这一串的起点：前一格同色时跳过，保证每串只算一次
+        if (inside(pr, pc) && board[pr][pc] === player) continue;
+        let len = 1;
+        let rr = r + dr;
+        let cc = c + dc;
+        while (inside(rr, cc) && board[rr][cc] === player) { len++; rr += dr; cc += dc; }
+        let openEnds = 0;
+        if (inside(rr, cc) && board[rr][cc] === 0) openEnds++;
+        if (inside(pr, pc) && board[pr][pc] === 0) openEnds++;
+        if (len >= 5) score += W.five;
+        else if (len === 4) {
+          if (openEnds >= 2) score += W.openFour;
+          else if (openEnds === 1) score += W.four;
+        } else if (len === 3) {
+          if (light) continue;
+          if (openEnds >= 2) score += W.openThree;
+          else if (openEnds === 1) score += W.sleepThree;
+        } else if (len === 2) {
+          if (light) continue;
+          if (openEnds >= 2) score += W.openTwo;
+          else if (openEnds === 1) score += W.sleepTwo;
+        }
+      }
+    }
+  }
+  return score;
+}
+
+function gomokuStoneCount(board, size, player) {
+  let n = 0;
+  for (let r = 0; r < size; r++) {
+    const row = board[r];
+    if (!row) continue;
+    for (let c = 0; c < size; c++) if (row[c] === player) n++;
+  }
+  return n;
+}
+
+// 返回 { "1": 黑方胜率, "2": 白方胜率 }
+export function gomokuOdds(board, size = GOMOKU_SIZE, light = false, counter = null) {
+  let diff = gomokuThreatScore(board, size, 1, light, counter)
+    - gomokuThreatScore(board, size, 2, light, counter);
+  if (light) {
+    diff += (gomokuStoneCount(board, size, 1) - gomokuStoneCount(board, size, 2)) * GOMOKU_LIGHT_STONE;
+  }
+  const p1 = clampProb(sigmoid(GOMOKU_SCALE * diff + GOMOKU_BIAS));
+  return { 1: p1, 2: clampProb(1 - p1) };
+}
+
+// ===================================================================
+// 围棋：只读复用 go-core.js 的「目差 → 胜率」映射
+// ===================================================================
+
+// diff = 黑目数 − 白目数 − 贴目；胜率 = 1/(1+exp(-diff/12))（黑方视角）
+// areaScore / engine 都来自 web/go-core.js 的 _internal，只读调用，不改原文件。
+export function goOdds(board, size, komi, light = false, counter = null) {
+  const k = Number.isFinite(Number(komi)) ? Number(komi) : 0;
+  let diff;
+  if (light || !Go || !Go._internal) {
+    let bs = 0;
+    let ws = 0;
+    for (let i = 0; i < board.length; i++) {
+      if (counter) counter.tick(1);
+      if (board[i] === 1) bs++;
+      else if (board[i] === 2) ws++;
+    }
+    diff = bs - ws - k;
+  } else {
+    const e = Go._internal.engine(size);
+    const sc = Go._internal.areaScore(e, Int8Array.from(board));
+    if (counter) counter.tick(board.length);
+    diff = sc.black - sc.white - k;
+  }
+  const p1 = clampProb(1 / (1 + Math.exp(-diff / GO_K)));
+  return { 1: p1, 2: clampProb(1 - p1) };
+}
+
+// ===================================================================
+// UNO：剩余手牌 + 关键牌 → 期望轮次 → softmax
+// ===================================================================
+
+// hands: [{ seat, count, key }]，key = 关键牌（+4 / 万能 / 跳过）张数
+export function unoExpectedRounds(hands, light = false) {
+  return (hands || []).map((h) => {
+    const plays = UNO_BASE_PLAYS + (light ? 0 : UNO_KEY_PLAY_BONUS * (Number(h.key) || 0));
+    return (Math.max(0, Number(h.count) || 0) + UNO_HAND_EPS) / plays;
+  });
+}
+
+export function unoOdds(hands, light = false, counter = null) {
+  const list = (hands || []).map((h) => ({
+    seat: Number(h.seat),
+    count: Number(h.count) || 0,
+    key: Number(h.key) || 0
+  }));
+  if (counter) counter.tick(list.length);
+  const rounds = unoExpectedRounds(list, light);
+  const probs = softmax(rounds.map((r) => -r), UNO_TEMPERATURE);
+  const out = {};
+  list.forEach((h, i) => { out[h.seat] = clampProb(probs[i]); });
+  return out;
+}
+
+// ===================================================================
+// 飞行棋：马尔可夫 DP 期望剩余掷骰数 → 领先度 → softmax
+// ===================================================================
+
+const ludoTables = new Map();
+
+// 每个棋子的"期望剩余掷骰数"表：状态 = 营地 / 校门口 / 外圈 52 格 / 归家道 5 格 / 地道。
+// 转移直接用 ludo-rules.js 的 stepPiece（同色跳 4、大运重卡 12、归家道回弹都在里面），
+// 因此这份 DP 与服务端判定用的是同一套规则，不会分叉。
+function ludoValueTable(color, counter = null) {
+  const cached = ludoTables.get(color);
+  if (cached) return cached;
+  const die = LUDO_DIE;
+  const p = LUDO_DIE_PROB;
+
+  // 1) 归家道：只有 5 个状态且带回弹，做值迭代到收敛
+  const lane = new Array(LANE_LEN).fill(0);
+  for (let it = 0; it < LUDO_DP_ITER_CAP; it++) {
+    let maxDelta = 0;
+    for (let i = 0; i < LANE_LEN; i++) {
+      let acc = 0;
+      for (const d of die) {
+        if (counter) counter.tick(1);
+        const pos = stepPiece({ z: "lane", i }, color, d).pos;
+        acc += pos.z === "home" ? 0 : (pos.z === "lane" ? lane[pos.i] : 0);
+      }
+      const v = 1 + acc * p;
+      const delta = Math.abs(v - lane[i]);
+      if (delta > maxDelta) maxDelta = delta;
+      lane[i] = v;
+    }
+    if (maxDelta < LUDO_DP_EPS) break;
+  }
+
+  // 2) 外圈：只会朝归家道入口单调前进，所以按"到入口的剩余步数"从小到大一遍算完（精确解）
+  const distOf = (i) => ((ENTRIES[color] - i + TRACK.length) % TRACK.length) + 1 + LANE_LEN;
+  const order = [];
+  for (let i = 0; i < TRACK.length; i++) order.push(i);
+  order.sort((a, b) => distOf(a) - distOf(b));
+  const track = new Array(TRACK.length).fill(0);
+  for (const i of order) {
+    let acc = 0;
+    for (const d of die) {
+      if (counter) counter.tick(1);
+      const pos = stepPiece({ z: "track", i }, color, d).pos;
+      acc += pos.z === "home" ? 0
+        : (pos.z === "lane" ? lane[pos.i] : (pos.z === "track" ? track[pos.i] : 0));
+    }
+    track[i] = 1 + acc * p;
+  }
+
+  // 3) 校门口：第 1 步落在本方起飞点，之后沿外圈继续
+  let gateAcc = 0;
+  for (const d of die) {
+    if (counter) counter.tick(1);
+    const pos = stepPiece({ z: "gate", i: 0 }, color, d).pos;
+    gateAcc += pos.z === "home" ? 0
+      : (pos.z === "lane" ? lane[pos.i] : (pos.z === "track" ? track[pos.i] : 0));
+  }
+  const gate = 1 + gateAcc * p;
+
+  // 4) 营地：只有掷 6 才能出动（1/6），其余点数原地不动
+  //    V = 1 + V(gate)/6 + 5V/6  →  V = 6 + V(gate)
+  const base = die.length + gate;
+
+  const table = { lane, track, gate, base };
+  ludoTables.set(color, table);
+  return table;
+}
+
+export function ludoPieceValue(pos, table) {
+  if (!pos || pos.z === "base") return table.base;
+  if (pos.z === "gate") return table.gate;
+  if (pos.z === "track") return table.track[pos.i] || 0;
+  if (pos.z === "lane") return table.lane[pos.i] || 0;
+  return 0;   // home
+}
+
+// sides: [{ seat, faction, pieces: [pos, ...] }]
+export function ludoExpectedRolls(sides, counter = null) {
+  return (sides || []).map((s) => {
+    const table = ludoValueTable(Number(s.faction) || 0, counter);
+    const pieces = Array.isArray(s.pieces) ? s.pieces : [];
+    let sum = 0;
+    for (const p of pieces) {
+      if (counter) counter.tick(1);
+      sum += ludoPieceValue(p, table);
+    }
+    return sum;
+  });
+}
+
+export function ludoOdds(sides, light = false, counter = null) {
+  const list = (sides || []).map((s) => ({
+    seat: Number(s.seat),
+    faction: Number(s.faction) || 0,
+    pieces: Array.isArray(s.pieces) ? s.pieces : []
+  }));
+  let scores;
+  if (light) {
+    // 降级：不做 DP，直接用规则里的 progressOf 进度之和当"领先度"
+    scores = list.map((s) => s.pieces.reduce((sum, p) => sum + progressOf(p, s.faction), 0));
+    if (counter) counter.tick(list.length);
+    const probs = softmax(scores, LUDO_LIGHT_TEMPERATURE);
+    const out = {};
+    list.forEach((s, i) => { out[s.seat] = clampProb(probs[i]); });
+    return out;
+  }
+  const rolls = ludoExpectedRolls(list, counter);
+  const probs = softmax(rolls.map((r) => -r), LUDO_TEMPERATURE);
+  const out = {};
+  list.forEach((s, i) => { out[s.seat] = clampProb(probs[i]); });
+  return out;
+}
+
+// ===================================================================
+// 统一入口：计算 + 熔断降级
+// ===================================================================
+
+function seatsOf(game, snapshot) {
+  if (game === "gomoku" || game === "go") return [1, 2];
+  const list = Array.isArray(snapshot && snapshot.seats) ? snapshot.seats : [];
+  return [...new Set(list.map((n) => Number(n)).filter((n) => Number.isFinite(n)))].sort((a, b) => a - b);
+}
+
+function runMethod(game, snapshot, light, counter) {
+  if (game === "gomoku") {
+    const board = (snapshot && snapshot.board) || [];
+    const size = Number(snapshot && snapshot.size) || GOMOKU_SIZE;
+    const probs = gomokuOdds(board, size, light, counter);
+    return { method: light ? METHODS.gomokuLight : METHODS.gomoku, probs };
+  }
+  if (game === "go") {
+    const board = (snapshot && snapshot.board) || [];
+    const size = Number(snapshot && snapshot.size) || 19;
+    const probs = goOdds(board, size, snapshot ? snapshot.komi : 0, light, counter);
+    return { method: light ? METHODS.goLight : METHODS.go, probs };
+  }
+  if (game === "uno") {
+    const probs = unoOdds((snapshot && snapshot.hands) || [], light, counter);
+    return { method: light ? METHODS.unoLight : METHODS.uno, probs };
+  }
+  if (game === "ludo") {
+    const probs = ludoOdds((snapshot && snapshot.sides) || [], light, counter);
+    return { method: light ? METHODS.ludoLight : METHODS.ludo, probs };
+  }
+  return null;
+}
+
+// 降级统计（模块级）：连续降级达到阈值就报警到日志，不静默
+const stats = { computed: 0, degraded: 0, consecutive: 0, alerts: 0, lastReason: "" };
+
+function noteDegrade(game, reason) {
+  stats.degraded++;
+  stats.consecutive++;
+  stats.lastReason = `${game}:${reason}`;
+  console.error(`[odds] 降级 #${stats.degraded}（连续 ${stats.consecutive}）${game} → ${reason}`);
+  if (stats.consecutive >= CIRCUIT_CONSECUTIVE_ALERT) {
+    stats.alerts++;
+    console.error(`[odds] 报警：连续 ${stats.consecutive} 次降级，最近一次 ${game}（${reason}）`);
+  }
+}
+
+function noteOk() {
+  stats.computed++;
+  stats.consecutive = 0;
+}
+
+export function getOddsStats() {
+  return { ...stats };
+}
+
+// 纯函数：输入「局面快照 + 游戏类型」，输出「各方胜率 + 方法名 + 耗时」。
+// opts.budgetMs / opts.iterCap 只给测试用（用来强制触发熔断），线上用默认值。
+export function computeOdds(game, snapshot, opts = {}) {
+  const g = String(game || "");
+  const budgetMs = Number.isFinite(opts.budgetMs) ? opts.budgetMs : CIRCUIT_MS;
+  const iterCap = Number.isFinite(opts.iterCap) ? opts.iterCap : null;
+  const seats = seatsOf(g, snapshot);
+  if (!seats.length) return null;
+
+  const t0 = nowMs();
+  let full = null;
+  let reason = "";
+  const counter = makeCounter(iterCap === null ? defaultIterCap(g) : iterCap);
+  try {
+    full = runMethod(g, snapshot, false, counter);
+  } catch (e) {
+    full = null;
+    reason = "error:" + ((e && e.message) || e);
+  }
+  const fullMs = nowMs() - t0;
+
+  let used = full;
+  let degraded = false;
+  if (!full) {
+    degraded = true;
+    if (!reason) reason = "unsupported";
+  } else if (counter.capped) {
+    degraded = true;
+    reason = "iter_cap";
+  } else if (fullMs > budgetMs) {
+    degraded = true;
+    reason = `timeout_${Math.round(fullMs)}ms`;
+  }
+
+  if (degraded) {
+    try {
+      used = runMethod(g, snapshot, true, null);
+    } catch (e) {
+      used = null;
+      reason += "|light_error:" + ((e && e.message) || e);
+    }
+    noteDegrade(g, reason);
+  } else {
+    noteOk();
+  }
+  const computeMs = Math.max(0, nowMs() - t0);
+
+  if (!used) return null;
+  const rows = seats
+    .filter((s) => Number.isFinite(Number(used.probs[s])))
+    .map((s) => ({ seat: s, winProb: clampProb(Number(used.probs[s])) }));
+  if (!rows.length) return null;
+  return {
+    game: g,
+    method: used.method,
+    degraded: degraded || DEGRADED_METHODS.has(used.method),
+    reason,
+    computeMs,
+    fullMs,
+    seats: rows
+  };
+}
+
+function defaultIterCap(game) {
+  if (game === "gomoku") return GOMOKU_ITER_CAP;
+  if (game === "go") return GO_ITER_CAP;
+  if (game === "uno") return UNO_ITER_CAP;
+  if (game === "ludo") return LUDO_ITER_CAP;
+  return 100000;
+}
+
+// ===================================================================
+// 缓存 + 存储
+// ===================================================================
+
+const memoryCache = new Map();
+
+function cacheGet(key) {
+  return memoryCache.get(key) || null;
+}
+
+function cacheSet(key, value) {
+  if (memoryCache.size >= CACHE_LIMIT) {
+    const oldest = memoryCache.keys().next().value;
+    if (oldest !== undefined) memoryCache.delete(oldest);
+  }
+  memoryCache.set(key, value);
+}
+
+export function clearOddsCache() {
+  memoryCache.clear();
+  ludoTables.clear();
+}
+
+// D1 缓存：同一局面之前算过（position_hash 命中）就直接复用，不重复算
+async function readD1Cache(db, hash, seats) {
+  try {
+    const { results } = await db.prepare(
+      `SELECT game_id, ply, seat, win_prob, method, compute_ms FROM game_odds
+        WHERE position_hash = ? ORDER BY computed_at DESC LIMIT 32`
+    ).bind(hash).all();
+    const groups = new Map();
+    for (const r of results || []) {
+      const k = `${r.game_id}#${r.ply}`;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
+    }
+    for (const rows of groups.values()) {
+      const method = String(rows[0].method || "");
+      if (!method) continue;
+      const map = new Map(rows.map((r) => [Number(r.seat), r]));
+      if (!seats.every((s) => map.has(s))) continue;
+      return {
+        method,
+        computeMs: Number(rows[0].compute_ms) || 0,
+        seats: seats.map((s) => ({ seat: s, winProb: clampProb(Number(map.get(s).win_prob)) }))
+      };
+    }
+  } catch (e) {
+    console.error("[odds] D1 缓存读取失败", (e && e.message) || e);
+  }
+  return null;
+}
+
+// 一次完整的胜率任务：算（或取缓存）→ 读上一步 → 写时序 → 返回可广播的结果
+export async function computeAndStoreOdds(env, job) {
+  const db = env && env.DB;
+  if (!db || !job) return null;
+  const game = String(job.game || "");
+  const gameId = String(job.gameId || "");
+  const ply = Math.max(0, Math.trunc(Number(job.ply) || 0));
+  if (!game || !gameId) return null;
+
+  const seats = seatsOf(game, job.snapshot);
+  if (!seats.length) return null;
+
+  const hash = await hashSnapshot(game, job.snapshot);
+  const cacheKey = `${game}:${hash}`;
+
+  let core = cacheGet(cacheKey);
+  let cached = !!core;
+  if (!core) {
+    core = await readD1Cache(db, hash, seats);
+    cached = !!core;
+  }
+  if (!core) {
+    const computed = computeOdds(game, job.snapshot);
+    if (!computed) return null;
+    core = {
+      method: computed.method,
+      computeMs: computed.computeMs,
+      seats: computed.seats
+    };
+  }
+  cacheSet(cacheKey, core);
+
+  // delta：相对上一步（ply-1）同一座位的变化；开局（ply=0）记 0
+  let prevMap = new Map();
+  if (ply > 0) {
+    try {
+      const { results } = await db.prepare(
+        "SELECT seat, win_prob FROM game_odds WHERE game_id = ? AND ply = ?"
+      ).bind(gameId, ply - 1).all();
+      prevMap = new Map((results || []).map((r) => [Number(r.seat), Number(r.win_prob)]));
+    } catch (e) {
+      console.error("[odds] 读取上一步胜率失败", gameId, ply, (e && e.message) || e);
+    }
+  }
+
+  const now = Date.now();
+  const rows = core.seats.map((s) => {
+    const prev = prevMap.has(s.seat) ? Number(prevMap.get(s.seat)) : null;
+    return {
+      seat: s.seat,
+      winProb: s.winProb,
+      delta: prev === null ? 0 : s.winProb - prev
+    };
+  });
+
+  try {
+    await db.batch(rows.map((r) => db.prepare(ODDS_INSERT_SQL).bind(
+      gameId, ply, r.seat, r.winProb, r.delta, core.method, core.computeMs, hash, now
+    )));
+  } catch (e) {
+    console.error("[odds] 写入失败", gameId, ply, (e && e.message) || e);
+    return null;
+  }
+
+  return {
+    gameId,
+    game,
+    ply,
+    method: core.method,
+    degraded: DEGRADED_METHODS.has(core.method),
+    computeMs: core.computeMs,
+    positionHash: hash,
+    cached,
+    seats: rows
+  };
+}
+
+// ===================================================================
+// 查询 API：/api/odds?game_id=...
+// ===================================================================
+
+export async function handleOdds(pathname, request, env) {
+  if (pathname !== "/api/odds") return null;
+  if (request.method !== "GET") {
+    return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+  }
+  const db = env && env.DB;
+  if (!db) return json({ error: "数据库暂不可用" }, 500);
+  const user = await getCurrentUser(request, env);
+  if (!user) return json({ error: "请先登录" }, 401);
+
+  const url = new URL(request.url);
+  const gameId = (url.searchParams.get("game_id") || "").trim();
+  if (!gameId) return json({ error: "需要 game_id" }, 400);
+  if (!GAME_ID_RE.test(gameId)) return json({ error: "对局编号格式不正确" }, 400);
+
+  const game = await db.prepare(
+    "SELECT game_id, game, black_user_id, white_user_id, players_json FROM games WHERE game_id = ?"
+  ).bind(gameId).first();
+  let isParticipant = false;
+  if (game) {
+    const participants = parseJsonArray(game.players_json);
+    isParticipant = game.black_user_id === user.userId
+      || game.white_user_id === user.userId
+      || participants.includes(user.userId);
+    if (!isParticipant) return json({ error: "只能查看自己参与的对局胜率" }, 403);
+  } else {
+    // 对局还没结算（games 行未写）：用 T0 事件表确认"我确实在这一局里"，
+    // 服务端权威、可索引、不会退化成全表扫描。
+    const mine = await db.prepare(
+      "SELECT 1 AS ok FROM game_events WHERE game_id = ? AND actor_user_id = ? LIMIT 1"
+    ).bind(gameId, user.userId).first();
+    if (!mine) return json({ error: "对局不存在" }, 404);
+  }
+
+  const { results } = await db.prepare(
+    `SELECT ply, seat, win_prob, delta, method, compute_ms, position_hash, computed_at
+       FROM game_odds WHERE game_id = ? ORDER BY ply ASC, seat ASC LIMIT ?`
+  ).bind(gameId, MAX_ODDS_ROWS).all();
+  const rows = (results || []).map((r) => ({
+    ply: Number(r.ply) || 0,
+    seat: Number(r.seat) || 0,
+    win_prob: Number(r.win_prob),
+    delta: Number(r.delta),
+    method: String(r.method || ""),
+    compute_ms: Number(r.compute_ms) || 0,
+    position_hash: String(r.position_hash || ""),
+    computed_at: Number(r.computed_at) || 0
+  }));
+  return json({
+    game_id: gameId,
+    game: String((game && game.game) || ""),
+    note: ODDS_NOTE,
+    methods: [...new Set(rows.map((r) => r.method))],
+    degradedRows: rows.filter((r) => DEGRADED_METHODS.has(r.method)).length,
+    stats: getOddsStats(),
+    rows
+  });
+}

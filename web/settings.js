@@ -261,7 +261,9 @@ const MiniArcadeSettings = (() => {
       switchRow("autoPublic", "建房默认公开", "新建房间默认出现在首页房间列表；仍可每次手动取消"),
       switchRow("chatBubble", "局内快捷语气泡", "关闭后不再显示飘出的文字气泡，快捷语面板仍可打开"),
       switchRow("showUid", "排行榜显示 UID", "昵称后附带 #UID，方便区分重名玩家"),
-      switchRow("unoSort", "UNO 自动整理手牌", "按颜色与点数排序，摸牌后也会自动归位")
+      switchRow("unoSort", "UNO 自动整理手牌", "按颜色与点数排序，摸牌后也会自动归位"),
+      switchRow("oddsBar", "对局胜率提示", "联机对局里显示「本步胜率变化」一行小字（服务端轻量估算，不是真实胜率）"),
+      switchRow("cheerBar", "观战应援条", "联机对局里显示观战者的应援条与大事件应援按钮；关闭后整条隐藏")
     );
     bodyEl.appendChild(g2);
 

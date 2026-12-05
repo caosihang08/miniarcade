@@ -67,6 +67,72 @@ async function boot() {
     if (cooldown && !cooldown.allowed) startTimer();
   }
   loadBoard();
+  loadAchievements();   // 异步加载徽章，不阻塞首屏
+}
+
+// ===== 成就徽章：数据全部来自服务端 /api/achievements，前端不判定、不上报 =====
+async function loadAchievements() {
+  const grid = el("achGrid");
+  const hint = el("achHint");
+  if (!grid) return;
+  try {
+    const query = isSelf || !profile || !profile.uid ? "" : "?uid=" + encodeURIComponent(profile.uid);
+    const res = await fetch("/api/achievements" + query);
+    if (!res.ok) throw new Error("bad");
+    renderAchievements(await res.json());
+  } catch (e) {
+    // 加载失败不报错：只留一句提示
+    grid.textContent = "";
+    const p = document.createElement("p");
+    p.className = "ach-empty";
+    p.textContent = "成就暂时加载不出来，稍后再试试";
+    grid.appendChild(p);
+    if (hint) hint.textContent = "";
+  }
+}
+
+function renderAchievements(data) {
+  const grid = el("achGrid");
+  const hint = el("achHint");
+  if (!grid) return;
+  const list = Array.isArray(data && data.achievements) ? data.achievements : [];
+  grid.textContent = "";
+  if (!list.length) {
+    const p = document.createElement("p");
+    p.className = "ach-empty";
+    p.textContent = "还没有成就可显示";
+    grid.appendChild(p);
+    if (hint) hint.textContent = "";
+    return;
+  }
+  const got = list.filter((a) => a.unlocked).length;
+  if (hint) hint.textContent = `已解锁 ${got} / ${list.length}`;
+  for (const a of list) {
+    const card = document.createElement("div");
+    card.className = "ach-card" + (a.unlocked ? " is-unlocked" : " is-locked") + (a.pending ? " is-pending" : "");
+
+    const badge = document.createElement("div");
+    badge.className = "ach-badge";
+    // 徽章是服务端模块里的常量内联 SVG（无外部素材、无脚本），只接受 <svg 开头的字符串
+    if (typeof a.svg === "string" && a.svg.startsWith("<svg")) badge.innerHTML = a.svg;
+
+    const name = document.createElement("b");
+    name.className = "ach-name";
+    name.textContent = a.name;
+
+    const desc = document.createElement("p");
+    desc.className = "ach-desc";
+    desc.textContent = a.unlocked ? a.desc : a.hint;   // 未解锁显示条件提示
+
+    const meta = document.createElement("span");
+    meta.className = "ach-meta";
+    meta.textContent = a.pending
+      ? "即将开放"
+      : a.unlocked ? `解锁于 ${fmtTime(a.unlockedAt)}` : `${a.rarityLabel} · ${a.categoryLabel}`;
+
+    card.append(badge, name, desc, meta);
+    grid.appendChild(card);
+  }
 }
 
 // 找不到人 / 加载失败：只留一句说明，把所有"要有资料才有意义"的区块收起来，
@@ -78,7 +144,7 @@ function renderError(title, sub) {
     const node = el(id);
     if (node) node.classList.add("hidden");
   });
-  [".stats-grid", ".rate-bar-wrap", ".profile-meta", ".recent-section"].forEach((sel) => {
+  [".stats-grid", ".rate-bar-wrap", ".profile-meta", ".recent-section", ".ach-section"].forEach((sel) => {
     const node = document.querySelector(sel);
     if (node) node.classList.add("hidden");
   });

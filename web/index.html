@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 小游戏合集</title>
-  <link rel="stylesheet" href="style.css?v=20261205l">
-  <script src="a11y.js?v=20261205l"></script>
-  <script src="prefs.js?v=20261205l"></script>
-  <script src="settings.js?v=20261205l"></script>
+  <link rel="stylesheet" href="style.css?v=20261205u">
+  <script src="a11y.js?v=20261205u"></script>
+  <script src="prefs.js?v=20261205u"></script>
+  <script src="settings.js?v=20261205u"></script>
 </head>
 <body class="home">
   <div class="app home-app">
@@ -24,6 +24,47 @@
     </header>
 
     <div id="guideBannerMount"></div>
+
+    <!-- 本周赛事（T2 周赛制）：主题、剩余时间、我的名次；点开看周榜与往期周榜 -->
+    <section id="seasonSection" class="season-section hidden">
+      <div class="section-head">
+        <h2 class="section-title">本周赛事</h2>
+        <span id="seasonCountdown" class="season-countdown">—</span>
+      </div>
+      <div class="season-card">
+        <div class="season-main">
+          <p id="seasonTitle" class="season-title">加载中…</p>
+          <p id="seasonDesc" class="season-desc"></p>
+          <p id="seasonRule" class="season-rule"></p>
+          <p id="seasonMe" class="season-me"></p>
+        </div>
+        <div class="season-actions">
+          <a id="seasonGo" class="btn btn-small season-go" href="#">去参赛</a>
+          <button id="seasonToggle" class="btn btn-ghost btn-small" type="button"
+                  aria-expanded="false" aria-controls="seasonBoard">查看周榜</button>
+        </div>
+      </div>
+      <div id="seasonBoard" class="season-board hidden">
+        <div class="season-board-head">
+          <label for="seasonWeek" class="season-week-label">往期周榜</label>
+          <select id="seasonWeek" class="season-week"></select>
+          <button id="seasonBack" class="btn btn-ghost btn-small hidden" type="button">回到本周</button>
+        </div>
+        <ol id="seasonList" class="season-list"></ol>
+        <p id="seasonBoardHint" class="season-hint"></p>
+      </div>
+      <p class="season-note">周榜与主积分、排行榜互相独立；每周一 00:00（北京时间）换周清零，往期榜单保留可查。</p>
+    </section>
+
+    <!-- 挑战书（T5 异步对弈）：发起一局，对方不在线也能在方便时走一步 -->
+    <section class="challenge-entry">
+      <div class="section-head">
+        <h2 class="section-title">挑战书</h2>
+        <span class="section-hint">异步对弈 · 五子棋</span>
+      </div>
+      <p class="challenge-entry-desc">给对方下一封挑战书：对方不在线也能在方便时走一步，每步 72 小时，超时自动判负。</p>
+      <a class="btn btn-small challenge-entry-go" href="challenge.html">打开挑战书</a>
+    </section>
 
     <div class="game-grid">
       <!-- 第一款：五子棋（可玩） -->
@@ -148,12 +189,13 @@
       <span>MiniArcade · 从零开始的项目</span>
     </footer>
   </div>
-  <script src="guide-data.js?v=20261205l"></script>
-  <script src="guide.js?v=20261205l"></script>
-  <script src="nav.js?v=20261205l"></script>
-  <script src="sound-synth.js?v=20261205l"></script>
-  <script src="sound-files.js?v=20261205l"></script>
-  <script src="sound.js?v=20261205l"></script>
-  <script src="home.js?v=20261205l"></script>
+  <script src="guide-data.js?v=20261205u"></script>
+  <script src="guide.js?v=20261205u"></script>
+  <script src="nav.js?v=20261205u"></script>
+  <script src="sound-synth.js?v=20261205u"></script>
+  <script src="sound-files.js?v=20261205u"></script>
+  <script src="sound.js?v=20261205u"></script>
+  <script src="seasons.js?v=20261205u"></script>
+  <script src="home.js?v=20261205u"></script>
 </body>
 </html>

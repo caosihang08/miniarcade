@@ -4031,19 +4031,19 @@ html[data-motion="reduced"] *::after {
 
 /* UNO 牌面：纸纹 + 内描边，牌面字符仍由 CSS 文字绘制 */
 .uno-card.card-r {
-  background: url("img/card-face-r.jpg?v=20261205l") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
+  background: url("img/card-face-r.jpg?v=20261205u") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
 }
 .uno-card.card-y {
-  background: url("img/card-face-y.jpg?v=20261205l") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
+  background: url("img/card-face-y.jpg?v=20261205u") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
 }
 .uno-card.card-g {
-  background: url("img/card-face-g.jpg?v=20261205l") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
+  background: url("img/card-face-g.jpg?v=20261205u") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
 }
 .uno-card.card-b {
-  background: url("img/card-face-b.jpg?v=20261205l") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
+  background: url("img/card-face-b.jpg?v=20261205u") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
 }
 .uno-card.card-w {
-  background: url("img/card-face-w.jpg?v=20261205l") center / cover no-repeat,
+  background: url("img/card-face-w.jpg?v=20261205u") center / cover no-repeat,
     conic-gradient(from 45deg, #e5484d 0 25%, #f5c518 0 50%, #30a46c 0 75%, #3b82f6 0 100%);
 }
 
@@ -4056,14 +4056,14 @@ html[data-motion="reduced"] *::after {
     radial-gradient(circle at 18% 12%, rgba(123, 63, 181, 0.1), transparent 34%),
     radial-gradient(circle at 82% 88%, rgba(31, 138, 91, 0.1), transparent 36%),
     linear-gradient(158deg, rgba(42, 33, 25, 0.72), rgba(23, 19, 16, 0.78) 55%, rgba(34, 25, 16, 0.72)),
-    url("img/board-brick.jpg?v=20261205l");
+    url("img/board-brick.jpg?v=20261205u");
   background-size: auto, auto, auto, auto, auto, auto, 256px 256px;
   background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
 }
 
 /* 中央地道门楼：贴图做底，原有 SVG 门楼叠在上面 */
 .ludo-board .cell.center {
-  background-image: url("img/ludo-gate.jpg?v=20261205l");
+  background-image: url("img/ludo-gate.jpg?v=20261205u");
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -4073,7 +4073,7 @@ html[data-motion="reduced"] *::after {
 body.home {
   background-image:
     radial-gradient(circle at 50% 0%, rgba(163, 113, 247, 0.12), transparent 55%),
-    url("img/home-bg.jpg?v=20261205l");
+    url("img/home-bg.jpg?v=20261205u");
   background-size: auto, cover;
   background-position: center top, center center;
   background-repeat: no-repeat, no-repeat;
@@ -4233,7 +4233,7 @@ body.home {
     linear-gradient(rgba(24, 13, 5, 0.34), rgba(24, 13, 5, 0.34)),
     radial-gradient(120% 120% at 18% 8%, rgba(255, 224, 170, 0.14), transparent 52%),
     radial-gradient(120% 120% at 82% 96%, rgba(0, 0, 0, 0.34), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261205l") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261205u") center / cover no-repeat,
     #8a5a2b;
   border: 1px solid rgba(255, 214, 150, 0.22);
   border-radius: 12px;
@@ -4300,7 +4300,7 @@ body.home {
   background:
     radial-gradient(ellipse at 50% 26%, rgba(52, 196, 120, 0.18), transparent 62%),
     radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.55) 88%),
-    url("img/uno-felt.jpg?v=20261205l") center / cover no-repeat,
+    url("img/uno-felt.jpg?v=20261205u") center / cover no-repeat,
     #0a1710;
   border-color: rgba(120, 220, 165, 0.14);
   box-shadow:
@@ -4358,7 +4358,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.2), rgba(30, 17, 6, 0.2)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.2), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261205l") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261205u") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -4606,3 +4606,540 @@ body.home {
 }
 
 
+
+/* ---------- 成就徽章（个人主页）：异步加载，未解锁显示灰色轮廓 + 条件提示 ---------- */
+.ach-section {
+  margin-top: 26px;
+  padding-top: 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.ach-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+}
+.ach-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  text-align: center;
+}
+.ach-badge { width: 48px; height: 48px; }
+.ach-badge svg { width: 100%; height: 100%; display: block; }
+.ach-name { font-size: 13px; color: #e6edf3; }
+.ach-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #8b949e;
+}
+.ach-meta { font-size: 11px; color: #6e7681; }
+.ach-card.is-unlocked {
+  border-color: rgba(242, 204, 96, 0.35);
+  background: rgba(242, 204, 96, 0.06);
+}
+.ach-card.is-locked .ach-badge,
+.ach-card.is-pending .ach-badge {
+  filter: grayscale(1);
+  opacity: 0.4;
+}
+.ach-card.is-locked .ach-name { color: #8b949e; }
+.ach-empty {
+  grid-column: 1 / -1;
+  margin: 4px 0;
+  font-size: 12.5px;
+  color: #6e7681;
+}
+
+/* ===== T6 服务端实时胜率：对局页一行小字（默认折叠，不挡棋盘操作） ===== */
+.odds-bar {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #6e7681;
+  pointer-events: none;   /* 整条不拦截点击，避免挡住棋盘 / 按钮 */
+}
+.odds-bar-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.odds-bar-text { opacity: 0.9; }
+.odds-bar-toggle {
+  pointer-events: auto;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: #57606a;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.odds-bar-detail {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #8b949e;
+  word-break: break-word;
+}
+
+/* 回放页：服务端估算胜率曲线 */
+.odds-curve {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(110, 118, 129, 0.25);
+  border-radius: 8px;
+}
+.odds-curve-svg {
+  display: block;
+  width: 100%;
+  height: 96px;
+  color: #6e7681;
+}
+.odds-curve-mid {
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: 0.5;
+  vector-effect: non-scaling-stroke;
+}
+.odds-curve-marker {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.odds-curve-caption {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #6e7681;
+}
+
+/* ===== T4 观战应援：应援条（默认折叠，不挡棋盘操作）+ 大事件应援按钮 ===== */
+.cheer-bar {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #6e7681;
+  pointer-events: none;   /* 整条不拦截点击，避免挡住棋盘 / 按钮 */
+}
+.cheer-bar-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cheer-bar-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cheer-bar-toggle {
+  pointer-events: auto;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: #57606a;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.cheer-list {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  font-size: 11.5px;
+  color: #8b949e;
+}
+.cheer-row { overflow-wrap: anywhere; }
+.cheer-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.cheer-prompt-label { color: #8b949e; }
+.cheer-prompt-btn {
+  pointer-events: auto;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: rgba(31, 94, 181, 0.12);
+  border: 1px solid rgba(31, 94, 181, 0.35);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+/* ===== T3 AI 复盘教练 ===== */
+.review-panel {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(110, 118, 129, 0.25);
+  border-radius: 8px;
+}
+.review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.review-title {
+  margin: 0;
+  font-size: 15px;
+}
+.review-meta {
+  margin: 0;
+  font-size: 12px;
+  color: #6e7681;
+}
+.review-empty {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #6e7681;
+}
+.review-keys {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+.review-key {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+.review-key.is-current {
+  border-color: rgba(31, 94, 181, 0.55);
+  background: rgba(31, 94, 181, 0.08);
+}
+.review-key-head {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.review-key-comment {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.review-key-evidence {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #6e7681;
+  line-height: 1.5;
+}
+.review-ranges {
+  margin: 10px 0 0;
+}
+.review-sub {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.review-range-list {
+  margin: 0;
+  padding-left: 20px;
+}
+.review-range {
+  font-size: 12px;
+  color: #6e7681;
+  line-height: 1.6;
+}
+.review-summary {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.review-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #6e7681;
+}
+
+/* ---------- 本周赛事（T2 周赛制）：首页入口 + 周榜 ---------- */
+.season-section {
+  margin: 0 auto 26px;
+  max-width: 640px;
+  text-align: left;
+}
+.season-countdown {
+  font-size: 12px;
+  color: #8b949e;
+  font-variant-numeric: tabular-nums;
+}
+.season-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+}
+.season-main {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.season-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  overflow-wrap: anywhere;
+}
+.season-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #8b949e;
+  overflow-wrap: anywhere;
+}
+.season-rule {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #6e7681;
+  overflow-wrap: anywhere;
+}
+.season-me {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #79c0ff;
+  overflow-wrap: anywhere;
+}
+.season-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+.season-go {
+  text-decoration: none;
+}
+.season-board {
+  margin-top: 10px;
+  padding: 12px 16px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+}
+.season-board-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.season-week-label {
+  font-size: 12px;
+  color: #8b949e;
+}
+.season-week {
+  max-width: 100%;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+}
+.season-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.season-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  font-size: 13px;
+}
+.season-row:last-child { border-bottom: none; }
+.season-rank {
+  flex: none;
+  width: 24px;
+  font-variant-numeric: tabular-nums;
+  color: #8b949e;
+}
+.season-rank-1 { color: #f0c674; font-weight: 700; }
+.season-rank-2 { color: #d7dee6; font-weight: 700; }
+.season-rank-3 { color: #d9955a; font-weight: 700; }
+.season-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.season-uid {
+  margin-left: 6px;
+  font-size: 11px;
+  color: #6e7681;
+}
+.season-score {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.season-empty {
+  color: #6e7681;
+  font-size: 13px;
+}
+.season-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #6e7681;
+}
+.season-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #6e7681;
+  line-height: 1.5;
+}
+
+/* ===== T5 挑战书（异步对弈）===== */
+.challenge-entry {
+  margin: 0 0 24px;
+}
+.challenge-entry-desc {
+  margin: 8px 0 12px;
+  font-size: 14px;
+  color: #6e7681;
+  line-height: 1.6;
+}
+.challenge-entry-go {
+  text-decoration: none;
+}
+.challenge-head {
+  margin-bottom: 18px;
+}
+.challenge-create {
+  margin: 0 0 24px;
+}
+.challenge-create-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.challenge-label {
+  font-size: 13px;
+  color: #6e7681;
+}
+.challenge-input {
+  min-width: 0;
+  width: min(100%, 220px);
+  padding: 8px 10px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.challenge-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #6e7681;
+  overflow-wrap: anywhere;
+}
+.challenge-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #6e7681;
+  line-height: 1.5;
+}
+.challenge-main {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.challenge-side {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.challenge-detail {
+  flex: 2 1 360px;
+  min-width: 0;
+}
+.challenge-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.challenge-row-btn {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.challenge-row.is-current .challenge-row-btn {
+  border-color: #7d5a26;
+  box-shadow: inset 0 0 0 1px #7d5a26;
+}
+.challenge-status {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.challenge-meta {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: #6e7681;
+  overflow-wrap: anywhere;
+}
+.challenge-actions {
+  margin-top: 14px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.challenge-cell {
+  background: #c8934a;
+  border: 1px solid #ab7c38;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.challenge-cell:disabled {
+  cursor: default;
+}
+.challenge-cell.is-black::after,
+.challenge-cell.is-white::after {
+  content: "";
+  width: 82%;
+  height: 82%;
+  border-radius: 50%;
+}
+.challenge-cell.is-black::after {
+  background: radial-gradient(circle at 32% 30%, #6b6b6b, #111 70%);
+}
+.challenge-cell.is-white::after {
+  background: radial-gradient(circle at 32% 30%, #fff, #cfcfcf 75%);
+}
+.challenge-cell.is-last {
+  background: #e0b066;
+}
+.challenge-cell.is-win {
+  box-shadow: inset 0 0 0 2px #f5d76e;
+}

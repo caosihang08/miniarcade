@@ -37,6 +37,68 @@ const EMOJI_SET = new Set(EMOJIS);
 export const SAY_MIN_INTERVAL_MS = 1500;
 export const SAY_MAX_PER_MIN = 12;
 
+// ===== T4 观战应援：预设应援语池（全部白名单，不开放自由文本）=====
+// 观战者点大事件应援按钮时只能从这里选；观战者用现有快捷语面板时仍走 resolveSay 的白名单。
+export const CHEER_TEXTS = [
+  { id: "c_nice", text: "好棋！", tone: "friendly" },
+  { id: "c_great", text: "太强了", tone: "friendly" },
+  { id: "c_666", text: "666", tone: "friendly" },
+  { id: "c_clap", text: "鼓掌", tone: "friendly" },
+  { id: "c_go", text: "冲鸭", tone: "friendly" },
+  { id: "c_steady", text: "稳住，能赢", tone: "neutral" },
+  { id: "c_lucky", text: "这运气可以", tone: "taunt" },
+  { id: "c_ouch", text: "心疼一秒钟", tone: "taunt" }
+];
+
+// 大事件 → 应援语池（事件源是 T0 的事件类型；key 与 game_events.event_type 一致）
+export const CHEER_POOLS = {
+  capture: ["c_great", "c_666", "c_ouch", "c_clap"],       // 飞行棋：吃子
+  home: ["c_go", "c_clap", "c_great", "c_666"],            // 飞行棋：进地道
+  four: ["c_ouch", "c_lucky", "c_666", "c_steady"],        // UNO：+4
+  five: ["c_great", "c_666", "c_clap", "c_nice"],          // 五子棋：五连
+  go_capture: ["c_nice", "c_great", "c_666", "c_clap"]     // 围棋：提子
+};
+
+// 哪些大事件触发应援按钮：必须按游戏分流
+// （五子棋的 `four` 是"冲四"威胁分类，UNO 的 `four` 才是"+4"，不能混用）
+export const CHEER_TRIGGERS = {
+  gomoku: { five: "五连" },
+  go: { go_capture: "提子" },
+  uno: { four: "+4" },
+  ludo: { capture: "吃子", home: "进地道" }
+};
+
+// 应援独立节流：与对局内发言（SAY_*）互不影响
+export const CHEER_MIN_INTERVAL_MS = 1000;
+export const CHEER_MAX_PER_MIN = 10;
+
+const CHEER_MAP = new Map(CHEER_TEXTS.map((t) => [t.id, t]));
+
+// 应援内容解析：先走现有 resolveSay 白名单（快捷语 + 表情），再认应援语池；其余一律拒绝
+export function resolveCheer(msg) {
+  if (!msg || typeof msg !== "object") return null;
+  const base = resolveSay(msg);
+  if (base) return base;
+  if (msg.id) {
+    const hit = CHEER_MAP.get(String(msg.id));
+    return hit ? { kind: "text", text: hit.text, tone: hit.tone } : null;
+  }
+  return null;
+}
+
+// 某款游戏的某个 T0 事件是否触发应援；返回 { label, options:[{id,text}] } 或 null
+export function cheerPromptFor(game, eventType) {
+  const byGame = CHEER_TRIGGERS[String(game || "")];
+  const label = byGame && byGame[String(eventType || "")];
+  if (!label) return null;
+  const options = (CHEER_POOLS[String(eventType)] || [])
+    .map((id) => CHEER_MAP.get(id))
+    .filter(Boolean)
+    .map((t) => ({ id: t.id, text: t.text }));
+  if (!options.length) return null;
+  return { label, options };
+}
+
 export function resolveSay(msg) {
   if (msg.id) {
     const hit = TEXT_MAP.get(String(msg.id));
@@ -50,5 +112,16 @@ export function resolveSay(msg) {
 }
 
 export function chatOptions() {
-  return { texts: QUICK_TEXTS, emojis: EMOJIS, minIntervalMs: SAY_MIN_INTERVAL_MS };
+  return {
+    texts: QUICK_TEXTS,
+    emojis: EMOJIS,
+    minIntervalMs: SAY_MIN_INTERVAL_MS,
+    cheer: {
+      texts: CHEER_TEXTS,
+      pools: CHEER_POOLS,
+      triggers: CHEER_TRIGGERS,
+      minIntervalMs: CHEER_MIN_INTERVAL_MS,
+      maxPerMin: CHEER_MAX_PER_MIN
+    }
+  };
 }

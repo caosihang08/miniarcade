@@ -6,6 +6,12 @@ import { GoRoom } from "./go-room.js";
 import { boardInfo } from "./ludo-rules.js";
 import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
+import { handleGameEvents } from "./game-events.js";
+import { handleAchievements } from "./achievements.js";
+import { handleOdds } from "./odds.js";
+import { handleReview } from "./review.js";
+import { handleSeasons } from "./seasons.js";
+import { handleChallenges, sweepExpiredChallenges, notifyChallenge, SWEEP_LIMIT } from "./challenges.js";
 import { getCurrentUser } from "./auth.js";
 import { withSecurityHeaders, checkPostOrigin } from "./security.js";
 import { json, parseJsonArray } from "./http.js";
@@ -33,8 +39,39 @@ export default {
     }
     const response = await handleRequest(request, env);
     return withSecurityHeaders(response, request);
+  },
+
+  // T5 兜底：cron 定时扫描已过期的挑战书并判负（wrangler.jsonc 的 triggers.crons，每 15 分钟一次）。
+  // 判定完全复用 challenges.js 的 sweepExpiredChallenges（有界扫描 + 同一套超时判负），
+  // 请求驱动的惰性判负保持不变；这里只是"全站没人访问时"的兜底，不影响 fetch 路由。
+  async scheduled(event, env, ctx) {
+    const job = sweepExpiredForCron(env);
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(job);
+    else await job;
   }
 };
+
+async function sweepExpiredForCron(env) {
+  const db = env && env.DB;
+  if (!db) return;
+  const now = Date.now();
+  try {
+    const settled = await sweepExpiredChallenges(db, now, SWEEP_LIMIT);
+    for (const row of settled) {
+      await notifyChallenge(env, [row.challenger_user_id, row.opponent_user_id], {
+        challengeId: String(row.id),
+        kind: "timeout",
+        text: "挑战书超时判负：这一步已经超过时限",
+        at: now
+      });
+    }
+    if (settled.length) {
+      console.log(`[challenges] cron 兜底：结算 ${settled.length} 局已过期的挑战书`);
+    }
+  } catch (e) {
+    console.error("[challenges] cron 超时扫描失败", (e && e.message) || e);
+  }
+}
 
 async function handleRequest(request, env) {
   const url = new URL(request.url);
@@ -52,6 +89,30 @@ async function handleRequest(request, env) {
   // 社交接口（公开资料 / 留言板 / 快捷发言选项）
   const socialResponse = await handleSocial(pathname, request, env);
   if (socialResponse) return socialResponse;
+
+  // T0 对局事件流查询（按对局 / 按本人最近 N 条，带鉴权与上限）
+  const eventsResponse = await handleGameEvents(pathname, request, env);
+  if (eventsResponse) return eventsResponse;
+
+  // T1 成就查询（本人 / 按 UID 看公开主页；未登录也返回定义列表，不报错）
+  const achievementsResponse = await handleAchievements(pathname, request, env);
+  if (achievementsResponse) return achievementsResponse;
+
+  // T6 胜率曲线查询（按对局拉整条时序，带鉴权与上限）
+  const oddsResponse = await handleOdds(pathname, request, env);
+  if (oddsResponse) return oddsResponse;
+
+  // T3 AI 复盘教练（按对局生成一页复盘报告；预计算 + 缓存，带鉴权）
+  const reviewResponse = await handleReview(pathname, request, env);
+  if (reviewResponse) return reviewResponse;
+
+  // T2 周赛制 + 独立赛季榜（本周主题 / 周榜 / 我的名次 / 往期周榜）
+  const seasonsResponse = await handleSeasons(pathname, request, env);
+  if (seasonsResponse) return seasonsResponse;
+
+  // T5 异步对弈 / 挑战书（发起 / 查看进度 / 走一步 / 认输；对局状态存 D1，WS 只做在线通知）
+  const challengesResponse = await handleChallenges(pathname, request, env);
+  if (challengesResponse) return challengesResponse;
 
   // 分配新房间号：写入 D1 rooms 表，主键冲突则重试
   // 只接受 POST：GET 会改状态，而 SameSite=Lax 允许跨站顶层 GET 导航带 Cookie（CSRF）

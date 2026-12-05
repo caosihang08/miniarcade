@@ -2,7 +2,7 @@
 //
 // 为什么要抽出来：座位、房主、回收、在局标记、快捷发言这些逻辑原本在三个文件里各写了一份，
 // 历史上多次出现"改一处漏一处"（例如 alarm 忘了清过期座位、markLive 忘了过滤电脑）。
-// 这里只放**三款游戏完全一致**的部分；差异一律通过 cfg() 配置或子类钩子表达。
+// 这里只放**四款游戏完全一致**的部分；差异一律通过 cfg() 配置或子类钩子表达。
 //
 // 约束：
 //  - Hibernation WebSocket 的回调（fetch / webSocketMessage / webSocketClose / webSocketError / alarm）
@@ -10,13 +10,17 @@
 //  - 涉及 D1 的 await 之后，状态可能已被别的消息改过，调用方必须重新 getState() 再改。
 import { DurableObject } from "cloudflare:workers";
 import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
-import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
+import { resolveSay, resolveCheer, cheerPromptFor, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN, CHEER_MIN_INTERVAL_MS, CHEER_MAX_PER_MIN } from "./chat.js";
 import { isBotPid, scheduleBotReply, addBot, removeBot, destroyBots, reseatBots } from "./ai-bot.js";
 import { initHost, pickEarliest, setHost, saveHost, hostInfo } from "./room-host.js";
+import { buildEventRow, writeGameEvent } from "./game-events.js";
+import { unlockAchievements, judgeSettle as judgeSettleAchievements, judgeCheer, cheerDailyAllowed } from "./achievements.js";
+import { computeAndStoreOdds } from "./odds.js";
+import { addSeasonScore } from "./seasons.js";
 
 export class RoomCore extends DurableObject {
   // ===== 子类必须覆盖：房间的静态配置 =====
-  // 返回 { game: "gomoku"|"uno"|"ludo", seats: number[], maxPlayers: number, graceMs: number }
+  // 返回 { game: "gomoku"|"uno"|"ludo"|"go", seats: number[], maxPlayers: number, graceMs: number }
   cfg() {
     throw new Error("RoomCore.cfg() 未实现");
   }
@@ -45,6 +49,339 @@ export class RoomCore extends DurableObject {
 
   async setState(state) {
     await this.ctx.storage.put("state", state);
+  }
+
+  // ===== T0 事件底座：只加记录，不改任何判定 =====
+  // 开局时固定本局事件流的 game_id：结算沿用同一个 id，事件才能与 games 表关联。
+  beginEventStream(state) {
+    state.eventGameId = `${state.roomId || "room"}-${Date.now()}`;
+    state.ach = { deficit: {} };   // T1：本局成就统计，新一局清零（只增字段）
+    return state.eventGameId;
+  }
+
+  // 子类覆盖：本局事件的 seq（回合序号）。同一回合可能有多条同类事件，
+  // 靠 payload 里的判别字段 + payload_hash 区分，不会被唯一键吞掉。
+  eventSeq(state) {
+    return Number(state.eventSeq) || 0;
+  }
+
+  // 记录一条服务端已判定的事件：写入交给 ctx.waitUntil，不阻塞回合响应；失败只记日志。
+  emitGameEvent(state, eventType, actorSeat, payload) {
+    try {
+      // T4：吃子 / +4 / 进地道 / 五连 / 提子 这类大事件顺带触发观战者的应援按钮（事件源就是 T0）
+      this.noteCheerPrompt(state, eventType, actorSeat);
+      const seat = state.seats[String(actorSeat)] || null;
+      const row = buildEventRow({
+        gameId: state.eventGameId,
+        roomId: state.roomId,
+        game: this.cfg().game,
+        seq: this.eventSeq(state),
+        actorUserId: seat && seat.pid ? seat.pid : "",
+        actorName: seat && seat.name ? seat.name : "",
+        eventType,
+        payload,
+        createdAt: Date.now()
+      });
+      if (!row) return;
+      this.ctx.waitUntil(writeGameEvent(this.env, row));
+    } catch (e) {
+      console.error("[game-events] 埋点失败", eventType, (e && e.message) || e);
+    }
+  }
+
+  // ===== T6 实时胜率：只在服务端权威路径触发，只写独立表，不改任何判定 =====
+  // 触发：把「局面快照 + 步号」交给胜率模块，任务走 ctx.waitUntil，不阻塞 WS 回包。
+  // 同一房间的任务用一条 Promise 链串行：delta 要读上一步的 win_prob，并发会读到旧值。
+  noteOdds(state, ply, snapshot) {
+    try {
+      if (!this.env || !this.env.DB) return;
+      const gameId = String(state.eventGameId || "");
+      if (!gameId || !snapshot) return;
+      const job = {
+        game: this.cfg().game,
+        gameId,
+        roomId: String(state.roomId || ""),
+        ply: Math.max(0, Math.trunc(Number(ply) || 0)),
+        snapshot
+      };
+      const prev = this._oddsChain || Promise.resolve();
+      const next = prev
+        .then(() => this.runOddsJob(job))
+        .catch((e) => { console.error("[odds] 任务失败", job.game, job.ply, (e && e.message) || e); });
+      this._oddsChain = next;
+      this.ctx.waitUntil(next);
+    } catch (e) {
+      console.error("[odds] 触发失败", (e && e.message) || e);
+    }
+  }
+
+  // 算完写库后广播一条轻量消息：对局页据此实时显示"本步胜率变化"，不需要刷新
+  async runOddsJob(job) {
+    const res = await computeAndStoreOdds(this.env, job);
+    if (!res || !res.seats || !res.seats.length) return;
+    this.broadcast({
+      type: "odds",
+      gameId: res.gameId,
+      ply: res.ply,
+      method: res.method,
+      degraded: !!res.degraded,
+      computeMs: Math.round(res.computeMs * 1000) / 1000,
+      seats: res.seats
+    });
+  }
+
+  // ===== T1 成就系统：只在服务端权威路径调用，只写独立表，不改任何判定 =====
+  // 本局成就统计（只增字段）：deficit 记录各座位"曾落后多少"，供「逆转胜」判定。
+  achStat(state) {
+    if (!state.ach || typeof state.ach !== "object") state.ach = { deficit: {} };
+    if (!state.ach.deficit) state.ach.deficit = {};
+    return state.ach;
+  }
+
+  noteDeficit(state, seat, deficit) {
+    const d = Number(deficit);
+    if (!Number.isFinite(d) || d <= 0) return;
+    const ach = this.achStat(state);
+    const key = String(seat);
+    if (d > (ach.deficit[key] || 0)) ach.deficit[key] = d;
+  }
+
+  // 事件点解锁：把这一下已经服务端判定的事实换成成就，写入交给 ctx.waitUntil，不阻塞回合。
+  unlockForSeat(state, seat, keys) {
+    try {
+      const s = state.seats[String(seat)];
+      if (!s || !s.pid || isBotPid(s.pid)) return;
+      if (!Array.isArray(keys) || !keys.length) return;
+      this.ctx.waitUntil(unlockAchievements(this.env, s.pid, keys, state.eventGameId || ""));
+    } catch (e) {
+      console.error("[achievements] 事件点解锁失败", (e && e.message) || e);
+    }
+  }
+
+  // 结算点统一判定：list = [{ seat, won, quickMs, deficit, extra }]，只有真人才会进表。
+  judgeSettle(state, list) {
+    try {
+      const players = [];
+      for (const item of (Array.isArray(list) ? list : [])) {
+        const s = state.seats[String(item && item.seat)];
+        if (!s || !s.pid || isBotPid(s.pid)) continue;
+        players.push({
+          userId: s.pid,
+          seat: item.seat,
+          won: !!item.won,
+          quickMs: Number.isFinite(Number(item.quickMs)) ? Number(item.quickMs) : -1,
+          deficit: Number(item.deficit) || 0,
+          extra: Array.isArray(item.extra) ? item.extra : []
+        });
+      }
+      if (!players.length) return;
+      this.ctx.waitUntil(judgeSettleAchievements(this.env, {
+        game: this.cfg().game,
+        gameId: state.eventGameId || "",
+        hasBot: this.seatedSeats(state).some((n) => this.isBotSeat(state, n)),
+        players
+      }));
+    } catch (e) {
+      console.error("[achievements] 结算判定失败", (e && e.message) || e);
+    }
+  }
+
+  // ===== T2 周赛制：只在服务端权威结算点 / T0 事件点记分，只写独立表 =====
+  // 规则变体只用项目里真实存在的开关；子类按需覆盖（围棋用现有的 size）。
+  seasonVariant(state) {
+    return "";
+  }
+
+  // 记分交给 ctx.waitUntil，不阻塞回合；只有本周主题匹配这款游戏 + 口径 + 变体时才会计分。
+  noteSeasonScore(state, metric, seat, points = 1) {
+    try {
+      const s = state.seats[String(seat)];
+      if (!s || !s.pid || isBotPid(s.pid)) return;
+      if (!this.env || !this.env.DB) return;
+      this.ctx.waitUntil(addSeasonScore(this.env, {
+        game: this.cfg().game,
+        metric,
+        variant: this.seasonVariant(state),
+        userId: s.pid,
+        points,
+        now: Date.now()
+      }));
+    } catch (e) {
+      console.error("[seasons] 记分触发失败", metric, (e && e.message) || e);
+    }
+  }
+
+  // ===== T4 观战应援：只给观战者用，独立节流，写 T0 事件，不改任何对局判定 =====
+  // 只发给观战连接：对局双方收不到任何应援触发消息，结构上保证"对局者不受干扰"。
+  broadcastToSpectators(msg) {
+    const data = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (!a || a.player !== 0) continue;
+      try { ws.send(data); } catch (e) { /* 连接已断 */ }
+    }
+  }
+
+  // T0 大事件 → 给观战者推一条应援按钮（吃子 / +4 / 进地道 / 五连 / 提子）
+  noteCheerPrompt(state, eventType, actorSeat) {
+    try {
+      const prompt = cheerPromptFor(this.cfg().game, eventType);
+      if (!prompt) return;
+      const seat = Number(actorSeat) || 0;
+      if (seat > 0) state.cheerSeat = seat;   // 只增字段：观战者不指定对象时应援给这位
+      this.broadcastToSpectators({
+        type: "cheerPrompt",
+        event: String(eventType),
+        label: prompt.label,
+        seat,
+        name: seat > 0 ? this.seatName(state, seat) : "",
+        options: prompt.options,
+        at: Date.now()
+      });
+    } catch (e) {
+      console.error("[cheer] 应援触发失败", eventType, (e && e.message) || e);
+    }
+  }
+
+  // 应援对象：客户端指定的座位优先（必须在座），否则服务端按
+  // "最近一次大事件的座位 → 当前行动方 → 第一个在座玩家" 决定，保证结果可复现。
+  cheerTurnSeat(state) {
+    const cands = [state.currentPlayer, state.turn, state.go && state.go.current];
+    for (const c of cands) {
+      const n = Number(c);
+      if (Number.isInteger(n) && n > 0) return n;
+    }
+    return 0;
+  }
+
+  cheerTarget(state, data) {
+    const seats = this.seatedSeats(state);
+    if (!seats.length) return null;
+    const want = Number(data && data.to);
+    let seat = Number.isInteger(want) && seats.includes(want) ? want : 0;
+    if (!seat) {
+      const last = Number(state.cheerSeat) || 0;
+      const turn = this.cheerTurnSeat(state);
+      seat = [last, turn, ...seats].find((n) => seats.includes(n) && !this.isBotSeat(state, n)) || 0;
+    }
+    if (!seat) return null;
+    const s = state.seats[String(seat)];
+    return { seat, userId: String((s && s.pid) || ""), name: (s && s.name) || "" };
+  }
+
+  // 应援：内容走白名单（resolveSay + 应援语池），独立节流，写 T0 `cheer` 事件并触发 T1 社交成就判定
+  async handleCheer(ws, a, data) {
+    if (!a || a.player !== 0) return this.err(ws, "应援只有观战者可以发，对局中请用快捷语");
+    if (isBotPid(a.pid)) return this.err(ws, "这条应援不可用");
+    const resolved = data && typeof data === "object" ? resolveCheer(data) : null;
+    if (!resolved) return this.err(ws, "这条应援不可用");
+
+    const now = Date.now();
+    if (now - (a.lastCheerAt || 0) < CHEER_MIN_INTERVAL_MS) return this.err(ws, "应援太快了，缓一缓");
+    let windowStart = a.cheerWindowStart || 0;
+    let count = a.cheerCount || 0;
+    if (!windowStart || now - windowStart > 60000) { windowStart = now; count = 0; }
+    if (count >= CHEER_MAX_PER_MIN) return this.err(ws, "应援太频繁，休息一下");
+
+    const state = await this.getState();
+    if (!state.eventGameId) return this.err(ws, "对局开始后才能应援");
+    const target = this.cheerTarget(state, data);
+    // P9 防刷：每日应援计数上限（按北京时间自然日）。超限的应援不广播、不写 T0、不计入应援成就。
+    const gate = await cheerDailyAllowed(this.env, {
+      fromUserId: a && a.pid ? a.pid : "",
+      toUserId: target ? target.userId : "",
+      now
+    });
+    if (!gate.allowed) return this.err(ws, "今天的应援次数已经用完了，明天再来");
+    // 只增字段：同一回合里的多条相同应援靠它区分，不会被 T0 的 4 列唯一键吞掉
+    state.cheerSeq = (Number(state.cheerSeq) || 0) + 1;
+    await this.setState(state);
+
+    ws.serializeAttachment({
+      ...a,
+      lastCheerAt: now,
+      cheerWindowStart: windowStart,
+      cheerCount: count + 1
+    });
+
+    const trigger = String((data && data.trigger) || "").slice(0, 24);
+    this.broadcast({
+      type: "cheer",
+      name: a.name,
+      uid: a.uid || "",
+      kind: resolved.kind,
+      text: resolved.text || "",
+      emoji: resolved.emoji || "",
+      tone: resolved.tone || "",
+      to: target ? target.seat : 0,
+      toName: target ? target.name : "",
+      trigger,
+      at: now
+    });
+    // 机器人不对应援做任何回复（不调用 scheduleBotReply），因此不存在应援刷屏
+    this.emitCheerEvent(state, a, resolved, target, trigger, now);
+  }
+
+  // 应援写 T0 事件表；写完再判 T1 社交成就（顺序固定，避免计数读到旧值）
+  emitCheerEvent(state, a, resolved, target, trigger, at) {
+    try {
+      const row = buildEventRow({
+        gameId: state.eventGameId,
+        roomId: state.roomId,
+        game: this.cfg().game,
+        seq: this.eventSeq(state),
+        actorUserId: a && a.pid ? a.pid : "",
+        actorName: a && a.name ? a.name : "",
+        eventType: "cheer",
+        payload: {
+          kind: resolved.kind,
+          text: resolved.text || "",
+          emoji: resolved.emoji || "",
+          to: target ? target.seat : 0,
+          toUserId: target ? target.userId : "",
+          trigger: trigger || "",
+          n: Number(state.cheerSeq) || 0,
+          at
+        },
+        createdAt: at
+      });
+      if (!row) return;
+      const fromUserId = String((a && a.pid) || "");
+      const toUserId = target ? target.userId : "";
+      const gameId = String(state.eventGameId || "");
+      this.ctx.waitUntil((async () => {
+        const ok = await writeGameEvent(this.env, row);
+        if (ok) await judgeCheer(this.env, { fromUserId, toUserId, gameId });
+      })());
+    } catch (e) {
+      console.error("[cheer] 应援埋点失败", (e && e.message) || e);
+    }
+  }
+
+  // ===== T5 挑战书：只做在线通知（对局状态全在 D1，DO 不承载任何挑战书状态）=====
+  // 入口是 Worker 内部的 stub.fetch（带 X-Internal-Notify 头）：只把一条已经算好的通知
+  // 转给这个房间里 pid 匹配的连接，不读不写任何对局状态、不进座位、不进状态机。
+  async handleInternalNotify(request) {
+    if (request.headers.get("X-Internal-Notify") !== "1") return null;
+    if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+    let data = null;
+    try { data = await request.json(); } catch (e) { return new Response("Bad Request", { status: 400 }); }
+    const userId = String((data && data.userId) || "");
+    const message = data && data.message;
+    if (!userId || !message || typeof message !== "object" || Array.isArray(message)) {
+      return new Response("Bad Request", { status: 400 });
+    }
+    const text = JSON.stringify(message);
+    let sent = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (!a || a.pid !== userId) continue;
+      try { ws.send(text); sent++; } catch (e) { /* 连接已断 */ }
+    }
+    return new Response(JSON.stringify({ sent }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" }
+    });
   }
 
   // ===== 通信 =====
@@ -596,7 +933,9 @@ export class RoomCore extends DurableObject {
 
   // ===== 局内快捷发言：只允许白名单内容，带防刷屏 =====
   // 限流计数存在每连接的 attachment 里，休眠后也能恢复。
+  // 观战者（player 0）用同一个快捷语面板发言时改走应援通道：独立节流 + 应援条 + T0 应援事件。
   async handleSay(ws, a, data) {
+    if (a && a.player === 0) return this.handleCheer(ws, a, data);
     const resolved = resolveSay(data);
     if (!resolved) return this.err(ws, "这条消息不可用");
 

@@ -105,6 +105,13 @@ async function main() {
     "suite-uno.mjs",
     "suite-ludo.mjs",
     "suite-go.mjs",
+    "suite-events.mjs",  // T0 服务端事件底座：白名单 / 幂等 / 查询 API / 四款游戏埋点
+    "suite-achievements.mjs",  // T1 全站成就系统：定义 / 幂等 / 查询 API / 真实对局触发 / 主积分不变
+    "suite-odds.mjs",  // T6 服务端实时胜率引擎：算法 / 确定性 / 熔断 / 时序表 / 四款真实对局 / 实时性 / 性能
+    "suite-review.mjs",  // T3 AI 复盘教练：关键手选取 / T0 对齐 / 四款报告 / 数字来自 T6 / 缓存 / AI 文件零改动
+    "suite-seasons.mjs",  // T2 周赛制 + 独立赛季榜：主题 / 换周 / 计分口径 / 查询 API / 真实对局计分 / 主积分不变
+    "suite-cheer.mjs",  // T4 观战应援：应援白名单 / 独立节流 / T0 应援事件 / 大事件应援按钮 / 观战权限 / 两个应援成就补验
+    "suite-challenges.mjs",  // T5 异步对弈（挑战书）：规则复用 / 状态机 / 超时判负 / 权限 / 真实服务器走通一局 / WS 只做通知
     "suite-ai.mjs",
     "suite-rooms.mjs",
     "suite-social.mjs",

@@ -12,6 +12,7 @@ import {
 } from "./rating.js";
 import { rollD6 } from "./rng.js";
 import { hostInfo } from "./room-host.js";
+import { CAPTURES_IN_GAME } from "./achievements.js";
 import {
   ai, botLevelAt,
   isBot, isBotPid, BotScheduler,
@@ -42,6 +43,9 @@ export class LudoRoom extends RoomCore {
 
   // ===== 连接入口 =====
   async fetch(request) {
+    // T5：挑战书在线通知（Worker 内部请求；只转发一条通知，不承载任何对局状态）
+    const internal = await this.handleInternalNotify(request);
+    if (internal) return internal;
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected websocket", { status: 426 });
     }
@@ -126,6 +130,7 @@ export class LudoRoom extends RoomCore {
       case "move": await this.handleMove(ws, a, state, data); break;
       case "pass": await this.handlePass(ws, a, state); break;
       case "say": await this.handleSay(ws, a, data); break;
+      case "cheer": await this.handleCheer(ws, a, data); break;
       case "sit":
       case "takeSeat": await this.handleSit(ws, a, state, data); break;
       case "stand": await this.handleStand(ws, a, state); break;
@@ -147,10 +152,14 @@ export class LudoRoom extends RoomCore {
   }
 
   async beginGame(state, a) {
+    const wasFinished = state.phase === PHASE.FINISHED;
+    const by = state.rematchBy;
+    const prevGameId = state.eventGameId || "";
     this.reseatBotsForNewGame(state);   // 上一局的电脑已销毁：这里补一台全新的临时人机
     const seats = this.seatedSeats(state);
     state.rematchBy = 0;
     state.phase = PHASE.PLAYING;
+    this.beginEventStream(state);
     state.turn = seats[0];
     state.dice = 0;
     state.needPass = false;
@@ -162,6 +171,8 @@ export class LudoRoom extends RoomCore {
     state.startedAt = Date.now();
     state.finishedAt = 0;
     state.turnSeq = 0;
+    // T0 埋点：重开属于新一局的事件，seq 从 0 起
+    if (wasFinished) this.emitGameEvent(state, "rematch", by, { by, prevGameId });
     state.homeShow = [];
     state.pieces = {};
     state.factions = {};
@@ -179,6 +190,8 @@ export class LudoRoom extends RoomCore {
       },
       events: []
     };
+    // T6：开局局面（ply=0）；棋子与阵营已排好，快照只读不改判定
+    this.noteOdds(state, 0, this.oddsSnapshot(state));
 
     await this.setState(state);
     await this.markLive(state);
@@ -228,6 +241,11 @@ export class LudoRoom extends RoomCore {
   }
 
   // ===== 掷骰：服务端权威 =====
+  // T0：本局事件的 seq 用回合序号（turnSeq）
+  eventSeq(state) {
+    return Number(state.turnSeq) || 0;
+  }
+
   async handleRoll(ws, a, state) {
     if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
     if (a.player === 0 || a.player !== state.turn) return this.err(ws, "还没轮到你掷骰");
@@ -238,6 +256,12 @@ export class LudoRoom extends RoomCore {
     state.sixStreak = value === 6 ? (state.sixStreak || 0) + 1 : 0;
     state.lastAction = `${this.seatName(state, a.player)} 掷出 ${value}`;
     this.recordEvent(state, { t: "roll", seat: a.player, value });
+    // T0 埋点：掷出 6（带连掷序号，同一回合连掷多个 6 也能互相区分）
+    if (value === 6) {
+      this.emitGameEvent(state, "six", a.player, { seat: a.player, value, streak: state.sixStreak });
+      // T1：连掷三个 6 是服务端已判定的事实 → 解锁「骰神附体」（正向措辞，回合作废不影响解锁）
+      if (state.sixStreak >= MAX_SIX_STREAK) this.unlockForSeat(state, a.player, ["six_streak_3"]);
+    }
 
     // 连掷三个 6：本次点数作废并交出回合，避免无限连掷
     if (value === 6 && state.sixStreak >= MAX_SIX_STREAK) {
@@ -308,6 +332,13 @@ export class LudoRoom extends RoomCore {
       t: from.z === "base" ? "takeoff" : "move", seat, piece: idx,
       from, to, steps: state.dice, effects
     });
+    // T0 埋点：走棋与大运重卡直达
+    this.emitGameEvent(state, "move", seat, {
+      seat, piece: idx, from, to, steps: state.dice, takeoff: from.z === "base"
+    });
+    if ((effects || []).some((e) => e && e.t === "truck")) {
+      this.emitGameEvent(state, "truck", seat, { seat, piece: idx, from, to });
+    }
     this.broadcast({ type: "moved", seat, piece: idx, from, to, steps: state.dice, effects });
 
     // 吃子：踩到对方大运，对方回营，己方再来一次
@@ -321,6 +352,10 @@ export class LudoRoom extends RoomCore {
           state.pieces[String(other)][oi] = { z: "base", i: oi };
           captured = true;
           this.recordEvent(state, { t: "capture", by: seat, victim: other, piece: oi, at: to.i });
+          // T0 埋点：吃子（每个被吃棋子一条，victim/piece/at 保证同回合多条不互相吞掉）
+          this.emitGameEvent(state, "capture", seat, { by: seat, victim: other, piece: oi, at: to.i });
+          this.noteLudoCapture(state, seat, other);   // T1：只做统计与解锁，不改判定
+          this.noteSeasonScore(state, "captures", seat, 1);   // T2：吃子数只在服务端判定点记分
           this.broadcast({ type: "captured", by: seat, victim: other, piece: oi });
         });
       }
@@ -330,8 +365,13 @@ export class LudoRoom extends RoomCore {
     const homeCount = pieces.filter((p) => p && p.z === "home").length;
     if (to.z === "home") {
       this.addHomeShow(state, seat, idx);
+      // T0 埋点：进地道
+      this.emitGameEvent(state, "home", seat, { seat, piece: idx, home: homeCount, total: pieces.length });
+      // T1：进地道是服务端已判定的事实 → 解锁「初进地道」
+      this.unlockForSeat(state, seat, ["first_home"]);
       this.broadcast({ type: "arrived", seat, piece: idx, home: homeCount, total: pieces.length });
     }
+    this.noteLudoProgress(state);   // T1：只统计进度落后幅度，不改判定
 
     const done = pieces.every((p) => p && p.z === "home");
     state.dice = 0;
@@ -496,6 +536,20 @@ export class LudoRoom extends RoomCore {
   }
 
   async settleResult(state, winnerSeat) {
+    // T0 埋点：终局事件只在这里发（服务端权威结算点），不改任何判定
+    this.emitGameEvent(state, "win", winnerSeat, { winner: winnerSeat, ranks: state.ranks || [] });
+    // T1 结算点判定：只写独立表，不改判定、不碰主积分与排行榜
+    // 飞行棋没有服务端逐手计时（quickMs = -1，不参与「读秒反杀」）；
+    // 「全程无伤」= 夺冠且本局从未成为吃子受害者（state.ach.victims）
+    const ach = this.achStat(state);
+    const victims = ach.victims || {};
+    this.judgeSettle(state, this.seatedSeats(state).map((n) => ({
+      seat: n,
+      won: n === winnerSeat,
+      quickMs: -1,
+      deficit: ach.deficit[String(n)] || 0,
+      extra: n === winnerSeat && !victims[String(n)] ? ["ludo_untouchable"] : []
+    })));
     const db = this.env.DB;
     if (!db) return;
     const seats = this.seatedSeats(state);
@@ -541,7 +595,7 @@ export class LudoRoom extends RoomCore {
                           move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
        VALUES (?, ?, 'ludo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
-      `${state.roomId}-${now}`, state.roomId,
+      state.eventGameId || `${state.roomId}-${now}`, state.roomId,
       state.seats["1"]?.pid && !isBotPid(state.seats["1"].pid) ? state.seats["1"].pid : null,
       state.seats["2"]?.pid && !isBotPid(state.seats["2"].pid) ? state.seats["2"].pid : null,
       state.seats["1"]?.name || "", state.seats["2"]?.name || "",
@@ -579,6 +633,46 @@ export class LudoRoom extends RoomCore {
     state.history = state.history || [];
     state.history.push(event);
     if (state.replay && Array.isArray(state.replay.events)) state.replay.events.push(event);
+    // T6：每个回放事件对应一个胜率时序点；ply = 回放事件序号，与回放页的步号一一对应
+    this.noteOdds(state, state.history.length, this.oddsSnapshot(state));
+  }
+
+  // T6：本步局面快照（只读拷贝，不改任何判定）
+  oddsSnapshot(state) {
+    const seats = this.seatedSeats(state);
+    return {
+      seats: seats.slice(),
+      sides: seats.map((n) => ({
+        seat: n,
+        faction: Number(state.factions && state.factions[String(n)]) || 0,
+        pieces: ((state.pieces && state.pieces[String(n)]) || [])
+          .map((p) => (p ? { z: p.z, i: p.i === undefined ? 0 : p.i } : null))
+      }))
+    };
+  }
+
+  // ===== T1 成就统计（只增字段，不参与任何判定） =====
+  // 吃子：解锁「初次逮住」，本局吃满 3 次解锁「三连逮」，并记下被吃的一方（供「全程无伤」判定）
+  noteLudoCapture(state, by, victim) {
+    const ach = this.achStat(state);
+    const captures = ach.captures || (ach.captures = {});
+    const key = String(by);
+    captures[key] = (captures[key] || 0) + 1;
+    const victims = ach.victims || (ach.victims = {});
+    victims[String(victim)] = true;
+    this.unlockForSeat(state, by, captures[key] >= CAPTURES_IN_GAME
+      ? ["first_capture", "capture_3_in_game"]
+      : ["first_capture"]);
+  }
+
+  // 进度落后幅度：各座位大运进度之和，与当前领先者相差多少（供「逆转胜」判定）
+  noteLudoProgress(state) {
+    const seats = this.seatedSeats(state);
+    if (seats.length < 2) return;
+    const sums = seats.map((n) => (state.pieces?.[String(n)] || [])
+      .reduce((sum, p) => sum + progressOf(p, state.factions?.[String(n)]), 0));
+    const best = Math.max(...sums);
+    seats.forEach((n, i) => this.noteDeficit(state, n, best - sums[i]));
   }
 
   // ===== 人机：骰子仍由服务端生成，bot 只选棋子 =====
@@ -674,6 +768,11 @@ export class LudoRoom extends RoomCore {
       state.sixStreak = value === 6 ? (state.sixStreak || 0) + 1 : 0;
       state.lastAction = `${bot.name} 掷出 ${value}`;
       this.recordEvent(state, { t: "roll", seat, value });
+      // T0 埋点：电脑掷出 6
+      if (value === 6) {
+        this.emitGameEvent(state, "six", seat, { seat, value, streak: state.sixStreak });
+        if (state.sixStreak >= MAX_SIX_STREAK) this.unlockForSeat(state, seat, ["six_streak_3"]);
+      }
       if (value === 6 && state.sixStreak >= MAX_SIX_STREAK) {
         state.dice = 0;
         state.needPass = false;
@@ -729,6 +828,13 @@ export class LudoRoom extends RoomCore {
       t: pick.takeoff ? "takeoff" : "move", seat, piece: idx,
       from: pick.from, to: pick.to, steps: state.dice, effects: pick.events
     });
+    // T0 埋点：电脑走棋与大运重卡直达
+    this.emitGameEvent(state, "move", seat, {
+      seat, piece: idx, from: pick.from, to: pick.to, steps: state.dice, takeoff: !!pick.takeoff
+    });
+    if ((pick.events || []).some((e) => e && e.t === "truck")) {
+      this.emitGameEvent(state, "truck", seat, { seat, piece: idx, from: pick.from, to: pick.to });
+    }
     this.broadcast({ type: "moved", seat, piece: idx, from: pick.from,
       to: pick.to, steps: state.dice, effects: pick.events });
 
@@ -741,6 +847,10 @@ export class LudoRoom extends RoomCore {
             state.pieces[String(other)][oi] = { z: "base", i: oi };
             captured = true;
             this.recordEvent(state, { t: "capture", by: seat, victim: other, piece: oi, at: pick.to.i });
+            // T0 埋点：吃子
+            this.emitGameEvent(state, "capture", seat, { by: seat, victim: other, piece: oi, at: pick.to.i });
+            this.noteLudoCapture(state, seat, other);   // T1：只做统计与解锁，不改判定
+            this.noteSeasonScore(state, "captures", seat, 1);   // T2：吃子数只在服务端判定点记分
             this.broadcast({ type: "captured", by: seat, victim: other, piece: oi });
           }
         });
@@ -749,8 +859,12 @@ export class LudoRoom extends RoomCore {
     const homeCount = pieces.filter((p) => p && p.z === "home").length;
     if (pick.to.z === "home") {
       this.addHomeShow(state, seat, idx);
+      // T0 埋点：进地道
+      this.emitGameEvent(state, "home", seat, { seat, piece: idx, home: homeCount, total: pieces.length });
+      this.unlockForSeat(state, seat, ["first_home"]);   // T1：只解锁，不改判定
       this.broadcast({ type: "arrived", seat, piece: idx, home: homeCount, total: pieces.length });
     }
+    this.noteLudoProgress(state);   // T1：只统计进度落后幅度，不改判定
 
     const done = pieces.every((p) => p && p.z === "home");
     state.dice = 0;

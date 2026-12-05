@@ -22,6 +22,8 @@ const MiniArcadePrefs = (() => {
     showUid: true,        // 排行榜显示 UID
     autoPublic: true,     // 建房默认公开
     unoSort: true,        // UNO 手牌自动整理
+    oddsBar: true,        // 对局页显示「本步胜率变化」一行小字（T6 服务端实时胜率）
+    cheerBar: true,       // 对局页显示观战应援条与大事件应援按钮（T4 观战应援）
     guide: true,          // 新手模式总开关
     guideBanner: true,    // 首页新手横幅
     guideAuto: "first",   // first | always | off

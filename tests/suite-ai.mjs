@@ -118,7 +118,7 @@ export default async function run() {
   {
     const { ws } = await openBotRoom("ludo", "hard");
     send(ws, { type: "start" });
-    await wait(700);
+    await waitFor(() => last(ws, "state")?.phase === "playing", 15000, 100);
     let state = last(ws, "state");
     check("飞行棋人机房可以开局", state?.phase === "playing", String(state?.phase));
     const hasBot = (state?.players || []).some((p) => p.name && p.name.includes("电脑"));

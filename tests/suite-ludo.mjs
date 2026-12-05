@@ -5,7 +5,7 @@ import {
 } from "../worker/ludo-rules.js";
 import { ludoDeltas } from "../worker/rating.js";
 import { rollD6, shuffle } from "../worker/rng.js";
-import { check, register, post, get, wait, unique, connect, send, last, closeAll } from "./lib.mjs";
+import { check, register, post, get, wait, waitFor, unique, connect, send, last, closeAll, driveLudo } from "./lib.mjs";
 
 export default async function run() {
   console.log("\n[老北京飞行棋]");
@@ -133,40 +133,17 @@ export default async function run() {
     && last(a, "state")?.seatedCount === 2);
 
   send(a, { type: "start" });
-  await wait(700);
+  await waitFor(() => last(a, "state")?.phase === "playing", 15000, 100);
   check("开局后进入 playing 且所有人在营地",
     last(a, "state")?.phase === "playing"
     && Object.values(last(a, "state").pieces).every((list) => list.every((p) => p.z === "base")),
     last(a, "state")?.phase);
 
   // 轮流掷骰，直到甲掷出 6 并派出一枚大运。
-  // 循环上限放宽到 400 次：每轮固定 55ms 节奏，机器繁忙时会有消息被服务端忽略，
-  // 160 次偶尔不够用（出现过一次全 base 的抖动），放宽后概率降到可忽略。
-  let tookOff = false;
-  for (let i = 0; i < 400 && !tookOff; i++) {
-    const s = last(a, "state");
-    if (!s || s.phase !== "playing") break;
-    const atA = s.turn === 1;
-    const ws = atA ? a : b;
-    if (!s.dice) {
-      send(ws, { type: "roll" });
-    } else if (s.needPass) {
-      send(ws, { type: "pass" });
-    } else if (atA && s.dice === 6) {
-      send(a, { type: "move", piece: 0 });
-    } else if (!atA && s.dice === 6) {
-      send(b, { type: "move", piece: 0 });
-    } else {
-      const faction = s.factions[String(s.turn)] ?? 0;
-      const list = s.pieces[String(s.turn)] || [];
-      const idx = list.findIndex((p) => p.z !== "base" && p.z !== "home");
-      if (idx >= 0 && faction >= 0) send(ws, { type: "move", piece: idx });
-      else send(ws, { type: "pass" });
-    }
-    await wait(55);
-    tookOff = (last(a, "state")?.pieces?.["1"] || []).some((p) => p.z === "gate" || p.z === "track");
-  }
-  check("掷 6 后大运开出校门", tookOff,
+  // 等待策略（P9 修抖动）：不再用"固定 55ms × 固定次数"，改为轮询服务端状态 + 毫秒级时间上限，
+  // 状态没变就按 retryMs 重发；开局用轮询条件等待，避免 DO 唤醒慢时读到旧的 waiting 状态直接 break。
+  const drive = await driveLudo(a, b, { maxMs: 45000, stopWhen: (s, r) => r.tookOff });
+  check("掷 6 后大运开出校门", drive.tookOff,
     JSON.stringify((last(a, "state")?.pieces?.["1"] || []).map((p) => p.z)));
   check("掷骰结果由服务端广播", !!last(a, "rolled") && last(a, "rolled").value >= 1
     && last(a, "rolled").value <= 6);
@@ -174,7 +151,7 @@ export default async function run() {
 
   const uidB = B.data?.profile?.uid;
   send(a, { type: "leave", nextHostUid: uidB });
-  await wait(700);
+  await waitFor(() => !!last(b, "hostChanged"), 10000, 100);
   check("房主离开后转交给指定玩家", !!last(b, "hostChanged"), JSON.stringify(last(b, "hostChanged") || {}));
 
   closeAll([a, b, spect]);

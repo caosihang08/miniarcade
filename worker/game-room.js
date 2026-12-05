@@ -7,6 +7,7 @@ import {
   botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain, dayKey
 } from "./rating.js";
 import { hostInfo } from "./room-host.js";
+import { gomokuThreat } from "./game-events.js";
 import {
   ai, botLevelAt,
   isBot, isBotPid, BotScheduler,
@@ -14,6 +15,8 @@ import {
 } from "./ai-bot.js";
 
 const SIZE = 15;
+// T5 挑战书只读复用这份棋盘尺寸与胜负判定（不另写一套规则）；导出本身不改变任何判定
+export const GOMOKU_SIZE = SIZE;
 const GRACE_MS = 60 * 1000; // 断线后座位保留 60 秒，期间可凭同一 pid 重连认领
 const SEATS = [1, 2];
 
@@ -37,6 +40,9 @@ export class GameRoom extends RoomCore {
 
   // ===== 连接入口 =====
   async fetch(request) {
+    // T5：挑战书在线通知（Worker 内部请求；只转发一条通知，不承载任何对局状态）
+    const internal = await this.handleInternalNotify(request);
+    if (internal) return internal;
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected websocket", { status: 426 });
     }
@@ -81,9 +87,25 @@ export class GameRoom extends RoomCore {
   maybeStart(state) {
     if (state.phase !== PHASE.WAITING || this.seatedCount(state) !== 2) return false;
     state.phase = PHASE.PLAYING;
+    this.beginEventStream(state);
     this.startClock(state);
+    this.noteOdds(state, 0, this.oddsSnapshot(state));   // T6：开局局面（ply=0），不改判定
     botGreeting(this, state);
     return true;
+  }
+
+  // T6：本步局面快照（只读深拷贝，不改任何判定）
+  oddsSnapshot(state) {
+    return {
+      size: SIZE,
+      board: (state.board || []).map((row) => row.slice()),
+      seats: [1, 2]
+    };
+  }
+
+  // T0：本局事件的 seq 用落子手数
+  eventSeq(state) {
+    return Number(state.moveCount) || 0;
   }
 
   // 轮到电脑时触发它落子
@@ -156,6 +178,9 @@ export class GameRoom extends RoomCore {
       case "say":
         await this.handleSay(ws, a, data);
         break;
+      case "cheer":
+        await this.handleCheer(ws, a, data);
+        break;
       case "restartRequest":
         await this.handleRestartRequest(ws, a, state);
         break;
@@ -203,6 +228,15 @@ export class GameRoom extends RoomCore {
     state.lastMove = { row, col };
     state.undoRequestedBy = null; // 有人落子，之前的悔棋请求作废
     const line = checkWinner(state.board, row, col, player);
+
+    // T0 埋点：只记录服务端已判定的落子事实与连子威胁，不影响任何判定
+    this.emitGameEvent(state, "move", player, { row, col, player, moveCount: state.moveCount });
+    const threat = gomokuThreat(state.board, row, col, player, SIZE);
+    if (threat === "four" || threat === "open_four") {
+      this.emitGameEvent(state, threat, player, { row, col, player, moveCount: state.moveCount });
+    }
+    this.noteThreat(state, player, threat);   // T1：只做统计，不改判定
+    this.noteOdds(state, state.moveCount, this.oddsSnapshot(state));   // T6：落子后的局面，异步算胜率
 
     if (line) {
       state.winner = player;
@@ -273,6 +307,15 @@ export class GameRoom extends RoomCore {
     state.history.push({ row: step.row, col: step.col, player: seat });
     state.lastMove = { row: step.row, col: step.col };
     const line = checkWinner(state.board, step.row, step.col, seat);
+
+    // T0 埋点：电脑落子与真人走同一套记录
+    this.emitGameEvent(state, "move", seat, { row: step.row, col: step.col, player: seat, moveCount: state.moveCount });
+    const botThreat = gomokuThreat(state.board, step.row, step.col, seat, SIZE);
+    if (botThreat === "four" || botThreat === "open_four") {
+      this.emitGameEvent(state, botThreat, seat, { row: step.row, col: step.col, player: seat, moveCount: state.moveCount });
+    }
+    this.noteThreat(state, seat, botThreat);   // T1：只做统计，不改判定
+    this.noteOdds(state, state.moveCount, this.oddsSnapshot(state));   // T6：电脑落子后的局面，异步算胜率
     if (line) {
       state.winner = seat; state.winLine = line; state.resultReason = "five";
       state.phase = PHASE.FINISHED; state.turnStartedAt = 0;
@@ -342,8 +385,13 @@ export class GameRoom extends RoomCore {
 
   // 真正把棋盘重置并开一局（人类同意 / 电脑自动同意 都走这里）
   async applyRestart(state) {
+    const wasFinished = state.phase === PHASE.FINISHED;
+    const by = state.restartRequestedBy;
+    const prevGameId = state.eventGameId || "";
     this.reseatBotsForNewGame(state);   // 上一局的电脑已销毁：这里补一台全新的临时人机
     this.resetBoard(state);
+    // T0 埋点：重开属于新一局的事件，seq 从 0 起
+    if (wasFinished) this.emitGameEvent(state, "rematch", by, { by, prevGameId });
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
     await this.broadcastState();
@@ -428,7 +476,9 @@ export class GameRoom extends RoomCore {
     // 对手是 bot：无需等它同意，直接撤回一步
     const other = player === 1 ? 2 : 1;
     if (isBot(state, other)) {
+      const undone = (state.history || [])[state.history.length - 1] || null;
       this.applyUndo(state);
+      this.emitGameEvent(state, "undo", player, { by: player, undone });
       await this.setState(state);
       await this.broadcastState();
       this.broadcast({ type: "undoDone" });
@@ -458,7 +508,10 @@ export class GameRoom extends RoomCore {
       return this.err(ws, "棋局已变化，悔棋请求已失效");
     }
 
+    const undone = (state.history || [])[state.history.length - 1] || null;
+    const by = state.undoRequestedBy;
     this.applyUndo(state);
+    this.emitGameEvent(state, "undo", by, { by, undone });
     await this.setState(state);
 
     await this.broadcastState();
@@ -505,6 +558,29 @@ export class GameRoom extends RoomCore {
 
   async settleResult(state, winner, isDraw, reason) {
     botFinishLine(this, state, winner);
+    // T0 埋点：终局事件只在这里发（服务端权威结算点），不改任何判定
+    if (reason === "draw") {
+      this.emitGameEvent(state, "draw", 0, { winner: 0, reason, moveCount: state.moveCount || 0 });
+    } else {
+      if (reason === "five") {
+        this.emitGameEvent(state, "five", winner, { winner, reason, moveCount: state.moveCount || 0 });
+        // T1：五连是服务端已判定的事实，胜者解锁「五子连珠」
+        this.unlockForSeat(state, winner, ["first_five"]);
+      } else if (reason === "resign") {
+        this.emitGameEvent(state, "resign", winner === 1 ? 2 : 1, { winner, loser: winner === 1 ? 2 : 1, reason });
+      }
+      this.emitGameEvent(state, "win", winner, { winner, reason, moveCount: state.moveCount || 0 });
+    }
+    // T2 周赛：胜场只在服务端权威结算点记分（独立表，不碰主积分与排行榜）
+    if (winner === 1 || winner === 2) this.noteSeasonScore(state, "wins", winner);
+    // T1 结算点判定：只写独立表，不改判定、不碰主积分与排行榜
+    const deficit = this.achStat(state).deficit;
+    this.judgeSettle(state, [1, 2].map((n) => ({
+      seat: n,
+      won: winner === n,
+      quickMs: state.lastStepSeat === n ? state.lastStepMs : -1,
+      deficit: deficit[String(n)] || 0
+    })));
     const db = this.env.DB;
     if (!db) return;
     const seats = state.seats;
@@ -617,7 +693,7 @@ export class GameRoom extends RoomCore {
                               move_count, duration_ms, moves, played_at)
            VALUES (?, ?, 'gomoku', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
-          `${state.roomId}-${now}`,
+          state.eventGameId || `${state.roomId}-${now}`,
           state.roomId,
           black && !isBotPid(black.pid) ? black.pid : null,
           white && !isBotPid(white.pid) ? white.pid : null,
@@ -700,8 +776,22 @@ export class GameRoom extends RoomCore {
     const now = Date.now();
     state.elapsed = state.elapsed || { "1": 0, "2": 0 };
     const key = String(player);
-    state.elapsed[key] = (state.elapsed[key] || 0) + Math.max(0, now - state.turnStartedAt);
+    const stepMs = Math.max(0, now - state.turnStartedAt);
+    state.elapsed[key] = (state.elapsed[key] || 0) + stepMs;
     state.turnStartedAt = now;
+    // T1：记下"刚刚这一步用时"，供「读秒反杀」判定；只增字段，不改变任何计时结论
+    state.lastStepMs = stepMs;
+    state.lastStepSeat = player;
+  }
+
+  // T1：本局连子威胁计数（只增字段，供「逆转胜」判定；不改任何判定）
+  noteThreat(state, seat, threat) {
+    if (threat !== "four" && threat !== "open_four") return;
+    const ach = this.achStat(state);
+    const threats = ach.threats || (ach.threats = {});
+    threats[String(seat)] = (threats[String(seat)] || 0) + 1;
+    const other = seat === 1 ? 2 : 1;
+    this.noteDeficit(state, other, (threats[String(seat)] || 0) - (threats[String(other)] || 0));
   }
 
   resetBoard(state) {
@@ -717,7 +807,9 @@ export class GameRoom extends RoomCore {
     state.resultReason = "";
     state.phase = this.seatedCount(state) === 2 ? PHASE.PLAYING : PHASE.WAITING;
     if (state.phase === PHASE.PLAYING) {
+      this.beginEventStream(state);
       this.startClock(state);
+      this.noteOdds(state, 0, this.oddsSnapshot(state));   // T6：新一局的开局局面（ply=0）
     } else {
       state.turnStartedAt = 0;
       state.gameStartedAt = 0;
@@ -769,7 +861,8 @@ export class GameRoom extends RoomCore {
 }
 
 // 检查是否五连，返回胜利线坐标数组，没赢返回 null
-function checkWinner(board, row, col, player) {
+// T5 挑战书只读调用这一个实现（export 不改变函数体，也不改变任何判定）
+export function checkWinner(board, row, col, player) {
   const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
   for (const [dr, dc] of directions) {
     const line = [[row, col]];

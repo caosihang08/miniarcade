@@ -68,3 +68,14 @@ export async function liveRoomOf(env, userId, ttlMs = 2 * 60 * 60 * 1000) {
     return null;
   }
 }
+
+// T5 挑战书在线通知用：按游戏找到房间对应的 Durable Object（与 index.js 的 /ws 路由同一套映射）。
+// 只用来把"对手走了一步"这条通知送到对方已经连着的房间连接上，DO 不承载任何挑战书状态。
+export function roomStubFor(env, game, roomId) {
+  if (!env || !roomId) return null;
+  const g = String(game || "gomoku");
+  if (g === "uno") return env.UNO_ROOM ? env.UNO_ROOM.getByName(roomId) : null;
+  if (g === "ludo") return env.LUDO_ROOM ? env.LUDO_ROOM.getByName(roomId) : null;
+  if (g === "go") return env.GO_ROOM ? env.GO_ROOM.getByName(roomId) : null;
+  return env.GAME_ROOM ? env.GAME_ROOM.getByName(roomId) : null;
+}

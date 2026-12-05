@@ -4,6 +4,12 @@
   "main": "worker/index.js",
   "compatibility_date": "2026-12-02",
 
+  // T5 兜底：每 15 分钟扫一次已过期的挑战书并判负（复用 challenges.js 的同一套有界扫描），
+  // 保证全站没人访问 /api/challenges* 时也不会留下永久挂起的对局。
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
+
   "assets": {
     "directory": "./web",
     "binding": "ASSETS"
