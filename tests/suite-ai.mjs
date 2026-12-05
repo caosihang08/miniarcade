@@ -215,10 +215,17 @@ export default async function run() {
 
   // ---- 9) 人机对局：电脑接受再来一局（同房间重开） ----
   {
-    const { ws, room } = await openBotRoom("gomoku", "easy");
+    const { ws, room, user } = await openBotRoom("gomoku", "easy");
     send(ws, { type: "resign" });
     const finished = await waitFor(() => last(ws, "result"), 6000);
     check("认输后对局结束", !!finished, JSON.stringify(finished || {}));
+
+    // 铁律：结算完成后本局的临时人机立即销毁，不留身份、不留数据
+    const cleared = await waitFor(() => {
+      const st = last(ws, "state");
+      return st && !(st.players || []).some((p) => p.isBot) ? st : null;
+    }, 4000);
+    check("结算后本局临时人机已销毁", !!cleared, JSON.stringify(last(ws, "state")?.players || []));
 
     const before = last(ws, "state")?.roomId || room;
     send(ws, { type: "restartRequest" });
@@ -230,13 +237,23 @@ export default async function run() {
     check("重开仍在原房间（房间号不变）", restarted?.roomId === before, `${restarted?.roomId} vs ${before}`);
     const emptyBoard = (restarted?.board || []).every((row) => row.every((v) => v === 0));
     check("重开后棋盘已清空", emptyBoard);
+    const freshBot = (restarted?.players || []).find((p) => p.isBot);
+    check("新一局补上一台全新的临时人机", !!freshBot && freshBot.player === 2,
+      JSON.stringify(restarted?.players || []));
 
-    // 人机对局结束后，排行榜里不允许出现任何电脑行
+    // 铁律：排行榜只有真人数据 —— 电脑自己的数据从不写入；真人的结算照常落库
     const lb = await get("/api/leaderboard?game=gomoku");
-    const botRows = (lb.data || []).filter((p) => String(p.name || "").startsWith("电脑"));
+    const rows = Array.isArray(lb.data) ? lb.data : [];
+    const botRows = rows.filter((p) => String(p.name || "").startsWith("电脑"));
     check("排行榜不含人机数据且不超过 20 行",
-      Array.isArray(lb.data) && lb.data.length <= 20 && botRows.length === 0,
-      `rows=${(lb.data || []).length} bots=${botRows.length}`);
+      rows.length <= 20 && botRows.length === 0,
+      `rows=${rows.length} bots=${botRows.length}`);
+
+    const me = await get("/api/me", { cookie: user.cookie });
+    const myUid = String(me.data?.user?.uid || "");
+    const myRow = rows.find((p) => String(p.uid || "") === myUid);
+    check("真人打人机的战绩照常计入排行榜", !!myRow && (myRow.losses || 0) === 1,
+      JSON.stringify(myRow || {}));
     closeAll([ws]);
   }
 

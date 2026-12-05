@@ -11,7 +11,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
 import { resolveSay, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN } from "./chat.js";
-import { isBotPid, scheduleBotReply, addBot, removeBot } from "./ai-bot.js";
+import { isBotPid, scheduleBotReply, addBot, removeBot, destroyBots, reseatBots } from "./ai-bot.js";
 import { initHost, pickEarliest, setHost, saveHost, hostInfo } from "./room-host.js";
 
 export class RoomCore extends DurableObject {
@@ -455,6 +455,21 @@ export class RoomCore extends DurableObject {
     });
     if (justStarted) this.broadcast({ type: "started" });
     this.kickBotIfTurn(state);
+  }
+
+  // ===== 临时人机的生命周期 =====
+  // 铁律：电脑只活在这一局 —— 结算完成后立刻销毁，不留身份、不写任何数据、不进排行榜。
+  async destroyBotsAfterSettle(state) {
+    const gone = destroyBots(state);
+    if (!gone.length) return;
+    await this.setState(state);
+    await this.broadcastState(state);
+    this.broadcast({ type: "system", text: "本局的电脑已离场，下一局会补一台全新的电脑" });
+  }
+
+  // 新一局开始前：按房间记住的难度，在原座位补上全新的临时人机（pid 全新，不复用上一局）
+  reseatBotsForNewGame(state) {
+    return reseatBots(state, this.cfg().maxPlayers);
   }
 
   // ===== 房间号延迟回收 =====

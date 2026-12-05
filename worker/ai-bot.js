@@ -20,7 +20,9 @@ export function botName(level) {
 // 在指定空位放一个电脑。房主可随时给空位补人机；已有人/已是电脑时按"换难度"处理。
 // 阶段限制：空位只能在 waiting 补；已有电脑允许对局中改难度（不影响规则）。
 // 这是添加电脑的唯一入口（建房时不再指定人机难度）。
-export function addBot(state, seat, level, maxSeats) {
+// 铁律：电脑是"每局临时的"，没有账号、不进排行榜。pid 带一次性序号，绝不复用；
+// 结算完成后由 destroyBots 销毁，下一局由 reseatBots 补一台全新的电脑。
+export function addBot(state, seat, level, maxSeats, opts = {}) {
   const lv = normalizeLevel(level);
   if (!lv) return { ok: false, error: "难度不存在" };
   const n = Number(seat);
@@ -31,11 +33,13 @@ export function addBot(state, seat, level, maxSeats) {
   const cur = state.seats[String(n)];
   const alreadyBot = !!(state.bots && state.bots[String(n)]);
   if (cur && !alreadyBot) return { ok: false, error: "这个座位已经有人了" };
-  if (!alreadyBot && state.phase !== "waiting") {
+  // opts.system：新一局开始时由系统补全新电脑（此时房间还停在 finished），不受"对局中不能加"限制
+  if (!alreadyBot && state.phase !== "waiting" && !opts.system) {
     return { ok: false, error: "对局已开始，不能再添加电脑" };
   }
   state.bots = state.bots || {};
-  const pid = `${BOT_PREFIX}${state.roomId || "room"}:${n}`;
+  state.botSeq = (state.botSeq || 0) + 1;
+  const pid = `${BOT_PREFIX}${state.roomId || "room"}:${n}:${state.botSeq}`;
   state.bots[String(n)] = { level: lv, name: botName(lv), pid };
   state.seats[String(n)] = {
     pid,
@@ -46,6 +50,9 @@ export function addBot(state, seat, level, maxSeats) {
     joinedAt: cur && cur.joinedAt ? cur.joinedAt : Date.now(),
     isBot: true
   };
+  // 只记住这个座位想要的难度（房间偏好，不是人机身份）：下一局在这里补全新的电脑
+  state.botLevels = state.botLevels || {};
+  state.botLevels[String(n)] = lv;
   return { ok: true, level: lv, name: state.bots[String(n)].name };
 }
 
@@ -54,8 +61,34 @@ export function removeBot(state, seat) {
   if (!state.bots || !state.bots[String(n)]) return { ok: false, error: "这个座位没有电脑" };
   if (state.phase !== "waiting") return { ok: false, error: "对局已开始，不能移除电脑" };
   delete state.bots[String(n)];
+  if (state.botLevels) delete state.botLevels[String(n)];   // 房主明确移除：下一局不再自动补
   state.seats[String(n)] = null;
   return { ok: true };
+}
+
+// 结算完成后销毁本局所有临时人机：它们只活在这一局，不留任何身份与数据。
+// 返回被清掉的座位号。
+export function destroyBots(state) {
+  const gone = [];
+  for (const key of Object.keys(state.bots || {})) {
+    const s = state.seats[key];
+    if (s && isBotPid(s.pid)) state.seats[key] = null;
+    delete state.bots[key];
+    gone.push(Number(key));
+  }
+  state.bots = {};
+  return gone;
+}
+
+// 新一局开始前：按房间记住的难度，在原座位补上全新的临时人机（pid 全新）。
+export function reseatBots(state, maxSeats) {
+  const out = [];
+  for (const [key, lv] of Object.entries(state.botLevels || {})) {
+    if (state.seats[key]) continue;      // 这个座位已经有人或已有电脑
+    const r = addBot(state, Number(key), lv, maxSeats, { system: true });
+    if (r.ok) out.push(Number(key));
+  }
+  return out;
 }
 
 export function botLevelAt(state, seat) {
@@ -125,11 +158,17 @@ const REPLY_BY_TEXT = {
 };
 
 export function othersAllBots(state, seat) {
+  const me = Number(seat);
   const seated = Object.keys(state.seats || {})
     .map(Number)
     .filter((n) => n > 0 && state.seats[String(n)]);
-  const rest = seated.filter((n) => n !== Number(seat));
-  return rest.length > 0 && rest.every((n) => isBot(state, n));
+  const rest = seated.filter((n) => n !== me);
+  if (rest.some((n) => !isBot(state, n))) return false;   // 还有真人对手：必须对方同意
+  // 本局电脑已随结算销毁：按房间记住的电脑位判断，下一局会补一台全新的电脑
+  const pending = Object.keys(state.botLevels || {})
+    .map(Number)
+    .filter((n) => n > 0 && n !== me && !state.seats[String(n)]);
+  return rest.length > 0 || pending.length > 0;
 }
 
 export function firstBotSeat(state, exceptSeat) {

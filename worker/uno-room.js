@@ -131,6 +131,7 @@ export class UnoRoom extends RoomCore {
 
   // 开一局（首次开始与再来一局共用）
   async beginGame(state) {
+    this.reseatBotsForNewGame(state);   // 上一局的电脑已销毁：这里补一台全新的临时人机
     state.rematchBy = 0;
     this.startGame(state);
     await this.setState(state);
@@ -680,6 +681,14 @@ export class UnoRoom extends RoomCore {
   }
 
   async recordResult(state, winnerSeat) {
+    try {
+      await this.settleResult(state, winnerSeat);
+    } finally {
+      await this.destroyBotsAfterSettle(state);
+    }
+  }
+
+  async settleResult(state, winnerSeat) {
     const db = this.env.DB;
     if (!db) return;
     const seats = this.seatedSeats(state);
@@ -935,9 +944,12 @@ export class UnoRoom extends RoomCore {
     if (st.phase !== PHASE.FINISHED || st.rematchBy !== p.a.player) return;
     // 发起者可能已经离席：人数不足就不能开局（否则会出现 0/1 人局）
     if (!this.isSeatOwner(st, p.a.player, p.a.pid)) return;
+    this.reseatBotsForNewGame(st);   // 上一局的电脑已销毁：先补全新的临时人机再判人数
     if (this.seatedSeats(st).length < 2) return;
     await this.beginGame(st);
-    if (p.botSeat) botRematchLine(this, st, p.botSeat);
+    // 让新补上的这台全新电脑说一声
+    const botSeat = firstBotSeat(st, p.a.player);
+    if (botSeat) botRematchLine(this, st, botSeat);
   }
 
   // 结算重试：finishGame 抛异常后房间会停在 finished 且没有结算表，这里补做一次。

@@ -303,7 +303,9 @@ export class GameRoom extends RoomCore {
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== p.player) return;
     await this.applyRestart(st);
-    if (p.botSeat) botRematchLine(this, st, p.botSeat);
+    // 上一局的电脑已经销毁：让新补上的这台全新电脑说一声
+    const botSeat = firstBotSeat(st, p.player);
+    if (botSeat) botRematchLine(this, st, botSeat);
   }
 
   // ===== 重开：需双方同意 =====
@@ -340,6 +342,7 @@ export class GameRoom extends RoomCore {
 
   // 真正把棋盘重置并开一局（人类同意 / 电脑自动同意 都走这里）
   async applyRestart(state) {
+    this.reseatBotsForNewGame(state);   // 上一局的电脑已销毁：这里补一台全新的临时人机
     this.resetBoard(state);
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
@@ -491,7 +494,16 @@ export class GameRoom extends RoomCore {
   // ===== 座位 / 房主 / 解散 / 断线 / 回收：全部由 RoomCore 提供 =====
 
   // ===== 战绩 + 积分 + 棋谱（一次事务写入）=====
+  // 铁律：结算完成后立刻销毁本局临时人机 —— 电脑只活在这一局，自己的数据从不落库
   async recordResult(state, winner, isDraw, reason) {
+    try {
+      await this.settleResult(state, winner, isDraw, reason);
+    } finally {
+      await this.destroyBotsAfterSettle(state);
+    }
+  }
+
+  async settleResult(state, winner, isDraw, reason) {
     botFinishLine(this, state, winner);
     const db = this.env.DB;
     if (!db) return;
