@@ -536,7 +536,13 @@ export default async function run() {
 
     // 等待策略（P9 修抖动）：轮询服务端状态 + 毫秒级时间上限，不再用"固定 60ms × 固定次数"。
     // 这段测的是"进行中的对局"，所以推进到一定回合数就停手，不把整局打完。
-    const drive = await driveLudo(a, b, { maxMs: 20000, stopWhen: (s) => (Number(s.turnSeq) || 0) >= 30 });
+    // 但必须等到甲（1 号位）真的出校门：/api/odds 用 game_events.actor_user_id 判当事人，
+    // 甲要是整局一次都没掷出 6（只跑 30 个回合约 6.5% 概率，实测 16 次里 2 次），
+    // 就一条 T0 事件都没有，接口直接 404，后面的曲线断言全线失败。
+    const drive = await driveLudo(a, b, {
+      maxMs: 60000,
+      stopWhen: (s, r) => (Number(s.turnSeq) || 0) >= 30 && !!r.seatTookOff[String(r.seatA)]
+    });
     await wait(2500);
     check("飞行棋：至少有一枚大运离开营地（胜率埋点未改判定）", drive.moved);
 

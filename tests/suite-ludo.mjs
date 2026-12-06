@@ -142,7 +142,8 @@ export default async function run() {
   // 轮流掷骰，直到甲掷出 6 并派出一枚大运。
   // 等待策略（P9 修抖动）：不再用"固定 55ms × 固定次数"，改为轮询服务端状态 + 毫秒级时间上限，
   // 状态没变就按 retryMs 重发；开局用轮询条件等待，避免 DO 唤醒慢时读到旧的 waiting 状态直接 break。
-  const drive = await driveLudo(a, b, { maxMs: 45000, stopWhen: (s, r) => r.tookOff });
+  // maxMs 给到 60s：掷出 6 是随机的，45s 只有约 34 次掷骰，仍有约 0.2% 的概率等不到。
+  const drive = await driveLudo(a, b, { maxMs: 60000, stopWhen: (s, r) => r.tookOff });
   check("掷 6 后大运开出校门", drive.tookOff,
     JSON.stringify((last(a, "state")?.pieces?.["1"] || []).map((p) => p.z)));
   check("掷骰结果由服务端广播", !!last(a, "rolled") && last(a, "rolled").value >= 1

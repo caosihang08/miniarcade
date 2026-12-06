@@ -354,7 +354,11 @@ export default async function run() {
 
     // 等待策略（P9 修抖动）：轮询服务端状态 + 毫秒级时间上限，不再用"固定 55ms × 固定次数"。
     // 推进到一定回合数就停手（够触发埋点即可），不把整局打完。
-    const drive = await driveLudo(a, b, { maxMs: 20000, stopWhen: (s) => (Number(s.turnSeq) || 0) >= 40 });
+    // 同时要等到甲（1 号位）真的出校门：掷出 6 是随机的，只跑 40 个回合有约 6.5% 的概率一次都没掷出 6。
+    const drive = await driveLudo(a, b, {
+      maxMs: 60000,
+      stopWhen: (s, r) => (Number(s.turnSeq) || 0) >= 40 && !!r.seatTookOff[String(r.seatA)]
+    });
     await wait(900);
     check("飞行棋：至少有一枚大运离开营地（成就埋点未改判定）", drive.moved);
     const ludoMine = await unlockedMap(L.cookie);

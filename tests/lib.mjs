@@ -55,12 +55,24 @@ export function ludoSignature(s) {
 // 飞行棋对局驱动：只读服务端广播的状态来推进对局（掷骰 / 走棋 / 过牌），
 // 不上报任何结果。时间上限用毫秒而不是固定次数，给足余量；开局用轮询条件等待。
 // opts: { maxMs, intervalMs, retryMs, stopWhen(state, result) }
+// result.seatTookOff[座位] 逐座位记录「是否已有棋子出校门」：
+// 掷出 6 才能出动，是随机的——只驱动固定回合数时，某一方可能一次都没掷出 6（实测 16 次里 2 次），
+// 而后续断言要查这一方本人的 six / move 事件，所以 stopWhen 里要显式等它出校门。
 export async function driveLudo(a, b, opts = {}) {
   const maxMs = Number(opts.maxMs) || 20000;
   const intervalMs = Number(opts.intervalMs) || 60;
   const retryMs = Number(opts.retryMs) || 700;
   const stopWhen = typeof opts.stopWhen === "function" ? opts.stopWhen : null;
-  const result = { started: false, moved: false, tookOff: false, finished: false, iterations: 0, elapsedMs: 0 };
+  // 座位号以服务端 welcome 为准：写死「turn === 1 就是 a」的话，座位分配顺序一变就会一直发错人
+  const seatA = Number(last(a, "welcome")?.player) || 1;
+  const seatB = Number(last(b, "welcome")?.player) || 2;
+  const result = {
+    started: false, moved: false, tookOff: false, finished: false,
+    iterations: 0, elapsedMs: 0,
+    seatA, seatB,
+    seatMoved: {},      // 座位 -> 是否已有棋子离开营地
+    seatTookOff: {}     // 座位 -> 是否已有棋子出校门（离开营地且不在家）
+  };
   const begin = Date.now();
 
   // 1) 先等开局：轮询到 phase 离开 waiting 为止（不再靠固定 700ms）
@@ -84,12 +96,17 @@ export async function driveLudo(a, b, opts = {}) {
     // 还没开局 / 状态滞后：继续等，不直接放弃（旧写法在这里 break，会让整局一个事件都没有）
     if (s.phase !== "playing") { await wait(intervalMs); continue; }
 
-    const mine = (s.pieces && s.pieces["1"]) || [];
-    if (mine.some((p) => p && p.z !== "base")) result.moved = true;
-    if (mine.some((p) => p && p.z !== "base" && p.z !== "home")) result.tookOff = true;
+    // 逐座位统计：moved = 任意一方有棋子离开营地（断言文案「至少有一枚大运离开营地」）；
+    // tookOff 保留原来的语义 = a 这一侧（甲）已经出校门
+    for (const [seat, list] of Object.entries(s.pieces || {})) {
+      const arr = Array.isArray(list) ? list : [];
+      if (arr.some((p) => p && p.z !== "base")) { result.moved = true; result.seatMoved[seat] = true; }
+      if (arr.some((p) => p && p.z !== "base" && p.z !== "home")) result.seatTookOff[seat] = true;
+    }
+    result.tookOff = !!result.seatTookOff[String(seatA)];
     if (stopWhen && stopWhen(s, result)) break;
 
-    const ws = s.turn === 1 ? a : b;
+    const ws = s.turn === seatA ? a : b;
     const sig = ludoSignature(s);
     const now = Date.now();
     if (sig === lastSig && now - lastSendAt < retryMs) { await wait(intervalMs); continue; }
