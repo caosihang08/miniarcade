@@ -46,6 +46,12 @@
   Cache-Control: no-cache
 /draw
   Cache-Control: no-cache
+/tetris
+  Cache-Control: no-cache
+/doudizhu
+  Cache-Control: no-cache
+/snake
+  Cache-Control: no-cache
 
 # 音频与贴图：现在所有引用都带 ?v= 版本号（style.css 的 url()、sound.js 的路径），
 # 换图/换录音必须跑 node tools/bump-version.mjs，所以可以放心 immutable。
@@ -136,6 +142,18 @@
 /sound-files.js
   Cache-Control: public, max-age=31536000, immutable
 /sound.js
+  Cache-Control: public, max-age=31536000, immutable
+/tetris-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/tetris.js
+  Cache-Control: public, max-age=31536000, immutable
+/doudizhu-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/doudizhu.js
+  Cache-Control: public, max-age=31536000, immutable
+/snake-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/snake.js
   Cache-Control: public, max-age=31536000, immutable
 /uno.js
   Cache-Control: public, max-age=31536000, immutable

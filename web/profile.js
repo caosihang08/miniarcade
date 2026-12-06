@@ -178,6 +178,9 @@ function render() {
       : p.activeGame === "go" ? "go-online.html"
       : p.activeGame === "chess" ? "chess.html"
       : p.activeGame === "drawguess" ? "draw.html"
+      : p.activeGame === "tetris" ? "tetris.html"
+      : p.activeGame === "doudizhu" ? "doudizhu.html"
+      : p.activeGame === "snake" ? "snake.html"
       : "multiplayer.html";
     el("liveBadge").href = watchPage + "?room=" + encodeURIComponent(p.activeRoom);
   }
@@ -213,7 +216,7 @@ function renderPerGame(p) {
   const box = el("perGame");
   if (!box) return;
   const games = p.byGame || {};
-  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"], ["ludo", "老北京飞行棋"], ["chess", "中国象棋"], ["drawguess", "你画我猜"]];
+  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"], ["ludo", "老北京飞行棋"], ["chess", "中国象棋"], ["drawguess", "你画我猜"], ["tetris", "俄罗斯方块"], ["doudizhu", "斗地主"], ["snake", "贪吃蛇"]];
   box.innerHTML = "";
   for (const [key, label] of items) {
     const st = games[key] || { wins: 0, losses: 0, draws: 0, rating: 1000 };
@@ -654,6 +657,89 @@ function recentRow(g) {
     const replayBtn = document.createElement("button");
     replayBtn.className = "btn btn-ghost btn-small";
     replayBtn.textContent = "回合回放";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 俄罗斯方块对战：1v1 零和，胜负看 games.winner；回放按落库的 bags + ops 重演
+  if (g.game === "tetris") {
+    const mySeat = g.black_user_id === (profile && profile.userId) ? 1
+      : g.white_user_id === (profile && profile.userId) ? 2 : 0;
+    const won = Number(g.winner) > 0 && Number(g.winner) === mySeat;
+    const draw = Number(g.winner) === 0;
+    badge.className = "recent-result " + (draw ? "draw" : (won ? "win" : "lose"));
+    badge.textContent = draw ? "平" : (won ? "胜" : "负");
+    const oppName = mySeat === 1 ? g.white_name : g.black_name;
+    l1.textContent = `俄罗斯方块 · ${mySeat === 1 ? "1 号位" : "2 号位"} 对 ${oppName || "对手"}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "俄罗斯方块";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "回放";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 斗地主：三人一桌，胜负看地主 / 农民哪一方赢；回放按落库的发牌 + 出牌序列重演
+  if (g.game === "doudizhu") {
+    const mySeat = g.black_user_id === (profile && profile.userId) ? 1
+      : g.white_user_id === (profile && profile.userId) ? 2 : 0;
+    const landlord = Number(g.winner) || 0;
+    let rows = [];
+    try { rows = JSON.parse(g.score_json || "[]"); } catch (e) { rows = []; }
+    const mine = rows.find((r) => Number(r.seat) === mySeat) || null;
+    const won = !!mine && !!mine.isWinner;
+    const aborted = String(g.reason || "") === "abort";
+    badge.className = "recent-result " + (aborted ? "draw" : (won ? "win" : "lose"));
+    badge.textContent = aborted ? "局" : (won ? "胜" : "负");
+    l1.textContent = `斗地主 · ${mine && mine.isLandlord ? "地主" : "农民"}`
+      + (mine ? ` · 积分 ${mine.points > 0 ? "+" : ""}${mine.points}` : "");
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "斗地主";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "回放";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 贪吃蛇：12 人大乱斗，胜负看名次；回放页只展示结算面板（不做逐帧重演）
+  if (g.game === "snake") {
+    let rows = [];
+    try { rows = JSON.parse(g.score_json || "[]"); } catch (e) { rows = []; }
+    const mine = rows.find((r) => r && !r.isBot && (r.uid === (profile && profile.uid))) || null;
+    const rank = mine ? Number(mine.rank) || 0 : 0;
+    const won = !!mine && !!mine.isWinner;
+    badge.className = "recent-result " + (won ? "win" : "lose");
+    badge.textContent = won ? "胜" : (rank ? `第${rank}` : "局");
+    l1.textContent = `贪吃蛇 · ${rows.length} 人局`
+      + (mine ? ` · 最长 ${mine.maxLen || 0} 节 · 击杀 ${mine.kills || 0}` : "");
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 帧 · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "贪吃蛇";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "结算面板";
     replayBtn.addEventListener("click", () => {
       location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
     });

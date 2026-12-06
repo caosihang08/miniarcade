@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 对局回放</title>
-  <link rel="stylesheet" href="style.css?v=20261206i">
-  <script src="a11y.js?v=20261206i"></script>
-  <script src="prefs.js?v=20261206i"></script>
-  <script src="settings.js?v=20261206i"></script>
+  <link rel="stylesheet" href="style.css?v=20261206j">
+  <script src="a11y.js?v=20261206j"></script>
+  <script src="prefs.js?v=20261206j"></script>
+  <script src="settings.js?v=20261206j"></script>
 </head>
 <body>
   <div class="app replay-app">
@@ -83,6 +83,46 @@
       </div>
     </section>
 
+    <!-- 俄罗斯方块：按落库的 bags + ops 逐步重演双方盘面（用同一个规则引擎） -->
+    <section id="tetrisReplay" class="tetris-replay hidden">
+      <p id="tetrisMeta" class="replay-meta"></p>
+      <div class="tetris-replay-boards">
+        <div class="tetris-replay-side">
+          <span class="tetris-replay-name" id="tetrisName1">1 号位</span>
+          <canvas id="tetrisBoard1" class="tetris-board" aria-label="1 号位盘面"></canvas>
+          <span class="tetris-replay-stat" id="tetrisStat1">消行 0</span>
+        </div>
+        <div class="tetris-replay-side">
+          <span class="tetris-replay-name" id="tetrisName2">2 号位</span>
+          <canvas id="tetrisBoard2" class="tetris-board" aria-label="2 号位盘面"></canvas>
+          <span class="tetris-replay-stat" id="tetrisStat2">消行 0</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 斗地主：按落库的发牌 + 出牌序列逐步重演（复盘时三家手牌全部可见） -->
+    <section id="ddzReplay" class="ddz-replay hidden">
+      <p class="replay-note">斗地主回放：按服务端归档的发牌结果与出牌序列重演，复盘时三家手牌全部可见。</p>
+      <div class="ddz-replay-hands">
+        <div class="ddz-replay-seat">
+          <span class="ddz-replay-name">1 号位 <b id="ddzRemain1">0</b> 张</span>
+          <div class="ddz-replay-hand" id="ddzHand1"></div>
+        </div>
+        <div class="ddz-replay-seat">
+          <span class="ddz-replay-name">2 号位 <b id="ddzRemain2">0</b> 张</span>
+          <div class="ddz-replay-hand" id="ddzHand2"></div>
+        </div>
+        <div class="ddz-replay-seat">
+          <span class="ddz-replay-name">3 号位 <b id="ddzRemain3">0</b> 张</span>
+          <div class="ddz-replay-hand" id="ddzHand3"></div>
+        </div>
+      </div>
+      <div class="ddz-replay-last" id="ddzLastPlay"></div>
+    </section>
+
+    <!-- 贪吃蛇：只展示结算面板（不做逐帧回放） -->
+    <section id="snakeReplay" class="snake-replay hidden"></section>
+
     <section id="oddsCurve" class="odds-curve hidden"></section>
 
     <section id="reviewPanel" class="review-panel hidden"></section>
@@ -111,22 +151,22 @@
     </section>
   </div>
 
-  <script src="guide-data.js?v=20261206i"></script>
-  <script src="guide.js?v=20261206i"></script>
-  <script src="nav.js?v=20261206i"></script>
-  <script src="sound-synth.js?v=20261206i"></script>
-  <script src="sound-files.js?v=20261206i"></script>
-  <script src="sound.js?v=20261206i"></script>
-  <script src="room-ui.js?v=20261206i"></script>
-  <script src="ludo-board.js?v=20261206i"></script>
-  <script src="ai-core.js?v=20261206i"></script>
-  <script src="go-core.js?v=20261206i"></script>
-  <script src="go-board.js?v=20261206i"></script>
-  <script src="chess-core.js?v=20261206i"></script>
-  <script src="chess-board.js?v=20261206i"></script>
-  <script src="draw-board.js?v=20261206i"></script>
-  <script src="odds.js?v=20261206i"></script>
-  <script src="review.js?v=20261206i"></script>
-  <script src="replay.js?v=20261206i"></script>
+  <script src="guide-data.js?v=20261206j"></script>
+  <script src="guide.js?v=20261206j"></script>
+  <script src="nav.js?v=20261206j"></script>
+  <script src="sound-synth.js?v=20261206j"></script>
+  <script src="sound-files.js?v=20261206j"></script>
+  <script src="sound.js?v=20261206j"></script>
+  <script src="room-ui.js?v=20261206j"></script>
+  <script src="ludo-board.js?v=20261206j"></script>
+  <script src="ai-core.js?v=20261206j"></script>
+  <script src="go-core.js?v=20261206j"></script>
+  <script src="go-board.js?v=20261206j"></script>
+  <script src="chess-core.js?v=20261206j"></script>
+  <script src="chess-board.js?v=20261206j"></script>
+  <script src="draw-board.js?v=20261206j"></script>
+  <script src="odds.js?v=20261206j"></script>
+  <script src="review.js?v=20261206j"></script>
+  <script src="replay.js?v=20261206j"></script>
 </body>
 </html>

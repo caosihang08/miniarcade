@@ -14,7 +14,11 @@ const WHITELIST = [
   "win", "draw", "resign", "timeout", "undo", "rematch",
   "cheer",   // P6 / T4 观战应援新增
   "check", "mate", "start",   // 第五款中国象棋新增
-  "round_start", "guessed", "round_end"   // 第六款你画我猜新增
+  "round_start", "guessed", "round_end",   // 第六款你画我猜新增
+  "tetris_lock", "tetris_clear", "tetris_garbage", "tetris_ko", "tetris_pc", "tetris_hold",   // 第七款俄罗斯方块新增
+  "doudizhu_play", "doudizhu_bid", "doudizhu_landlord", "doudizhu_bomb", "doudizhu_rocket",
+  "doudizhu_spring", "doudizhu_win",   // 第八款斗地主新增
+  "snake_eat", "snake_gold", "snake_dead", "snake_win"   // 第九款贪吃蛇新增
 ];
 
 const typesOf = (events) => new Set((events || []).map((e) => e.event_type));
@@ -39,7 +43,7 @@ export default async function run() {
   console.log("\n[T0 服务端事件底座]");
 
   // ===== 1) 模块单测：白名单 / 规范化 / 哈希 / 行构造 =====
-  check("事件类型白名单齐全（26 个，含 P6 新增的 cheer、象棋的 check / mate / start 与画猜的 round_start / guessed / round_end）",
+  check("事件类型白名单齐全（43 个，含 P6 的 cheer、象棋 / 画猜 / 俄罗斯方块 / 斗地主各自的新增事件）",
     WHITELIST.every((t) => EVENT_TYPES.has(t)) && EVENT_TYPES.size === WHITELIST.length,
     `size=${EVENT_TYPES.size}`);
   check("payload 规范化与键序无关",

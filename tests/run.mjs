@@ -108,6 +108,12 @@ async function main() {
     "suite-chess.mjs",  // 第五款中国象棋：规则单测 + 阶段 A 房间底座
     "suite-draw-rules.mjs",  // 第六款你画我猜：词库与规则单测 + 阶段 A 房间底座
     "suite-draw.mjs",  // 第六款你画我猜：阶段 E 前端 + 阶段 F 端到端（真实 WS 全链路 / 越权 / 超时 / 回放）
+    "suite-tetris-rules.mjs",  // 第七款俄罗斯方块：规则引擎单测（12 条边界 + 回放可复现）
+    "suite-tetris.mjs",  // 第七款俄罗斯方块：阶段 A 底座 + 阶段 C 联机 + 阶段 D 落库
+    "suite-doudizhu-rules.mjs",  // 第八款斗地主：规则引擎单测（12 种牌型穷举 + 叫分 + 春天 + 积分）
+    "suite-doudizhu.mjs",  // 第八款斗地主：阶段 A 底座 + 阶段 C 三客户端联机 + 阶段 D 落库
+    "suite-snake-rules.mjs",  // 第九款贪吃蛇：规则引擎单测（10 条边界 + 带宽 + 排名）
+    "suite-snake.mjs",  // 第九款贪吃蛇：阶段 A 底座 + 阶段 C 十二客户端 300 帧 + 阶段 D 落库
     "suite-events.mjs",  // T0 服务端事件底座：白名单 / 幂等 / 查询 API / 四款游戏埋点
     "suite-achievements.mjs",  // T1 全站成就系统：定义 / 幂等 / 查询 API / 真实对局触发 / 主积分不变
     "suite-odds.mjs",  // T6 服务端实时胜率引擎：算法 / 确定性 / 熔断 / 时序表 / 四款真实对局 / 实时性 / 性能

@@ -13,6 +13,7 @@ import {
   REVIEW_NOTE, REVIEW_AI_NOTE, REVIEW_STATUS, REVIEW_BIG_EVENTS, REVIEW_INSERT_SQL
 } from "../worker/review.js";
 import { computeOdds, METHODS, ODDS_NOTE } from "../worker/odds.js";
+import { EVENT_TYPES } from "../worker/game-events.js";
 import { stepPiece } from "../worker/ludo-rules.js";
 import { md5, readManifest } from "../tools/bump-version.mjs";
 
@@ -105,8 +106,8 @@ export default async function run() {
   check("围棋 MCTS 预算通过 aiMove 的 opts 传入（不改算法）",
     REVIEW_GO_PLAYOUTS > 0 && REVIEW_GO_TIME_MS > 0);
   check("大事件集合都来自 T0 事件类型白名单",
-    [...REVIEW_BIG_EVENTS].every((t) => ["capture", "go_capture", "four", "open_four", "five",
-      "home", "truck", "uno_catch", "penalty", "win", "draw", "resign", "check", "mate"].includes(t)));
+    [...REVIEW_BIG_EVENTS].every((t) => EVENT_TYPES.has(t)),
+    [...REVIEW_BIG_EVENTS].filter((t) => !EVENT_TYPES.has(t)).join(","));
   check("报告口径与 T6 一致（同一句「轻量估算」）", REVIEW_NOTE === ODDS_NOTE && REVIEW_NOTE.includes("轻量估算"));
   check("AI 口径写明只读调用", REVIEW_AI_NOTE.includes("只读调用"));
 

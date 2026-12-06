@@ -59,20 +59,33 @@ export const CHEER_POOLS = {
   go_capture: ["c_nice", "c_great", "c_666", "c_clap"],    // 围棋：提子
   check: ["c_nice", "c_steady", "c_666", "c_ouch"],        // 象棋：将军
   mate: ["c_great", "c_666", "c_clap", "c_go"],            // 象棋：将死
-  guessed: ["c_nice", "c_great", "c_666", "c_clap"]        // 你画我猜：有人猜对
+  guessed: ["c_nice", "c_great", "c_666", "c_clap"],       // 你画我猜：有人猜对
+  tetris_clear: ["c_nice", "c_666", "c_clap", "c_go"],     // 俄罗斯方块：消行
+  tetris_pc: ["c_great", "c_666", "c_clap", "c_nice"],     // 俄罗斯方块：全消
+  tetris_ko: ["c_great", "c_666", "c_go", "c_clap"],       // 俄罗斯方块：KO
+  doudizhu_bomb: ["c_great", "c_666", "c_clap", "c_ouch"], // 斗地主：炸弹
+  doudizhu_rocket: ["c_great", "c_666", "c_go", "c_clap"], // 斗地主：王炸
+  doudizhu_win: ["c_great", "c_clap", "c_666", "c_nice"],   // 斗地主：获胜
+  snake_gold: ["c_666", "c_great", "c_lucky", "c_clap"],   // 贪吃蛇：金食
+  snake_dead: ["c_ouch", "c_steady", "c_clap", "c_go"],    // 贪吃蛇：出局
+  snake_win: ["c_great", "c_666", "c_go", "c_clap"]        // 贪吃蛇：吃鸡
 };
 
 // 哪些大事件触发应援按钮：必须按游戏分流
 // （五子棋的 `four` 是"冲四"威胁分类，UNO 的 `four` 才是"+4"，不能混用；
 //   象棋的 `capture` 与飞行棋同名但只对 chess 生效；
-//   画猜的 `guessed` 只对 drawguess 生效，且 `round_start` / `round_end` 不触发应援）
+//   画猜的 `guessed` 只对 drawguess 生效，且 `round_start` / `round_end` 不触发应援；
+//   俄罗斯方块的 `tetris_clear` / `tetris_pc` / `tetris_ko` 只对 tetris 生效）
 export const CHEER_TRIGGERS = {
   gomoku: { five: "五连" },
   go: { go_capture: "提子" },
   uno: { four: "+4" },
   ludo: { capture: "吃子", home: "进地道" },
   chess: { capture: "吃子", check: "将军", mate: "将死" },
-  drawguess: { guessed: "猜对了" }
+  drawguess: { guessed: "猜对了" },
+  tetris: { tetris_clear: "消行", tetris_pc: "全消", tetris_ko: "KO" },
+  doudizhu: { doudizhu_bomb: "炸弹", doudizhu_rocket: "王炸", doudizhu_win: "获胜" },
+  snake: { snake_gold: "金食", snake_dead: "出局", snake_win: "吃鸡" }
 };
 
 // 应援独立节流：与对局内发言（SAY_*）互不影响

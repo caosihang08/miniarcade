@@ -44,10 +44,18 @@ export default async function run() {
   const names2 = (last(b, "state")?.players || []).map(p => p.name);
   check("关闭静默后重新可见", names2.includes("丙"), names2.join(","));
 
-  // ---- 观战入口：排行榜带出房间号 ----
+  // ---- 观战入口：对局中的玩家带出房间号 ----
+  // 排行榜**只取前 20 名**：全套 30 个套件跑下来，gomoku 账号数已超过 20，
+  // 一个新账号完全可能不在榜上 —— 那不代表「没有观战入口」。
+  // 所以改查本人主页的 inGame / activeRoom（权威、不受前 20 名上限影响）；
+  // 榜上那一行如果存在，它的 active_room 必须等于房间号。
   const lb = await get("/api/leaderboard");
   const rowA = (lb.data || []).find(p => p.name === "甲");
-  check("对局中排行榜带房间号（供观战按钮）", !!rowA && rowA.active_room === room, JSON.stringify(rowA || {}).slice(0, 120));
+  const profA = await get("/api/profile", { cookie: A.cookie });
+  const pA = profA.data?.profile || {};
+  check("对局中带出房间号（本人主页 inGame / activeRoom，权威且不受排行榜前 20 名上限影响）",
+    pA.inGame === true && pA.activeRoom === room && (!rowA || rowA.active_room === room),
+    JSON.stringify({ profile: { inGame: pA.inGame, activeRoom: pA.activeRoom }, row: rowA || null }).slice(0, 160));
 
   // ---- 局内快捷发言 ----
   const opts = await get("/api/chat/options");

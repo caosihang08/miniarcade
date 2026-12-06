@@ -252,8 +252,15 @@ export default async function run() {
     const me = await get("/api/me", { cookie: user.cookie });
     const myUid = String(me.data?.user?.uid || "");
     const myRow = rows.find((p) => String(p.uid || "") === myUid);
-    check("真人打人机的战绩照常计入排行榜", !!myRow && (myRow.losses || 0) === 1,
-      JSON.stringify(myRow || {}));
+    // 排行榜**只取前 20 名**（按积分降序）：全套 30 个套件跑下来，gomoku 的账号数已经超过 20，
+    // 一个刚输一局的新账号（积分 ≈ 984）完全可能被挤出榜外 —— 那不是「战绩没落库」。
+    // 所以「真人战绩照常计入」改查本人主页的分游戏战绩（权威、不受前 20 名上限影响）；
+    // 榜上那一行如果存在，它的负场必须与主页一致。
+    const prof = await get("/api/profile", { cookie: user.cookie });
+    const myStats = (prof.data?.profile?.byGame || {}).gomoku || {};
+    check("真人打人机的战绩照常计入（本人主页分游戏战绩，权威且不受排行榜前 20 名上限影响）",
+      Number(myStats.losses) === 1 && (!myRow || Number(myRow.losses) === 1),
+      JSON.stringify({ stats: myStats, row: myRow || null }));
     closeAll([ws]);
   }
 

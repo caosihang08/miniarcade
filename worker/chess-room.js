@@ -350,11 +350,15 @@ export class ChessRoom extends RoomCore {
     const seat = sideSeat(side);
     if (!isBot(state, seat)) return;
     const level = botLevelAt(state, seat) || "normal";
+    // 重复局面判定用的是**整局**的 positions（repetitionVerdict 数的是全history），
+    // 所以这里必须把整局的历史键都给 AI：只给最后 12 个会让电脑看不见"更早出现过两次"的局面，
+    // 走进第三次重复被服务端判和（或长将判负），表现为"人机对局莫名和棋"。
+    const positions = state.positions || [];
     let pick = null;
     try {
       pick = ai().chessMove(state.board, side, level, {
         seed: Date.now(),
-        historyKeys: (state.positions || []).slice(-12).map((p) => p.key)
+        historyKeys: positions.map((p) => p.key)
       });
     } catch (e) {
       console.error("[chess] 人机决策失败", (e && e.message) || e);
@@ -365,6 +369,23 @@ export class ChessRoom extends RoomCore {
       const legal = legalMoves(state.board, side);
       if (!legal.length) return;   // 无子可动：由下一次消息 / 定时器收尾
       move = legal[0];
+    }
+    // 兜底：AI 给的着法如果会让某个局面第 3 次出现（服务端判三次重复和棋 / 长将判负），
+    // 而存在不会重复的合法着，就换一手不重复的——电脑不该因为随手把赢局走成和棋。
+    if (positions.length) {
+      const keyCount = new Map();
+      for (const p of positions) {
+        const k = String((p && p.key) || "");
+        keyCount.set(k, (keyCount.get(k) || 0) + 1);
+      }
+      const repeats = (m) => {
+        const k = String(positionEntry(applyMove(state.board, m), other(side)).key || "");
+        return (keyCount.get(k) || 0) >= 2;
+      };
+      if (repeats(move)) {
+        const safe = legalMoves(state.board, side).filter((m) => !repeats(m));
+        if (safe.length) move = safe[0];
+      }
     }
     await this.applyChessMove(state, seat, side, move);
   }

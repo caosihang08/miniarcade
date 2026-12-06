@@ -132,7 +132,10 @@ const MiniArcadeSettings = (() => {
     ludo: ["ludoLobby", "老北京飞行棋"],
     chess: ["chess", "单机中国象棋"],
     chessOnline: ["chessLobby", "联机中国象棋"],
-    draw: ["drawLobby", "你画我猜"]
+    draw: ["drawLobby", "你画我猜"],
+    tetris: ["tetrisLobby", "俄罗斯方块对战"],
+    doudizhu: ["doudizhuLobby", "斗地主"],
+    snake: ["snakeLobby", "12 人贪吃蛇"]
   };
   function pageTour() {
     const nav = document.querySelector(".top-nav[data-nav]");
@@ -289,6 +292,9 @@ const MiniArcadeSettings = (() => {
       { text: "飞行棋", onClick: () => openManual("ludo") },
       { text: "象棋", onClick: () => openManual("chess") },
       { text: "你画我猜", onClick: () => openManual("drawguess") },
+      { text: "俄罗斯方块", onClick: () => openManual("tetris") },
+      { text: "斗地主", onClick: () => openManual("doudizhu") },
+      { text: "贪吃蛇", onClick: () => openManual("snake") },
       { text: "超时", onClick: () => openManual("limits") }
     ]));
     g3.append(actionRow("指引进度", "清除已看记录，下次进入会重新引导", [

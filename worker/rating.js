@@ -69,6 +69,45 @@ export const goDeltas = gomokuDeltas;
  */
 export const chessDeltas = gomokuDeltas;
 
+/**
+ * 俄罗斯方块对战（tetris）：1v1 零和，与五子棋同一套 Elo。
+ * K 值与五子棋 / 围棋 / 象棋完全一致（kFactor 按已赛局数衰减），平局（5 分钟到时消行数相同）走 0.5 分支。
+ */
+export const tetrisDeltas = gomokuDeltas;
+
+// 贪吃蛇：12 人名次分。第 1 名 +K、末位 −K，中间按名次线性插值（整数、零和）。
+// 名次分差做了压缩（K 比两人对弈小），避免一局顶十局。
+export function snakeDeltas({ ranks = [] } = {}) {
+  const n = ranks.length;
+  if (n < 2) return ranks.map(() => 0);
+  const K = 12;
+  const out = ranks.map((r) => {
+    const rank = Math.max(1, Math.min(n, Number(r) || n));
+    const pos = 1 - (2 * (rank - 1)) / (n - 1);   // 第 1 名 +1、末位 −1
+    return Math.round(K * pos);
+  });
+  const sum = out.reduce((a, b) => a + b, 0);
+  out[0] -= sum;   // 强制零和
+  return out;
+}
+
+// 斗地主：地主 1 人 vs 农民 2 人的「队伍 Elo」。
+// 地主按「农民平均分」算期望；两农民各分摊一半。整数化且零和（不出现小数累积）。
+export function doudizhuDeltas({
+  landlordRating = BASE_RATING,
+  farmerRatings = [],
+  landlordGames = 0,
+  farmerGames = [],
+  landlordWon = false
+} = {}) {
+  const n = Math.max(1, farmerRatings.length);
+  const avgRating = farmerRatings.reduce((a, b) => a + (Number(b) || 0), 0) / n;
+  const avgGames = farmerGames.reduce((a, b) => a + (Number(b) || 0), 0) / n;
+  const d = pairDelta(landlordRating, avgRating, landlordWon ? 1 : 0, landlordGames, avgGames);
+  const per = Math.round(d / n);
+  return { landlord: per * n, farmers: farmerRatings.map(() => -per) };
+}
+
 // ===== UNO =====
 
 /** 经典 UNO 手牌分：数字牌按面值、功能牌 20、万能牌 50 */

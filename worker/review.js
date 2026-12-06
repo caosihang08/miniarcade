@@ -13,6 +13,9 @@ import { json, parseJsonArray } from "./http.js";
 import { TRACK, STARTS, stepPiece, progressOf, clonePos } from "./ludo-rules.js";
 import { DEGRADED_METHODS, MAX_ODDS_ROWS, ODDS_NOTE } from "./odds.js";
 import * as Chess from "./chess-rules.js";
+import * as Tetris from "./tetris-rules.js";
+import * as Ddz from "./doudizhu-rules.js";
+import { choosePlacement } from "./tetris-ai.js";
 import "../web/ai-core.js";
 import "../web/go-core.js";
 
@@ -34,7 +37,7 @@ export const REVIEW_AI_NOTE = "AI 建议来自 web/ai-core.js / web/go-core.js �
 export const REVIEW_STATUS = { OK: "ok", EMPTY: "empty", UNSUPPORTED: "unsupported" };
 
 // AI 难度档：只用算法文件里现成的档位，不新增档位、不改参数表
-export const REVIEW_LEVELS = { gomoku: "hard", go: "normal", uno: "hard", ludo: "hard", chess: "hard" };
+export const REVIEW_LEVELS = { gomoku: "hard", go: "normal", uno: "hard", ludo: "hard", chess: "hard", tetris: "hard", doudizhu: "hard" };
 // 围棋 MCTS 的预算通过 aiMove 的 opts 传入（算法文件里已有这两个 opts），保证复盘不拖慢请求
 export const REVIEW_GO_PLAYOUTS = 120;
 export const REVIEW_GO_TIME_MS = 150;
@@ -46,7 +49,9 @@ export const REVIEW_CHESS_MAX_DEPTH = 4;
 export const REVIEW_BIG_EVENTS = new Set([
   "capture", "go_capture", "four", "open_four", "five",
   "home", "truck", "uno_catch", "penalty", "win", "draw", "resign",
-  "check", "mate"
+  "check", "mate",
+  "tetris_clear", "tetris_garbage", "tetris_ko", "tetris_pc",
+  "doudizhu_bomb", "doudizhu_rocket", "doudizhu_spring", "doudizhu_win"
 ]);
 
 export const REVIEW_INSERT_SQL = `INSERT OR REPLACE INTO game_reviews
@@ -563,6 +568,128 @@ function chessSteps(row, replay) {
   return { supported: true, steps, movePlies, totalPlies: list.length };
 }
 
+// ---- 俄罗斯方块：replay_json = { bags:{1,2}, ops:{1,2}, locks:[...], result } ----
+// 步号 = 服务端每锁定一块 +1（与 game_odds 的 ply 对齐）；每一步用落库的 bags + ops 重演，
+// 拿到「锁定前局面 + 当时手里的块」，再只读调用 worker/tetris-ai.js 给一个建议落点。
+function tetrisSteps(row, replay) {
+  const bags = (replay && replay.bags) || {};
+  const ops = (replay && replay.ops) || {};
+  const locks = Array.isArray(replay && replay.locks) ? replay.locks : [];
+  if (!locks.length) return { supported: false, reason: "这局没有可复盘的锁定记录" };
+
+  const traces = {};
+  for (const seat of [1, 2]) {
+    const list = Array.isArray(ops[String(seat)]) ? ops[String(seat)] : [];
+    const bagList = Array.isArray(bags[String(seat)]) ? bags[String(seat)] : [];
+    traces[seat] = Tetris.replayBoard(bagList, list, { trace: true }).trace || [];
+  }
+  // 每侧第 k 次锁定 ↔ 该侧 trace 里第 k 条 lock/place/harddrop
+  const cursor = { 1: 0, 2: 0 };
+  const steps = [];
+  const movePlies = [];
+  const names = {};
+  for (const lk of locks) {
+    const seat = Number(lk && lk.seat) || 0;
+    if (seat !== 1 && seat !== 2) continue;
+    const trace = traces[seat];
+    let entry = null;
+    while (cursor[seat] < trace.length) {
+      const e = trace[cursor[seat]++];
+      const kind = String((e && e.op && e.op.type) || "");
+      if (kind === "lock" || kind === "place" || kind === "harddrop" || kind === "bot") { entry = e; break; }
+    }
+    if (!entry || !entry.before || !entry.before.cur) continue;
+    const ply = Number(lk.ply) || (steps.length + 1);
+    const piece = entry.before.cur;
+    const before = entry.before.board;
+    const label = `${piece.type} 块落在第 ${piece.x + 1} 列`
+      + (lk.cleared > 0 ? `，消 ${lk.cleared} 行` : "")
+      + (lk.tspin ? "（T-Spin）" : "");
+    movePlies.push(ply);
+    steps.push({
+      ply,
+      seat,
+      kind: "lock",
+      actualLabel: label,
+      captured: Number(lk.cleared) || 0,
+      evaluate() {
+        const pick = choosePlacement(before, piece.type, REVIEW_LEVELS.tetris, Math.random);
+        if (!pick) return null;
+        const same = Number(pick.x) === Number(piece.x) && Number(pick.rot) === Number(piece.rot);
+        return {
+          aiLabel: `${piece.type} 块落在第 ${pick.x + 1} 列（旋转 ${pick.rot}）`,
+          same,
+          aiSource: "worker/tetris-ai.js choosePlacement（只读调用）",
+          aiLevel: REVIEW_LEVELS.tetris
+        };
+      }
+    });
+  }
+  if (!steps.length) return { supported: false, reason: "回放数据不完整，无法重建局面" };
+  return { supported: true, steps, movePlies, totalPlies: steps.length, names };
+}
+
+// ---- 斗地主：replay_json = { hands, bottom, bids, plays:[{seat,cards,type}], result } ----
+// 步号 = plays 的序号（与 game_odds 的 ply 对齐）；每一步用同一个规则引擎重判牌型，
+// AI 建议只读调用 worker/doudizhu-rules.js 的 choosePlay（复盘时三家手牌全部可见）。
+function doudizhuSteps(row, replay) {
+  const plays = Array.isArray(replay && replay.plays) ? replay.plays : [];
+  if (!plays.length) return { supported: false, reason: "这局没有可复盘的出牌记录" };
+  const deckById = new Map();
+  for (const id of [...Object.values(replay.hands || {}).flat(), ...(replay.bottom || [])]) {
+    const m = String(id).match(/^(\d+)/);
+    if (!m) continue;
+    const rank = Number(m[1]);
+    deckById.set(String(id), { id: String(id), rank, suit: String(id).includes("JOKER") ? "" : String(id).slice(String(rank).length) });
+  }
+  const hands = {};
+  for (const seat of [1, 2, 3]) {
+    hands[seat] = (replay.hands && replay.hands[String(seat)] ? replay.hands[String(seat)] : [])
+      .map((id) => deckById.get(String(id))).filter(Boolean);
+  }
+  const landlord = Number(replay.result && replay.result.landlord) || 0;
+  const steps = [];
+  const movePlies = [];
+  for (let i = 0; i < plays.length; i++) {
+    const p = plays[i];
+    const seat = Number(p.seat) || 0;
+    if (!seat || !hands[seat]) continue;
+    const cards = (p.cards || []).map((id) => deckById.get(String(id))).filter(Boolean);
+    const before = hands[seat].slice();
+    hands[seat] = Ddz.removeCards(hands[seat], cards);
+    const ply = i + 1;
+    movePlies.push(ply);
+    const label = p.type === "pass"
+      ? "不出"
+      : `${Ddz.TYPE_LABEL[p.type] || p.type}（${cards.map((c) => Ddz.cardLabel(c)).join(" ")}）`;
+    steps.push({
+      ply,
+      seat,
+      kind: p.type === "pass" ? "pass" : "play",
+      actualLabel: label,
+      captured: 0,
+      evaluate() {
+        const prev = steps.length > 1 ? Ddz.analyze(steps[steps.length - 2]._cards || []) : null;
+        const pick = Ddz.choosePlay(before, p.type === "pass" ? prev : Ddz.analyze(cards), {
+          level: REVIEW_LEVELS.doudizhu, mySeat: seat, isLandlord: seat === landlord,
+          teammateSeat: seat === landlord ? 0 : [1, 2, 3].find((n) => n !== landlord && n !== seat),
+          lastSeat: seat, remain: {}
+        });
+        if (!pick) return null;
+        return {
+          aiLabel: `${Ddz.TYPE_LABEL[Ddz.analyze(pick).type] || "出牌"}（${pick.map((c) => Ddz.cardLabel(c)).join(" ")}）`,
+          same: pick.length === cards.length && pick.every((c, k) => c.id === cards[k].id),
+          aiSource: "worker/doudizhu-rules.js choosePlay（只读调用）",
+          aiLevel: REVIEW_LEVELS.doudizhu
+        };
+      },
+      _cards: cards
+    });
+  }
+  if (!steps.length) return { supported: false, reason: "回放数据不完整，无法重建牌局" };
+  return { supported: true, steps, movePlies, totalPlies: steps.length, names: {} };
+}
+
 // ===================================================================
 // T0 事件对齐：把服务端事件挂到步号上
 //  - 第 k 条 move 事件 ↔ movePlies[k]（四款都是"每个动作一条 move 事件"）
@@ -679,7 +806,7 @@ export function buildComment(key) {
   const cap = key.captured || 0;
   const capEvent = (ev.events || []).some((e) => e.type === "go_capture" || e.type === "capture");
   if ((cap > 0 || capEvent) && hasOdds) {
-    const word = key.game === "go" ? "提子" : "吃子";
+    const word = key.game === "go" ? "提子" : key.game === "tetris" ? "消行" : "吃子";
     parts.push(`这次${word}让局面评分（服务端估计胜率）从 ${fmtPct(ev.winBefore)} 变为 ${fmtPct(ev.winAfter)}`);
   }
   let tail;
@@ -739,11 +866,13 @@ export async function buildReview(db, row, opts = {}) {
   else if (game === "uno") built = unoSteps(row, replay);
   else if (game === "ludo") built = ludoSteps(row, replay);
   else if (game === "chess") built = chessSteps(row, replay);
+  else if (game === "tetris") built = tetrisSteps(row, replay);
+  else if (game === "doudizhu") built = doudizhuSteps(row, replay);
   else {
     return {
       ...base,
       status: REVIEW_STATUS.UNSUPPORTED,
-      reason: "这款游戏不在复盘教练的范围内（只支持五子棋 / 围棋 / UNO / 飞行棋 / 中国象棋）",
+      reason: "这款游戏不在复盘教练的范围内（只支持五子棋 / 围棋 / UNO / 飞行棋 / 中国象棋 / 俄罗斯方块 / 斗地主）",
       keys: [], ranges: [], summary: "", evaluated: 0, aiCalls: 0, truncated: false,
       computeMs: Math.max(0, nowMs() - t0)
     };
@@ -798,6 +927,10 @@ export async function buildReview(db, row, opts = {}) {
     if (game === "chess") {
       const n = Number(seat) === 2 ? row.white_name : row.black_name;
       return `${Number(seat) === 2 ? "黑" : "红"}方${n ? "（" + n + "）" : ""}`;
+    }
+    if (game === "tetris") {
+      const n = Number(seat) === 2 ? row.white_name : row.black_name;
+      return `${Number(seat) === 2 ? "2 号位" : "1 号位"}${n ? "（" + n + "）" : ""}`;
     }
     return (built.names && built.names[String(seat)]) || `座位 ${seat}`;
   };

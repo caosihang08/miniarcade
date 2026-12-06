@@ -4031,19 +4031,19 @@ html[data-motion="reduced"] *::after {
 
 /* UNO 牌面：纸纹 + 内描边，牌面字符仍由 CSS 文字绘制 */
 .uno-card.card-r {
-  background: url("img/card-face-r.jpg?v=20261206i") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
+  background: url("img/card-face-r.jpg?v=20261206j") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
 }
 .uno-card.card-y {
-  background: url("img/card-face-y.jpg?v=20261206i") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
+  background: url("img/card-face-y.jpg?v=20261206j") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
 }
 .uno-card.card-g {
-  background: url("img/card-face-g.jpg?v=20261206i") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
+  background: url("img/card-face-g.jpg?v=20261206j") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
 }
 .uno-card.card-b {
-  background: url("img/card-face-b.jpg?v=20261206i") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
+  background: url("img/card-face-b.jpg?v=20261206j") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
 }
 .uno-card.card-w {
-  background: url("img/card-face-w.jpg?v=20261206i") center / cover no-repeat,
+  background: url("img/card-face-w.jpg?v=20261206j") center / cover no-repeat,
     conic-gradient(from 45deg, #e5484d 0 25%, #f5c518 0 50%, #30a46c 0 75%, #3b82f6 0 100%);
 }
 
@@ -4056,14 +4056,14 @@ html[data-motion="reduced"] *::after {
     radial-gradient(circle at 18% 12%, rgba(123, 63, 181, 0.1), transparent 34%),
     radial-gradient(circle at 82% 88%, rgba(31, 138, 91, 0.1), transparent 36%),
     linear-gradient(158deg, rgba(42, 33, 25, 0.72), rgba(23, 19, 16, 0.78) 55%, rgba(34, 25, 16, 0.72)),
-    url("img/board-brick.jpg?v=20261206i");
+    url("img/board-brick.jpg?v=20261206j");
   background-size: auto, auto, auto, auto, auto, auto, 256px 256px;
   background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
 }
 
 /* 中央地道门楼：贴图做底，原有 SVG 门楼叠在上面 */
 .ludo-board .cell.center {
-  background-image: url("img/ludo-gate.jpg?v=20261206i");
+  background-image: url("img/ludo-gate.jpg?v=20261206j");
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -4073,7 +4073,7 @@ html[data-motion="reduced"] *::after {
 body.home {
   background-image:
     radial-gradient(circle at 50% 0%, rgba(163, 113, 247, 0.12), transparent 55%),
-    url("img/home-bg.jpg?v=20261206i");
+    url("img/home-bg.jpg?v=20261206j");
   background-size: auto, cover;
   background-position: center top, center center;
   background-repeat: no-repeat, no-repeat;
@@ -4233,7 +4233,7 @@ body.home {
     linear-gradient(rgba(24, 13, 5, 0.34), rgba(24, 13, 5, 0.34)),
     radial-gradient(120% 120% at 18% 8%, rgba(255, 224, 170, 0.14), transparent 52%),
     radial-gradient(120% 120% at 82% 96%, rgba(0, 0, 0, 0.34), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261206i") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261206j") center / cover no-repeat,
     #8a5a2b;
   border: 1px solid rgba(255, 214, 150, 0.22);
   border-radius: 12px;
@@ -4300,7 +4300,7 @@ body.home {
   background:
     radial-gradient(ellipse at 50% 26%, rgba(52, 196, 120, 0.18), transparent 62%),
     radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.55) 88%),
-    url("img/uno-felt.jpg?v=20261206i") center / cover no-repeat,
+    url("img/uno-felt.jpg?v=20261206j") center / cover no-repeat,
     #0a1710;
   border-color: rgba(120, 220, 165, 0.14);
   box-shadow:
@@ -4358,7 +4358,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.2), rgba(30, 17, 6, 0.2)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.2), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261206i") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261206j") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -5160,7 +5160,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.18), rgba(30, 17, 6, 0.18)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.22), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261206i") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261206j") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -5482,4 +5482,217 @@ body.home {
   .draw-roundbar { font-size: 12px; padding: 6px 10px; }
   .draw-hint { margin-left: 0; }
   .draw-width input { width: 90px; }
+}
+
+/* ===== 第七款：俄罗斯方块对战 ===== */
+.tetris-area {
+  display: flex; align-items: flex-start; justify-content: center;
+  gap: 12px; width: 100%; max-width: 100%; overflow-x: hidden;
+}
+.tetris-main { flex: 0 1 auto; display: flex; flex-direction: column; align-items: center; }
+.tetris-side { flex: 0 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.tetris-box {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 6px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.tetris-box-title { font-size: 12px; color: #9ca3af; }
+.tetris-board-wrap {
+  position: relative; width: min(100%, 320px); margin: 0 auto;
+  border-radius: 12px; overflow: hidden;
+  background: #0b1220; border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.tetris-board { display: block; max-width: 100%; touch-action: none; }
+.tetris-garbage {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin-top: 8px; padding: 4px 10px; border-radius: 999px;
+  background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fca5a5; font-size: 12px;
+}
+.tetris-garbage-value { font-weight: 700; font-size: 14px; }
+.tetris-stat {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; width: 100%; font-size: 12px; color: #9ca3af;
+}
+.tetris-stat b { color: #e6edf3; font-size: 13px; }
+.tetris-touch {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 8px; margin-top: 10px; width: 100%;
+}
+.tetris-btn {
+  min-width: 56px; min-height: 48px; height: 48px;
+  flex: 1 1 56px; max-width: 84px;
+  border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06); color: #e6edf3;
+  font-size: 18px; font-weight: 700; cursor: pointer;
+  touch-action: manipulation; user-select: none;
+}
+.tetris-btn:active { background: rgba(255, 255, 255, 0.16); }
+.tetris-btn-drop { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.45); }
+.tetris-btn-hold { background: rgba(250, 204, 21, 0.14); border-color: rgba(250, 204, 21, 0.4); }
+.tetris-keys { margin: 6px 0 0; font-size: 12px; color: #9ca3af; text-align: center; }
+.tetris-replay-boards {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 16px;
+}
+.tetris-replay-side { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.tetris-replay-name { font-size: 13px; color: #e6edf3; }
+.tetris-replay-stat { font-size: 12px; color: #9ca3af; }
+.card-icon-tetris {
+  background: linear-gradient(145deg, #06b6d4, #0e7490);
+  color: #f0fdff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 20px rgba(6, 182, 212, 0.35);
+}
+.room-game.tetris {
+  background: rgba(6, 182, 212, 0.18);
+  border: 1px solid rgba(34, 211, 238, 0.42);
+  color: #a5f3fc;
+}
+@media (max-width: 720px) {
+  .tetris-area { flex-wrap: wrap; gap: 8px; }
+  .tetris-main { order: 1; flex: 1 1 100%; }
+  .tetris-side { order: 2; flex: 1 1 45%; flex-direction: row; justify-content: center; }
+  .tetris-board-wrap { width: min(100%, 280px); }
+  .tetris-btn { min-height: 48px; height: 48px; }
+}
+/* ===== 第八款：斗地主 ===== */
+.ddz-table {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center;
+  gap: 10px; width: 100%; max-width: 100%; overflow-x: hidden;
+}
+.ddz-seat {
+  flex: 1 1 220px; max-width: 320px; padding: 8px 10px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.ddz-seat-head { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #e6edf3; }
+.ddz-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: rgba(56, 189, 248, 0.2); color: #7dd3fc; font-size: 12px; font-weight: 700;
+}
+.ddz-remain { font-size: 12px; color: #9ca3af; margin-top: 2px; }
+.ddz-played { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; min-height: 40px; }
+.ddz-pass { font-size: 12px; color: #9ca3af; }
+.ddz-center { flex: 1 1 260px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ddz-bottom, .ddz-lastplay {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ddz-bottom-label, .ddz-lastplay-label { font-size: 12px; color: #9ca3af; }
+.ddz-bottom-cards, .ddz-lastplay-cards { display: flex; gap: 4px; }
+.ddz-lastplay-type { font-size: 12px; color: #e6edf3; }
+.ddz-lastplay-who { font-size: 12px; color: #9ca3af; }
+.ddz-me {
+  flex: 1 1 100%; display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.ddz-me-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #e6edf3; }
+.ddz-hand {
+  display: flex; align-items: flex-end; gap: 4px; width: 100%;
+  overflow-x: auto; padding: 14px 4px 4px; min-height: 84px;
+}
+.ddz-card {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 40px; width: 40px; height: 58px; padding: 2px;
+  border-radius: 8px; border: 1px solid rgba(0, 0, 0, 0.25);
+  background: #f8fafc; color: #111827; font-size: 13px; font-weight: 700;
+  cursor: pointer; flex: 0 0 auto; transition: transform .12s ease;
+}
+.ddz-card:disabled { cursor: default; }
+.ddz-card.is-selected { transform: translateY(-12px); box-shadow: 0 6px 14px rgba(56, 189, 248, 0.45); }
+.ddz-card.is-joker { color: #b91c1c; }
+.ddz-card.is-back {
+  background: repeating-linear-gradient(45deg, #1e3a8a, #1e3a8a 6px, #1d4ed8 6px, #1d4ed8 12px);
+  border-color: rgba(255, 255, 255, 0.2); cursor: default;
+}
+.ddz-card-rank { font-size: 14px; line-height: 1.1; }
+.ddz-card-suit { font-size: 13px; line-height: 1.1; }
+.ddz-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.ddz-bid {
+  flex: 1 1 100%; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 8px 10px; border-radius: 12px;
+  background: rgba(250, 204, 21, 0.08); border: 1px solid rgba(250, 204, 21, 0.3);
+}
+.ddz-bid-title { margin: 0; font-size: 13px; color: #fde68a; }
+.ddz-bid-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.ddz-bid-hint { margin: 0; font-size: 12px; color: #9ca3af; }
+.ddz-replay-hands { display: flex; flex-direction: column; gap: 8px; }
+.ddz-replay-seat { display: flex; flex-direction: column; gap: 4px; }
+.ddz-replay-name { font-size: 12px; color: #9ca3af; }
+.ddz-replay-hand { display: flex; flex-wrap: wrap; gap: 4px; }
+.ddz-replay-last { margin-top: 8px; font-size: 12px; color: #e6edf3; }
+.card-icon-doudizhu {
+  background: linear-gradient(145deg, #f59e0b, #b45309);
+  color: #fffbeb;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 20px rgba(245, 158, 11, 0.35);
+}
+.room-game.doudizhu {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+@media (max-width: 720px) {
+  .ddz-seat { flex: 1 1 45%; }
+  .ddz-card { min-width: 40px; width: 40px; }
+}
+/* ===== 第九款：12 人贪吃蛇 ===== */
+.snake-area {
+  display: flex; align-items: flex-start; justify-content: center;
+  gap: 12px; width: 100%; max-width: 100%; overflow-x: hidden;
+}
+.snake-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.snake-side { flex: 0 0 180px; display: flex; flex-direction: column; gap: 10px; }
+.snake-box {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.snake-box-title { font-size: 12px; color: #9ca3af; }
+.snake-board-wrap {
+  position: relative; width: min(100%, 900px); margin: 0 auto;
+  aspect-ratio: 64 / 40; border-radius: 12px; overflow: hidden;
+  background: #0b1220; border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.snake-board { display: block; width: 100%; height: 100%; touch-action: none; }
+.snake-hint { margin: 6px 0 0; font-size: 12px; color: #9ca3af; text-align: center; }
+.snake-rank { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.snake-rank-item {
+  display: flex; align-items: center; gap: 6px; font-size: 12px; color: #e6edf3;
+}
+.snake-rank-item b { margin-left: auto; color: #9ca3af; }
+.snake-rank-item.mine { color: #7dd3fc; font-weight: 700; }
+.snake-rank-item.is-dead { opacity: .45; }
+.snake-dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
+.snake-stat { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: #9ca3af; }
+.snake-stat b { color: #e6edf3; font-size: 13px; }
+.snake-touch { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; width: 100%; }
+.snake-btn {
+  min-width: 56px; min-height: 48px; height: 48px; flex: 1 1 56px; max-width: 96px;
+  border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06); color: #e6edf3;
+  font-size: 18px; font-weight: 700; cursor: pointer;
+  touch-action: manipulation; user-select: none;
+}
+.snake-btn:active { background: rgba(255, 255, 255, 0.16); }
+.snake-btn-boost { background: rgba(250, 204, 21, 0.14); border-color: rgba(250, 204, 21, 0.4); font-size: 14px; }
+.snake-replay { padding: 8px 10px; }
+.card-icon-snake {
+  background: linear-gradient(145deg, #22c55e, #15803d);
+  color: #f0fdf4;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 20px rgba(34, 197, 94, 0.35);
+}
+.room-game.snake {
+  background: rgba(34, 197, 94, 0.18);
+  border: 1px solid rgba(74, 222, 128, 0.42);
+  color: #bbf7d0;
+}
+@media (max-width: 820px) {
+  .snake-area { flex-direction: column; align-items: center; }
+  .snake-side { flex: 1 1 100%; width: 100%; flex-direction: row; }
+  .snake-box { flex: 1 1 45%; }
+  .snake-btn { min-height: 48px; height: 48px; }
 }

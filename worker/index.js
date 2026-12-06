@@ -5,6 +5,9 @@ import { LudoRoom } from "./ludo-room.js";
 import { GoRoom } from "./go-room.js";
 import { ChessRoom } from "./chess-room.js";
 import { DrawRoom } from "./draw-room.js";
+import { TetrisRoom } from "./tetris-room.js";
+import { DoudizhuRoom } from "./doudizhu-room.js";
+import { SnakeRoom } from "./snake-room.js";
 import { boardInfo } from "./ludo-rules.js";
 import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
@@ -24,12 +27,13 @@ import { json, parseJsonArray } from "./http.js";
 import { randomInt } from "./rng.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
-export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom };
+export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom, TetrisRoom, DoudizhuRoom, SnakeRoom };
 
 // 游戏名归一化：只允许这几种，避免把任意字符串写进 D1 或当成 DO 名称
 function normalizeGame(param) {
   const g = String(param || "").toLowerCase();
-  return g === "uno" || g === "ludo" || g === "go" || g === "chess" || g === "drawguess" ? g : "gomoku";
+  return g === "uno" || g === "ludo" || g === "go" || g === "chess" || g === "drawguess"
+    || g === "tetris" || g === "doudizhu" || g === "snake" ? g : "gomoku";
 }
 
 // 你画我猜词库（worker/draw-words.js）只被服务端 bundle import，绝不能被下载：
@@ -167,7 +171,8 @@ async function handleRequest(request, env) {
     const game = normalizeGame(url.searchParams.get("game"));
     // private=1 表示私密房间：不在首页列表出现，只能凭房间号或邀请链接进入
     const isPublic = url.searchParams.get("private") === "1" ? 0 : 1;
-    const maxPlayers = game === "uno" ? 12 : game === "ludo" ? 4 : game === "drawguess" ? 6 : 2;
+    const maxPlayers = game === "uno" ? 12 : game === "ludo" ? 4 : game === "drawguess" ? 6
+      : game === "tetris" ? 2 : game === "doudizhu" ? 3 : game === "snake" ? 12 : 2;
     // 人机不再在建房时指定：进房后由房主在座位面板给空位「＋电脑」。
     // 旧链接里的 ?bot= 参数会被忽略（不报错），rooms.bot_level 列保留但只写空串以兼容老库。
     for (let i = 0; i < 8; i++) {
@@ -319,6 +324,9 @@ async function handleRequest(request, env) {
       : roomGame === "go" ? env.GO_ROOM.getByName(roomId)
       : roomGame === "chess" ? env.CHESS_ROOM.getByName(roomId)
       : roomGame === "drawguess" ? env.DRAW_ROOM.getByName(roomId)
+      : roomGame === "tetris" ? env.TETRIS_ROOM.getByName(roomId)
+      : roomGame === "doudizhu" ? env.DOUDIZHU_ROOM.getByName(roomId)
+      : roomGame === "snake" ? env.SNAKE_ROOM.getByName(roomId)
       : env.GAME_ROOM.getByName(roomId);
     return stub.fetch(new Request(request, { headers }));
   }

@@ -23,7 +23,7 @@ export const CIRCUIT_CONSECUTIVE_ALERT = 3;   // 连续降级达到 3 次 → �
 export const CACHE_LIMIT = 512;               // 内存缓存条目上限（超出按先进先出淘汰）
 export const MAX_ODDS_ROWS = 4000;            // 单局曲线最多返回多少行
 export const GAME_ID_RE = /^[\w.:-]{1,64}$/;
-export const ODDS_NOTE = "这是轻量估算，不是真实胜率真值";
+export const ODDS_NOTE = "这是轻量估算，不是真实胜率真值（斗地主是信息不完全博弈，胜率按地主方 / 农民方两方估算）";
 
 // ---- 五子棋：连子威胁评分 → sigmoid(w·score + b) ----
 export const GOMOKU_SIZE = 15;
@@ -68,6 +68,38 @@ export const CHESS_K = 400;                   // sigmoid 的斜率：单车优�
 export const CHESS_TEMPO = 30;                // 轮到谁走谁占一点先手
 export const CHESS_ITER_CAP = 2000;           // 扫描格数上限（10×9 = 90，远小于上限）
 
+// ---- 俄罗斯方块：双方堆叠质量评分 → sigmoid ----
+// 任务书 6.5：s = 0.6*(1-高度占比) - 0.3*空洞率 - 0.1*凹凸度 + 0.2*消行进度，
+// 再用 sigmoid((sMe - sFoe) * k) 映射到 0–1，k 取 4。
+export const TETRIS_ROWS = 20;                // 可见区行数（高度占比的分母）
+export const TETRIS_MAX_BUMPINESS = 180;      // 凹凸度归一化上限（9 个间隔 × 20 行）
+export const TETRIS_K = 4;                    // sigmoid 斜率
+export const TETRIS_LINES_FULL = 40;          // 消行进度归一化上限（消满 40 行算 100%）
+export const TETRIS_PENDING_PENALTY = 0.02;   // 每行待落垃圾额外扣分（对手送来的垃圾还没落底）
+export const TETRIS_ITER_CAP = 400;           // 扫描格数上限（40×10 = 400）
+
+// ---- 斗地主：地主方 vs 农民方两方（**估算**，信息不完全博弈）----
+// 任务书 7.5：s = 0.5 + 0.15*(农民剩余-地主剩余*2)/17 + 0.1*(地主大牌数-2)，sigmoid(s*2)
+export const DDZ_K = 2;
+export const DDZ_ITER_CAP = 64;
+
+// sides: [{ seat, landlord, remain, strength }]，返回 { 1: 地主方胜率, 2: 农民方胜率 }
+export function doudizhuHandSigmoid(sides, light = false, counter = null) {
+  const list = (sides || []).map((s) => ({ seat: Number(s && s.seat), raw: s || {} }));
+  if (!list.length) return {};
+  const landlord = list.find((s) => Number(s.raw.landlord) === 1) || list[0];
+  const farmers = list.filter((s) => s !== landlord);
+  const lRemain = Math.max(0, Number(landlord.raw.remain) || 0);
+  const fRemain = farmers.reduce((a, s) => a + Math.max(0, Number(s.raw.remain) || 0), 0);
+  const strength = light ? 0 : Math.max(0, Number(landlord.raw.strength) || 0);
+  const bigCards = Math.round(strength * 12);
+  if (counter) counter.tick(list.length + 1);
+  const s = 0.5 + 0.15 * (fRemain - lRemain * 2) / 17 + 0.1 * (bigCards - 2);
+  const p = clampProb(sigmoid(s * DDZ_K));
+  // 座位号 1 = 地主方、2 = 农民方（两方口径，不是三个人各一个概率）
+  return { 1: p, 2: clampProb(1 - p) };
+}
+
 // ---- 方法名（写进 game_odds.method；降级方法以 _light 结尾）----
 export const METHODS = {
   gomoku: "gomoku_threat_sigmoid_v1",
@@ -79,10 +111,15 @@ export const METHODS = {
   ludo: "ludo_dp_expected_rolls_v1",
   ludoLight: "ludo_progress_light_v1",
   chess: "chess_material_sigmoid_v1",
-  chessLight: "chess_material_light_v1"
+  chessLight: "chess_material_light_v1",
+  tetris: "tetris_stack_sigmoid_v1",
+  tetrisLight: "tetris_stack_light_v1",
+  doudizhu: "doudizhu_hand_sigmoid_v1",
+  doudizhuLight: "doudizhu_hand_light_v1"
 };
 export const DEGRADED_METHODS = new Set([
-  METHODS.gomokuLight, METHODS.goLight, METHODS.unoLight, METHODS.ludoLight, METHODS.chessLight
+  METHODS.gomokuLight, METHODS.goLight, METHODS.unoLight, METHODS.ludoLight, METHODS.chessLight,
+  METHODS.tetrisLight, METHODS.doudizhuLight
 ]);
 
 export const ODDS_INSERT_SQL = `INSERT OR REPLACE INTO game_odds
@@ -425,11 +462,53 @@ export function chessOdds(board, turn = "r", light = false, counter = null) {
 }
 
 // ===================================================================
+// 俄罗斯方块：堆叠质量评分 → sigmoid
+// ===================================================================
+
+// 单侧局面评分（越高越安全）。side = { maxHeight, holes, bumpiness, pending, lines, alive }
+// light=true 时只保留高度与消行两项（降级方法，不扫盘面）
+export function tetrisSideScore(side, light = false, counter = null) {
+  const s = side && typeof side === "object" ? side : {};
+  const height = Math.max(0, Math.min(1, (Number(s.maxHeight) || 0) / TETRIS_ROWS));
+  const lines = Math.max(0, Math.min(1, (Number(s.lines) || 0) / TETRIS_LINES_FULL));
+  let score = 0.6 * (1 - height) + 0.2 * lines;
+  if (counter) counter.tick(1);
+  if (!light) {
+    const holes = Math.max(0, Math.min(1, (Number(s.holes) || 0) / TETRIS_ROWS));
+    const bump = Math.max(0, Math.min(1, (Number(s.bumpiness) || 0) / TETRIS_MAX_BUMPINESS));
+    score -= 0.3 * holes + 0.1 * bump;
+  }
+  score -= TETRIS_PENDING_PENALTY * Math.max(0, Math.trunc(Number(s.pending) || 0));
+  // 已经顶出（没有当前块）的一方直接判 0 分
+  if (s.alive === false) score = -1;
+  return score;
+}
+
+// sides: [{ seat, maxHeight, holes, bumpiness, pending, lines, alive }]，返回 { 座位: 胜率 }
+export function tetrisStackSigmoid(sides, light = false, counter = null) {
+  const list = (sides || []).map((s) => ({ seat: Number(s && s.seat), raw: s || {} }));
+  if (!list.length) return {};
+  const scores = list.map((s) => tetrisSideScore(s.raw, light, counter));
+  const out = {};
+  if (list.length === 1) {
+    out[list[0].seat] = clampProb(sigmoid(scores[0] * TETRIS_K));
+    return out;
+  }
+  // 两方零和：以 1 号位为视角算 sigmoid，另一方取补
+  const p1 = clampProb(sigmoid((scores[0] - scores[1]) * TETRIS_K));
+  out[list[0].seat] = p1;
+  out[list[1].seat] = clampProb(1 - p1);
+  return out;
+}
+
+// ===================================================================
 // 统一入口：计算 + 熔断降级
 // ===================================================================
 
 function seatsOf(game, snapshot) {
-  if (game === "gomoku" || game === "go" || game === "chess") return [1, 2];
+  if (game === "gomoku" || game === "go" || game === "chess" || game === "tetris") return [1, 2];
+  // 斗地主按「地主方 / 农民方」两方算（座位号 1 = 地主方、2 = 农民方），不是三个人各一个概率
+  if (game === "doudizhu") return [1, 2];
   const list = Array.isArray(snapshot && snapshot.seats) ? snapshot.seats : [];
   return [...new Set(list.map((n) => Number(n)).filter((n) => Number.isFinite(n)))].sort((a, b) => a - b);
 }
@@ -458,6 +537,14 @@ function runMethod(game, snapshot, light, counter) {
   if (game === "chess") {
     const probs = chessOdds((snapshot && snapshot.board) || [], (snapshot && snapshot.turn) || "r", light, counter);
     return { method: light ? METHODS.chessLight : METHODS.chess, probs };
+  }
+  if (game === "tetris") {
+    const probs = tetrisStackSigmoid((snapshot && snapshot.sides) || [], light, counter);
+    return { method: light ? METHODS.tetrisLight : METHODS.tetris, probs };
+  }
+  if (game === "doudizhu") {
+    const probs = doudizhuHandSigmoid((snapshot && snapshot.sides) || [], light, counter);
+    return { method: light ? METHODS.doudizhuLight : METHODS.doudizhu, probs };
   }
   return null;
 }
@@ -554,6 +641,8 @@ function defaultIterCap(game) {
   if (game === "uno") return UNO_ITER_CAP;
   if (game === "ludo") return LUDO_ITER_CAP;
   if (game === "chess") return CHESS_ITER_CAP;
+  if (game === "tetris") return TETRIS_ITER_CAP;
+  if (game === "doudizhu") return DDZ_ITER_CAP;
   return 100000;
 }
 

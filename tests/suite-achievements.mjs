@@ -30,8 +30,9 @@ const unlockedMap = async (cookie, uid = "") => {
 export default async function run() {
   console.log("\n[T1 全站成就系统]");
 
-  // ===== 1) 定义模块：19 个成就 / 五类 / 内联 SVG / 稀有度分档 =====
-  check("成就定义共 19 个", ACHIEVEMENTS.length === 19, String(ACHIEVEMENTS.length));
+  // ===== 1) 定义模块：成就 / 五类 / 内联 SVG / 稀有度分档 =====
+  // 口径随游戏数同步：第七款俄罗斯方块 +4、第八款斗地主 +4、第九款贪吃蛇 +3（19 → 30），仍然要求「每个成就都有服务端判定路径」
+  check("成就定义共 30 个", ACHIEVEMENTS.length === 30, String(ACHIEVEMENTS.length));
   check("成就 key 唯一", new Set(ACHIEVEMENTS.map((a) => a.key)).size === ACHIEVEMENTS.length);
   check("每个成就都有中文名 / 描述 / 条件提示 / 分类",
     ACHIEVEMENTS.every((a) => a.name && a.desc && a.hint && a.category));
@@ -45,10 +46,10 @@ export default async function run() {
     CATEGORIES.map((c) => c.key).join(","));
   check("首尝类 5 个 key 齐全",
     FIRST_TASTE_KEYS.length === 5 && FIRST_TASTE_KEYS.every((k) => ACHIEVEMENT_MAP.get(k)?.category === "first"));
-  check("两个应援成就已回补判定：19 个成就全部有服务端判定路径（不再有 pending）",
+  check("两个应援成就已回补判定：30 个成就全部有服务端判定路径（不再有 pending）",
     PENDING_KEYS.every((k) => ACHIEVEMENT_MAP.get(k) && ACHIEVEMENT_MAP.get(k).pending !== true)
     && ACHIEVEMENTS.filter((a) => a.pending).length === 0
-    && ACHIEVEMENTS.filter((a) => !a.pending).length === 19,
+    && ACHIEVEMENTS.filter((a) => !a.pending).length === 30,
     ACHIEVEMENTS.filter((a) => a.pending).map((a) => a.key).join(","));
   check("稀有度按已解锁人数分档",
     rarityOf(0, 0).key === "legendary"
@@ -99,7 +100,7 @@ export default async function run() {
     const anon = await get("/api/achievements");
     check("未登录查询成就也返回定义列表（不报错）",
       anon.status === 200 && Array.isArray(anon.data.achievements)
-      && anon.data.achievements.length === 19 && anon.data.unlocked === 0,
+      && anon.data.achievements.length === 30 && anon.data.unlocked === 0,
       `status=${anon.status} n=${(anon.data.achievements || []).length}`);
     const badUid = await get("/api/achievements?uid=abc");
     check("UID 格式非法返回 400", badUid.status === 400, String(badUid.status));
@@ -110,7 +111,7 @@ export default async function run() {
 
     const N = await register(unique("achN"), "成就新号");
     const fresh = await unlockedMap(N.cookie);
-    check("新账号：19 个成就全部未解锁且带条件提示与稀有度",
+    check("新账号：30 个成就全部未解锁且带条件提示与稀有度",
       fresh.res.status === 200 && fresh.map.size === 0
       && fresh.list.every((a) => !a.unlocked && a.hint && a.rarityLabel && a.svg),
       `status=${fresh.res.status} unlocked=${fresh.map.size}`);

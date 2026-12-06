@@ -87,6 +87,58 @@ async function playChessResign(A, B) {
   return { winnerCookie: res?.winner === 1 ? A.cookie : B.cookie, loserCookie: res?.winner === 1 ? B.cookie : A.cookie, res, sockets: [a, b] };
 }
 
+// 俄罗斯方块：2 号位认输 → 1 号位获胜（服务端判负，胜者记周赛 1 分）
+async function playTetrisResign(A, B) {
+  const created = await post("/api/room/new?game=tetris&private=1", {}, { cookie: A.cookie });
+  const a = await connect(A.cookie, created.data.room);
+  await wait(250);
+  const b = await connect(B.cookie, created.data.room);
+  await wait(400);
+  send(a, { type: "start" });
+  for (let i = 0; i < 60; i++) {
+    if (last(a, "state")?.phase === "playing") break;
+    await wait(100);
+  }
+  send(b, { type: "resign" });
+  await wait(900);
+  const res = last(b, "result");
+  return {
+    winnerCookie: res?.winner === 1 ? A.cookie : B.cookie,
+    loserCookie: res?.winner === 1 ? B.cookie : A.cookie,
+    res, sockets: [a, b]
+  };
+}
+
+// 斗地主：1 号位认输 → 其余两方（农民）获胜（服务端判负，胜者记周赛 1 分）
+async function playDoudizhuResign(A, B, C) {
+  const created = await post("/api/room/new?game=doudizhu&private=1", {}, { cookie: A.cookie });
+  const a = await connect(A.cookie, created.data.room);
+  await wait(250);
+  const b = await connect(B.cookie, created.data.room);
+  await wait(250);
+  const c = await connect(C.cookie, created.data.room);
+  await wait(400);
+  send(a, { type: "start" });
+  for (let i = 0; i < 80; i++) {
+    if (last(a, "state")?.phase === "bidding") break;
+    await wait(100);
+  }
+  // 1 号位直接叫 3 分成为地主，然后认输 → 两个农民获胜
+  send(a, { type: "bid", score: 3 });
+  for (let i = 0; i < 80; i++) {
+    if (last(a, "state")?.phase === "playing") break;
+    await wait(100);
+  }
+  send(a, { type: "resign" });
+  await wait(1200);
+  const res = last(a, "result");
+  return {
+    winnerCookie: res && res.landlordWon ? A.cookie : B.cookie,
+    loserCookie: res && res.landlordWon ? B.cookie : A.cookie,
+    res, sockets: [a, b, c]
+  };
+}
+
 async function playUnoToEnd(A, B) {
   const roomRes = await post("/api/room/new?game=uno&private=1", {}, { cookie: A.cookie });
   const a = await connect(A.cookie, roomRes.data.room);
@@ -152,9 +204,10 @@ async function playLudoCaptures(A, B) {
 export default async function run() {
   console.log("\n[T2 周赛制 + 独立赛季榜]");
 
-  // ===== 1) 主题定义：5 个可轮换主题，每个对应一款游戏，全部用现有能力 =====
-  check("周主题共 5 个，每个对应一款不同的游戏",
-    SEASON_THEMES.length === 5 && new Set(SEASON_THEMES.map((t) => t.game)).size === 5,
+  // ===== 1) 主题定义：每个可轮换主题对应一款游戏，全部用现有能力 =====
+  // 口径随游戏数同步：第七款俄罗斯方块接入周赛后是 6 个主题（不是放宽断言——仍然要求「一游戏一主题」）
+  check("周主题共 8 个，每个对应一款不同的游戏",
+    SEASON_THEMES.length === 8 && new Set(SEASON_THEMES.map((t) => t.game)).size === 8,
     SEASON_THEMES.map((t) => `${t.game}:${t.key}`).join(","));
   check("主题 key 唯一，且都有标题 / 描述 / 口径 / 单位 / 页面",
     new Set(SEASON_THEMES.map((t) => t.key)).size === SEASON_THEMES.length
@@ -162,11 +215,17 @@ export default async function run() {
   check("规则变体只用项目里真实存在的开关（围棋 size，其余无变体）",
     SEASON_THEMES.every((t) => t.variant === "" || (t.game === "go" && /^size=(9|13|19)$/.test(t.variant))),
     SEASON_THEMES.map((t) => `${t.key}=${t.variant || "无"}`).join(","));
-  check("计分口径只有胜场与吃子数两种",
-    SEASON_THEMES.every((t) => t.metric === "wins" || t.metric === "captures")
-    && new Set(SEASON_THEMES.map((t) => t.metric)).size === 2);
+  check("计分口径只有胜场 / 吃子数 / 最长长度三种",
+    SEASON_THEMES.every((t) => t.metric === "wins" || t.metric === "captures" || t.metric === "maxLen")
+    && new Set(SEASON_THEMES.map((t) => t.metric)).size === 3);
   check("中国象棋有周主题（胜场口径、无规则变体）",
     SEASON_THEMES.some((t) => t.game === "chess" && t.metric === "wins" && t.variant === ""));
+  check("俄罗斯方块有周主题（胜场口径、无规则变体）",
+    SEASON_THEMES.some((t) => t.game === "tetris" && t.metric === "wins" && t.variant === ""));
+  check("斗地主有周主题（胜场口径、无规则变体）",
+    SEASON_THEMES.some((t) => t.game === "doudizhu" && t.metric === "wins" && t.variant === ""));
+  check("贪吃蛇有周主题（最长长度口径、无规则变体）",
+    SEASON_THEMES.some((t) => t.game === "snake" && t.metric === "maxLen" && t.variant === ""));
 
   // ===== 2) 服务端换周计算（北京时间周一 00:00）=====
   const mon = cst(2026, 11, 30);              // 2026-11-30 周一 00:00
@@ -497,6 +556,16 @@ export default async function run() {
       const r = await playChessResign(A, B);
       winnerCookie = r.winnerCookie; loserCookie = r.loserCookie; sockets = r.sockets;
       check("中国象棋：认输后对手获胜（判定未变）", r.res?.winner === 1 && r.res?.reason === "resign", JSON.stringify(r.res));
+    } else if (theme.key === "tetris_wins") {
+      const r = await playTetrisResign(A, B);
+      winnerCookie = r.winnerCookie; loserCookie = r.loserCookie; sockets = r.sockets;
+      check("俄罗斯方块：认输后对手获胜（判定未变）", r.res?.winner === 1 && r.res?.reason === "resign", JSON.stringify(r.res));
+    } else if (theme.key === "doudizhu_wins") {
+      const Cc = await register(unique("seaDdz"), "周赛丙丁");
+      const r = await playDoudizhuResign(A, B, Cc);
+      winnerCookie = r.winnerCookie; loserCookie = r.loserCookie; sockets = r.sockets;
+      check("斗地主：地主认输后农民获胜（判定未变）",
+        !!r.res && r.res.landlordWon === false, JSON.stringify(r.res || {}));
     } else {
       const r = await playLudoCaptures(A, B);
       sockets = r.sockets;
@@ -723,10 +792,12 @@ export default async function run() {
       ["worker/game-room.js", 'noteSeasonScore(state, "wins"', 1],
       ["worker/go-room.js", 'noteSeasonScore(state, "wins"', 1],
       ["worker/uno-room.js", 'noteSeasonScore(state, "wins"', 1],
-      ["worker/ludo-room.js", 'noteSeasonScore(state, "captures"', 2]   // 真人走棋 + 电脑走棋两条吃子路径
+      ["worker/ludo-room.js", 'noteSeasonScore(state, "captures"', 2],   // 真人走棋 + 电脑走棋两条吃子路径
+      ["worker/tetris-room.js", 'noteSeasonScore(state, "wins"', 1],     // 第七款俄罗斯方块
+      ["worker/doudizhu-room.js", 'noteSeasonScore(state, "wins"', 1]    // 第八款斗地主
     ];
     const counts = wiring.map(([f, marker]) => read(f).split(marker).length - 1);
-    check("四款房间都在服务端权威点接了周赛记分（飞行棋两条吃子路径）",
+    check("六款房间都在服务端权威点接了周赛记分（飞行棋两条吃子路径）",
       counts.every((n, i) => n === wiring[i][2]), counts.join(","));
     check("围棋的规则变体取自现有的 size 开关",
       read("worker/go-room.js").includes("seasonVariant(state)")

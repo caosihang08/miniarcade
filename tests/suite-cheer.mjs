@@ -94,7 +94,11 @@ export default async function run() {
       && cheerPromptFor(
         k === "four" ? "uno" : k === "five" ? "gomoku" : k === "go_capture" ? "go"
           : k === "guessed" ? "drawguess"
-            : (k === "check" || k === "mate") ? "chess" : "ludo", k
+            : (k === "check" || k === "mate") ? "chess"
+              : k.startsWith("tetris_") ? "tetris"
+                : k.startsWith("doudizhu_") ? "doudizhu"
+                  : k.startsWith("snake_") ? "snake"
+                    : "ludo", k
       )?.options.length === 4));
   check("快捷语选项接口带上应援配置（前端只读，不产生内容）",
     chatOptions().cheer.texts.length === 8 && chatOptions().cheer.minIntervalMs === CHEER_MIN_INTERVAL_MS);
@@ -436,8 +440,8 @@ export default async function run() {
     check("应援事件条数与实际发送条数一致（甲 10 条 + 乙 2 条）",
       (await cheerEvents(C.cookie)).length === 10 && (await cheerEvents(D.cookie)).length === 2,
       `${(await cheerEvents(C.cookie)).length}/${(await cheerEvents(D.cookie)).length}`);
-    check("19 个成就全部有服务端判定路径（不再有 pending）",
-      ACHIEVEMENTS.length === 19 && ACHIEVEMENTS.every((a) => a.pending !== true)
+    check("30 个成就全部有服务端判定路径（不再有 pending）",
+      ACHIEVEMENTS.length === 30 && ACHIEVEMENTS.every((a) => a.pending !== true)
       && againC.list.every((a) => a.pending === false));
 
     closeAll([a, b, c, d]);
@@ -483,6 +487,6 @@ export default async function run() {
       && (!rowA || !baseRowA || rowA.rating === baseRowA.rating || rowA.wins === baseRowA.wins + 1),
       JSON.stringify(rowA || {}));
     const mine = await unlockedMap(A.cookie);
-    check("应援成就只写独立表（成就查询正常、无报错）", mine.res.status === 200 && mine.list.length === 19);
+    check("应援成就只写独立表（成就查询正常、无报错）", mine.res.status === 200 && mine.list.length === 30);
   }
 }

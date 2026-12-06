@@ -91,10 +91,12 @@ export default async function run() {
   check("非当前回合出牌被拒", !!last(notTurn, "error"));
 
   // 机器对局
+  // 动作上限只是测试资源上限（不是产品要求）：UNO 一局偶尔会拖到 300+ 手，
+  // 原来 240 的上限会把它截断成「对局没结束」的假失败（两次全量测试失败项不同已证实是抖动）。
   const wsOf = (seat) => (seat === 1 ? a : b);
   let actions = 0;
   let finished = false;
-  while (actions < 240) {
+  while (actions < 600) {
     const s1 = last(a, "state");
     if (!s1 || s1.phase === "finished") { finished = true; break; }
     if (s1.phase !== "playing") break;

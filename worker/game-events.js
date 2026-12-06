@@ -8,7 +8,8 @@ import { json, parseJsonArray } from "./http.js";
 // 新增类型必须同时写进 innovation-log.md。
 // `cheer` 是 P6/T4 新增的观战应援事件（19 → 20 个）；
 // `check` / `mate` / `start` 是第五款中国象棋新增（20 → 23 个）；
-// `round_start` / `guessed` / `round_end` 是第六款你画我猜新增（23 → 26 个）。
+// `round_start` / `guessed` / `round_end` 是第六款你画我猜新增（23 → 26 个）；
+// `tetris_*` 六个是第七款俄罗斯方块新增（26 → 32 个）。
 export const EVENT_TYPES = new Set([
   "move", "capture", "six", "home", "truck",
   "uno_call", "uno_catch", "penalty",
@@ -17,7 +18,11 @@ export const EVENT_TYPES = new Set([
   "win", "draw", "resign", "timeout", "undo", "rematch",
   "cheer",
   "check", "mate", "start",
-  "round_start", "guessed", "round_end"
+  "round_start", "guessed", "round_end",
+  "tetris_lock", "tetris_clear", "tetris_garbage", "tetris_ko", "tetris_pc", "tetris_hold",
+  "doudizhu_play", "doudizhu_bid", "doudizhu_landlord", "doudizhu_bomb", "doudizhu_rocket",
+  "doudizhu_spring", "doudizhu_win",
+  "snake_eat", "snake_gold", "snake_dead", "snake_win"
 ]);
 
 // 幂等写入：4 列唯一键（game_id, seq, event_type, payload_hash）。

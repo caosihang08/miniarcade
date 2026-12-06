@@ -572,10 +572,171 @@ export default async function run() {
     && read("web/style.css").includes(".draw-side { flex: 1 1 100%; width: 100%; }")
     && read("web/style.css").includes("touch-action: none"));
 
-  // 房间解散：三个页面都回主页；服务端解散前清"在局"标记
-  const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js", "web/chess.js", "web/draw.js"]
+  // ===== 俄罗斯方块接入（第七款）=====
+  {
+    const tetrisHtml = read("web/tetris.html");
+    const tetrisJs = read("web/tetris.js");
+    const tetrisCore = read("web/tetris-core.js");
+    const tetrisRules = read("worker/tetris-rules.js");
+    check("俄罗斯方块页面加载共享模块与规则引擎",
+      tetrisHtml.includes("tetris.js") && tetrisHtml.includes("room-ui.js") && tetrisHtml.includes("feed.js")
+      && tetrisHtml.includes("odds.js") && tetrisHtml.includes("cheer.js") && tetrisHtml.includes("sound.js")
+      && tetrisHtml.includes("guide-data.js") && tetrisHtml.includes("nav.js")
+      && tetrisJs.includes('import("/tetris-core.js'));
+    check("前端规则引擎与 worker/tetris-rules.js 逐字节一致（不另写一份规则）",
+      md5(path.join("web", "tetris-core.js")) === md5(path.join("worker", "tetris-rules.js")),
+      "MD5 不一致：改了规则引擎必须同步 web/tetris-core.js");
+    check("盘面是 Canvas 程序化绘制：DPR 限 2、不引外部库与外部素材",
+      tetrisHtml.includes('<canvas id="board"') && tetrisJs.includes("getContext(\"2d\")")
+      && tetrisJs.includes("Math.min(2, window.devicePixelRatio")
+      && !/https?:\/\//.test(tetrisJs) && !/\.(png|jpe?g|gif|webp|svg)"/i.test(tetrisJs));
+    check("客户端只发意图：操作全部走服务端权威消息，且带 seq",
+      tetrisJs.includes('type: "move"') && tetrisJs.includes('type: "rotate"') && tetrisJs.includes('type: "softdrop"')
+      && tetrisJs.includes('type: "harddrop"') && tetrisJs.includes('type: "hold"') && tetrisJs.includes("seq: actSeq")
+      && !/lines:|attack:/.test(tetrisJs.slice(0, 200)));
+    check("键盘与触屏两套输入齐全，触屏按钮高度 ≥ 48px",
+      tetrisJs.includes("ArrowLeft") && tetrisJs.includes("ArrowUp") && tetrisJs.includes("ArrowDown")
+      && tetrisJs.includes('" "') && tetrisJs.includes("Shift")
+      && tetrisHtml.includes('data-op="left"') && tetrisHtml.includes('data-op="drop"')
+      && read("web/style.css").includes("min-height: 48px"));
+    check("对手盘面只画缩略图（服务端不下发完整 40×10 矩阵）",
+      tetrisJs.includes("foeCanvas") && tetrisJs.includes(".rows") && !/foe\.board/.test(tetrisJs));
+    check("首页有俄罗斯方块入口与排行榜页签",
+      homeHtml.includes("tetris.html") && homeHtml.includes('data-game="tetris"') && homeHtml.includes("card-icon-tetris"));
+    check("房间跳转映射两处都加了俄罗斯方块（否则会落到五子棋页）",
+      read("web/home.js").split('"tetris.html"').length - 1 >= 2
+      && read("web/home.js").includes('r.game === "tetris" ? "tetris.html"'));
+    check("个人主页接入俄罗斯方块（分游戏战绩 + 最近对局回放 + 观战入口）",
+      profileJs.includes('["tetris", "俄罗斯方块"]') && profileJs.includes('g.game === "tetris"')
+      && profileJs.includes('p.activeGame === "tetris" ? "tetris.html"')
+      && read("worker/auth-routes.js").includes('"tetris"') && read("worker/social-routes.js").includes('"tetris"'));
+    check("说明书含俄罗斯方块章节、引导与关键规则词",
+      guideAll.includes("tetris: {") && guideAll.includes("垃圾行") && guideAll.includes("顶出")
+      && guideAll.includes("连击") && guideAll.includes("B2B") && guideAll.includes("简化旋转")
+      && guideAll.includes("tetrisLobby") && guideAll.includes("tetrisRoom"));
+    check("回放页支持俄罗斯方块逐步重演（用同一个规则引擎）",
+      read("web/replay.html").includes("tetrisReplay") && read("web/replay.js").includes("buildTetrisStates")
+      && read("web/replay.js").includes("renderTetris") && read("web/replay.js").includes('data.game === "tetris"')
+      && read("web/replay.js").includes('import("/tetris-core.js'));
+    check("战报栏有俄罗斯方块的消行 / 垃圾 / 全消 / KO 图标与文案",
+      feedSrc.includes("tetris_clear:") && feedSrc.includes("tetris_garbage:") && feedSrc.includes("tetris_pc:")
+      && feedSrc.includes("tetris_ko:") && feedSrc.includes("消行") && feedSrc.includes("全消") && feedSrc.includes("KO"));
+    check("俄罗斯方块样式齐全且移动端不溢出（盘面按视口收缩 + 按钮够大）",
+      read("web/style.css").includes(".tetris-board-wrap") && read("web/style.css").includes(".tetris-touch")
+      && read("web/style.css").includes("overflow-x: hidden"));
+  }
+
+  // ===== 斗地主接入（第八款）=====
+  {
+    const ddzHtml = read("web/doudizhu.html");
+    const ddzJs = read("web/doudizhu.js");
+    check("斗地主页面加载共享模块与规则引擎",
+      ddzHtml.includes("doudizhu.js") && ddzHtml.includes("room-ui.js") && ddzHtml.includes("feed.js")
+      && ddzHtml.includes("odds.js") && ddzHtml.includes("cheer.js") && ddzHtml.includes("sound.js")
+      && ddzHtml.includes("guide-data.js") && ddzHtml.includes("nav.js")
+      && ddzJs.includes('import("/doudizhu-core.js'));
+    check("前端规则引擎与 worker/doudizhu-rules.js 逐字节一致（不另写一份牌型判定）",
+      md5(path.join("web", "doudizhu-core.js")) === md5(path.join("worker", "doudizhu-rules.js")),
+      "MD5 不一致：改了规则引擎必须同步 web/doudizhu-core.js");
+    check("手牌是 DOM 卡牌（不用 Canvas），牌宽 ≥ 40px、可横向滚动",
+      ddzHtml.includes('id="hand"') && ddzJs.includes('className = "ddz-card"')
+      && read("web/style.css").includes("min-width: 40px") && read("web/style.css").includes("overflow-x: auto"));
+    check("客户端只发意图：出牌 / 不出 / 叫分全部走服务端权威消息，且带 seq",
+      ddzJs.includes('type: "play"') && ddzJs.includes('type: "pass"') && ddzJs.includes('type: "bid"')
+      && ddzJs.includes("seq: actSeq") && !/isWinner|landlordWon:/.test(ddzJs.slice(0, 400)));
+    check("出牌前前端只做提示，最终以服务端为准（被拒要显示原因）",
+      ddzJs.includes("D.validatePlay") && ddzJs.includes("服务端会再校验一次")
+      && ddzJs.includes('case "error"'));
+    check("合规：前端与服务端都不出现涉赌语汇（注释里说明「不做倍数」不算，只查真实字符串与逻辑）",
+      (() => {
+        const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+        const re = /筹码|下注|倍率|金币|兑换|提现|翻倍/;
+        return !re.test(strip(ddzJs)) && !re.test(strip(read("worker/doudizhu-room.js")))
+          && !re.test(strip(read("worker/doudizhu-rules.js")));
+      })(), "");
+    check("首页有斗地主入口与排行榜页签",
+      homeHtml.includes("doudizhu.html") && homeHtml.includes('data-game="doudizhu"') && homeHtml.includes("card-icon-doudizhu"));
+    check("房间跳转映射两处都加了斗地主（否则会落到五子棋页）",
+      read("web/home.js").split('"doudizhu.html"').length - 1 >= 2
+      && read("web/home.js").includes('r.game === "doudizhu" ? "doudizhu.html"'));
+    check("个人主页接入斗地主（分游戏战绩 + 最近对局回放 + 观战入口）",
+      profileJs.includes('["doudizhu", "斗地主"]') && profileJs.includes('g.game === "doudizhu"')
+      && profileJs.includes('p.activeGame === "doudizhu" ? "doudizhu.html"')
+      && read("worker/auth-routes.js").includes('"doudizhu"') && read("worker/social-routes.js").includes('"doudizhu"'));
+    check("说明书含斗地主章节、引导与关键规则词",
+      guideAll.includes("doudizhu: {") && guideAll.includes("王炸") && guideAll.includes("四带二")
+      && guideAll.includes("春天") && guideAll.includes("叫分") && guideAll.includes("没有倍数")
+      && guideAll.includes("doudizhuLobby") && guideAll.includes("doudizhuRoom"));
+    check("回放页支持斗地主逐步重演（三家手牌全部可见）",
+      read("web/replay.html").includes("ddzReplay") && read("web/replay.js").includes("buildDoudizhuStates")
+      && read("web/replay.js").includes("renderDoudizhu") && read("web/replay.js").includes('data.game === "doudizhu"')
+      && read("web/replay.js").includes('import("/doudizhu-core.js'));
+    check("战报栏有斗地主的叫分 / 定地主 / 炸弹 / 王炸 / 春天 / 获胜图标与文案",
+      feedSrc.includes("doudizhu_bid:") && feedSrc.includes("doudizhu_landlord:") && feedSrc.includes("doudizhu_bomb:")
+      && feedSrc.includes("doudizhu_rocket:") && feedSrc.includes("doudizhu_spring:") && feedSrc.includes("doudizhu_win:")
+      && feedSrc.includes("炸弹") && feedSrc.includes("王炸") && feedSrc.includes("春天"));
+  }
+
+  // ===== 贪吃蛇接入（第九款）=====
+  {
+    const snkHtml = read("web/snake.html");
+    const snkJs = read("web/snake.js");
+    check("贪吃蛇页面加载共享模块与规则引擎",
+      snkHtml.includes("snake.js") && snkHtml.includes("room-ui.js") && snkHtml.includes("feed.js")
+      && snkHtml.includes("cheer.js") && snkHtml.includes("sound.js")
+      && snkHtml.includes("guide-data.js") && snkHtml.includes("nav.js")
+      && snkJs.includes('import("/snake-core.js'));
+    check("前端规则引擎与 worker/snake-rules.js 逐字节一致（不另写一份碰撞判定）",
+      md5(path.join("web", "snake-core.js")) === md5(path.join("worker", "snake-rules.js")),
+      "MD5 不一致：改了规则引擎必须同步 web/snake-core.js");
+    check("画布是 Canvas 程序化绘制：DPR 限 2、不引外部库与外部素材",
+      snkHtml.includes('<canvas id="board"') && snkJs.includes('getContext("2d")')
+      && snkJs.includes("Math.min(2, window.devicePixelRatio")
+      && !/https?:\/\//.test(snkJs) && !/\.(png|jpe?g|gif|webp|svg)"/i.test(snkJs));
+    check("12 人颜色池按座位号分配（不按 id 哈希），自己的蛇加白色描边",
+      snkJs.includes("COLORS[(sn.id - 1) % COLORS.length]") && snkJs.includes('strokeStyle = "#ffffff"')
+      && snkJs.includes("sn.id === myPlayer"));
+    check("客户端只发意图：转向 / 加速全部走服务端权威消息",
+      snkJs.includes('type: "dir"') && snkJs.includes('type: "boost"') && snkJs.includes("seq: lastTick")
+      && !/alive:|len:/.test(snkJs.slice(0, 300)));
+    check("按帧号丢弃旧帧 + 头部线性插值（12 人时不做插值会明显卡顿）",
+      snkJs.includes("if (data.t <= lastTick) return;") && snkJs.includes("S.TICK_MS")
+      && snkJs.includes("prevHead") && snkJs.includes("requestAnimationFrame(draw)"));
+    check("键盘 + 触屏两套输入齐全，触屏按钮高度 ≥ 48px",
+      snkJs.includes("ArrowUp") && snkJs.includes("w: 0") && snkJs.includes('e.key === " "')
+      && snkHtml.includes('data-dir="0"') && snkHtml.includes('id="boostBtn"')
+      && read("web/style.css").includes("min-height: 48px"));
+    check("侧栏有实时排名（前 5）+ 自己长度 + 存活人数",
+      snkHtml.includes('id="rankList"') && snkHtml.includes('id="myLen"') && snkHtml.includes('id="aliveCount"')
+      && snkJs.includes('case "rank"'));
+    check("首页有贪吃蛇入口与排行榜页签",
+      homeHtml.includes("snake.html") && homeHtml.includes('data-game="snake"') && homeHtml.includes("card-icon-snake"));
+    check("房间跳转映射两处都加了贪吃蛇（否则会落到五子棋页）",
+      read("web/home.js").split('"snake.html"').length - 1 >= 2
+      && read("web/home.js").includes('r.game === "snake" ? "snake.html"'));
+    check("个人主页接入贪吃蛇（分游戏战绩 + 结算面板 + 观战入口）",
+      profileJs.includes('["snake", "贪吃蛇"]') && profileJs.includes('g.game === "snake"')
+      && profileJs.includes('p.activeGame === "snake" ? "snake.html"')
+      && read("worker/auth-routes.js").includes('"snake"') && read("worker/social-routes.js").includes('"snake"'));
+    check("说明书含贪吃蛇章节、引导与关键规则词",
+      guideAll.includes("snake: {") && guideAll.includes("金色食物") && guideAll.includes("加速")
+      && guideAll.includes("同归于尽") && guideAll.includes("最长长度")
+      && guideAll.includes("snakeLobby") && guideAll.includes("snakeRoom"));
+    check("回放页只展示结算面板（不做逐帧重演）",
+      read("web/replay.html").includes("snakeReplay") && read("web/replay.js").includes('data.game === "snake"')
+      && read("web/replay.js").includes("不做逐帧回放"));
+    check("战报栏有贪吃蛇的金食 / 出局 / 吃鸡图标与文案",
+      feedSrc.includes("snake_gold:") && feedSrc.includes("snake_dead:") && feedSrc.includes("snake_win:")
+      && feedSrc.includes("金食") && feedSrc.includes("出局") && feedSrc.includes("吃鸡"));
+    check("确认没有误接胜率与完整复盘（服务端与前端都不写 odds / 逐帧回放）",
+      !read("worker/snake-room.js").includes("noteOdds") && !read("worker/snake-room.js").includes("oddsSnapshot")
+      && !read("web/snake.js").includes("MiniArcadeOdds") && !snkHtml.includes("odds.js"));
+  }
+
+  // 房间解散：各联机页都回主页；服务端解散前清"在局"标记
+  const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js", "web/chess.js", "web/draw.js", "web/tetris.js", "web/doudizhu.js", "web/snake.js"]
     .filter((f) => !read(f).includes('location.replace("/?closed=1")'));
-  check("房间解散后五页都回主页", closedPages.length === 0, closedPages.join(","));
+  check("房间解散后八页都回主页", closedPages.length === 0, closedPages.join(","));
   check("解散前清掉排行榜观战标记",
     read("worker/room-core.js").includes("clearLive")
     && read("worker/room-core.js").includes("DELETE FROM rooms WHERE room_id"));
@@ -644,8 +805,8 @@ export default async function run() {
   // 排行榜页签的无障碍语义：只有样式没有 aria 时，读屏软件会把四个按钮当普通按钮
   const lbHtml = read("web/index.html");
   check("排行榜页签有 aria-selected / aria-controls，面板是 tabpanel",
-    (lbHtml.match(/role="tab"/g) || []).length === 6
-    && (lbHtml.match(/aria-selected="/g) || []).length === 6
+    (lbHtml.match(/role="tab"/g) || []).length === 9
+    && (lbHtml.match(/aria-selected="/g) || []).length === 9
     && lbHtml.includes('aria-controls="leaderboard"')
     && lbHtml.includes('role="tabpanel"')
     && read("web/home.js").includes('setAttribute("aria-selected"'));
@@ -770,7 +931,7 @@ export default async function run() {
     "go.js": "go.html", "go-online.js": "go-online.html",
     "uno.js": "uno.html", "ludo.js": "ludo.html",
     "chess.js": "chess.html", "chess-solo.js": "chess-solo.html",
-    "draw.js": "draw.html"
+    "draw.js": "draw.html", "tetris.js": "tetris.html", "doudizhu.js": "doudizhu.html", "snake.js": "snake.html"
   };
   const tourCallers = {};
   for (const [js, html] of Object.entries(scriptToHtml)) {
@@ -788,8 +949,8 @@ export default async function run() {
   const settingKeys = [...pageToursBody.matchAll(/\["([a-zA-Z]+)",/g)].map((m) => m[1]);
   const badSettingKeys = settingKeys.filter((k) => !tourKeys.includes(k));
   check("设置里的引导入口都指向真实路线", badSettingKeys.length === 0, badSettingKeys.join(","));
-  check("设置里提供六款游戏与超时的说明书入口",
-    ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
+  check("设置里提供九款游戏与超时的说明书入口",
+    ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
 
   // 5) 每条引导的每一步选择器，必须能在调用它的页面里找到（否则高亮不到 / 步骤被静默丢掉）
   const selectorExists = (html, sel) => {

@@ -130,9 +130,9 @@ export const ACHIEVEMENTS = [
   // ---------- 收藏类（3 个） ----------
   {
     key: "win_all_four",
-    name: "五款全胜",
-    desc: "五子棋、围棋、UNO、飞行棋、中国象棋各赢过一局",
-    hint: "五款游戏各赢一局",
+    name: "七款全胜",
+    desc: "五子棋、围棋、UNO、飞行棋、中国象棋、俄罗斯方块、斗地主各赢过一局",
+    hint: "七款游戏各赢一局",
     category: "collect",
     svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#111827"/><rect x="9" y="9" width="13" height="13" rx="3" fill="#7b3fb5"/><rect x="26" y="9" width="13" height="13" rx="3" fill="#1f5eb5"/><rect x="9" y="26" width="13" height="13" rx="3" fill="#1f8a5b"/><rect x="26" y="26" width="13" height="13" rx="3" fill="#b51f2e"/><circle cx="24" cy="24" r="5" fill="#ffd54a"/></svg>'
   },
@@ -148,7 +148,7 @@ export const ACHIEVEMENTS = [
     key: "four_in_day",
     name: "一日四局",
     desc: "同一天内打过四款不同的游戏（任意四款都算）",
-    hint: "同一天内打过四款不同的游戏：五子棋、围棋、UNO、飞行棋、中国象棋、你画我猜里任意四款",
+    hint: "同一天内打过四款不同的游戏：五子棋、围棋、UNO、飞行棋、中国象棋、你画我猜、俄罗斯方块、斗地主里任意四款",
     category: "collect",
     svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#0369a1"/><rect x="9" y="12" width="30" height="26" rx="4" fill="#fff"/><rect x="9" y="12" width="30" height="7" rx="3" fill="#bae6fd"/><g fill="#0369a1"><circle cx="17" cy="27" r="2.5"/><circle cx="24" cy="27" r="2.5"/><circle cx="31" cy="27" r="2.5"/><circle cx="24" cy="33" r="2.5"/></g></svg>'
   },
@@ -211,6 +211,100 @@ export const ACHIEVEMENTS = [
     hint: "飞行棋：夺冠且全程没被对手吃子",
     category: "persist",
     svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#0e7490"/><path d="M24 8l14 5v11c0 9-6 14-14 16-8-2-14-7-14-16V13z" fill="#fff"/><path d="M18 24l5 5 8-9" fill="none" stroke="#0e7490" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  },
+
+  // ---------- 俄罗斯方块（第七款，4 个，全部服务端可判）----------
+  {
+    key: "tetris_quad",
+    name: "一杆清台",
+    desc: "在俄罗斯方块对战里单局打出一次四消",
+    hint: "俄罗斯方块：用 I 块一次消掉 4 行",
+    category: "limit",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#1d4ed8"/><g fill="#fff"><rect x="8" y="8" width="32" height="5" rx="1.5"/><rect x="8" y="16" width="32" height="5" rx="1.5"/><rect x="8" y="24" width="32" height="5" rx="1.5"/><rect x="8" y="32" width="32" height="5" rx="1.5"/></g><rect x="21" y="6" width="6" height="36" rx="2" fill="#ffd54a"/></svg>'
+  },
+  {
+    key: "tetris_pc",
+    name: "片甲不留",
+    desc: "在俄罗斯方块对战里单局打出一次全消",
+    hint: "俄罗斯方块：消行后整个盘面被清空",
+    category: "limit",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#0f766e"/><path d="M12 24l8 8 16-16" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="38" cy="10" r="3" fill="#ffd54a"/></svg>'
+  },
+  {
+    key: "tetris_combo8",
+    name: "八连不断",
+    desc: "在俄罗斯方块对战里单局达成 8 连击",
+    hint: "俄罗斯方块：连续 8 次锁定都消行",
+    category: "limit",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#b45309"/><text x="24" y="31" text-anchor="middle" font-size="18" font-weight="700" font-family="sans-serif" fill="#ffd54a">8</text><path d="M10 38h28" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>'
+  },
+  {
+    key: "tetris_ko_win",
+    name: "顶到天",
+    desc: "在俄罗斯方块对战里以顶出对手的方式取胜",
+    hint: "俄罗斯方块：把对手的出生位堵死（不是超时判胜）",
+    category: "first",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#991b1b"/><path d="M24 40V12M14 22l10-10 10 10" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  },
+
+  // ---------- 斗地主（第八款，4 个，全部服务端可判）----------
+  {
+    key: "doudizhu_first_win",
+    name: "首局开张",
+    desc: "在斗地主里第一次获胜（地主或农民都算）",
+    hint: "斗地主：赢下任意一局",
+    category: "first",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#15803d"/><rect x="10" y="8" width="14" height="20" rx="3" fill="#fff"/><rect x="24" y="12" width="14" height="20" rx="3" fill="#fff" opacity=".85"/><path d="M17 18l2 2 3-4" fill="none" stroke="#15803d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  },
+  {
+    key: "doudizhu_bomb_win",
+    name: "一炸封喉",
+    desc: "在斗地主里用炸弹（或王炸）作为最后一手取胜",
+    hint: "斗地主：最后一手出的是炸弹或王炸并赢下这一局",
+    category: "limit",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#b91c1c"/><circle cx="24" cy="27" r="11" fill="#fff"/><path d="M24 16v-6M24 10l3-3" stroke="#ffd54a" stroke-width="3" stroke-linecap="round"/></svg>'
+  },
+  {
+    key: "doudizhu_spring",
+    name: "满园春色",
+    desc: "在斗地主里打出一次春天（地主全程农民一张牌都没出）",
+    hint: "斗地主：当地主并且两个农民一张牌都没出过就赢",
+    category: "limit",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#0f766e"/><path d="M24 38s-11-7-11-15a6 6 0 0 1 11-3 6 6 0 0 1 11 3c0 8-11 15-11 15z" fill="#fff"/><circle cx="24" cy="22" r="3" fill="#ffd54a"/></svg>'
+  },
+  {
+    key: "doudizhu_farmer_win",
+    name: "翻身农奴",
+    desc: "在斗地主里以农民身份获胜 10 次",
+    hint: "斗地主：以农民身份赢下 10 局",
+    category: "persist",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#7c2d12"/><path d="M10 30h28l-3-14H13z" fill="#fff"/><path d="M17 16c0-4 3-6 7-6s7 2 7 6" fill="none" stroke="#ffd54a" stroke-width="3" stroke-linecap="round"/><text x="24" y="27" text-anchor="middle" font-size="9" font-weight="700" font-family="sans-serif" fill="#7c2d12">10</text></svg>'
+  },
+
+  // ---------- 贪吃蛇（第九款，3 个，全部服务端可判）----------
+  {
+    key: "snake_len20",
+    name: "二十节长蛇",
+    desc: "在贪吃蛇里单局长度达到 20",
+    hint: "贪吃蛇：一条蛇的长度到 20",
+    category: "limit",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#166534"/><path d="M8 34h8v-8h8v-8h8v-8h8" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="40" cy="10" r="3" fill="#ffd54a"/></svg>'
+  },
+  {
+    key: "snake_gold5",
+    name: "金食收割机",
+    desc: "在贪吃蛇里单局吃到 5 个金色食物",
+    hint: "贪吃蛇：一局之内吃满 5 个金色食物",
+    category: "limit",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#a16207"/><circle cx="24" cy="24" r="10" fill="#ffd54a"/><text x="24" y="29" text-anchor="middle" font-size="12" font-weight="700" font-family="sans-serif" fill="#a16207">5</text></svg>'
+  },
+  {
+    key: "snake_last",
+    name: "满座吃鸡",
+    desc: "12 人满房的贪吃蛇里存活到最后",
+    hint: "贪吃蛇：12 个座位全满（可含电脑）并活到最后",
+    category: "first",
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#1d4ed8"/><path d="M12 30c4-10 8-14 12-14s8 4 12 14" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="24" cy="14" r="4" fill="#ffd54a"/></svg>'
   }
 ];
 
@@ -229,14 +323,23 @@ export const FIRST_TASTE_KEYS = [
 // 决策（第六款你画我猜 drawguess）：**不**加进 WIN_PROGRESS，「五款全胜」口径保持不变。
 // 理由：画猜的"赢"是回合积分第一（多人、可能并列），与对弈类"击败对手"的胜利语义不同；
 // 且画猜的结算点在阶段 D 才落地。成就名 / 描述 / 提示与实际口径一致，无需改动。
+// 决策（第七款俄罗斯方块 tetris）：加进 WIN_PROGRESS，「五款全胜」升级为「六款全胜」。
+// 理由：俄罗斯方块是 1v1 零和对战，"赢"的语义与五子棋 / 象棋一致。key 仍保持 win_all_four 不变。
+// 决策（第八款斗地主 doudizhu）：加进 WIN_PROGRESS，「六款全胜」升级为「七款全胜」。
+// 理由：斗地主是 1v2 对战，"赢"（地主赢或农民赢）语义明确。key 仍保持 win_all_four 不变。
+// 第九款贪吃蛇**不**加：12 人大乱斗的"赢"与两方对弈语义不同（与画猜同理）。
 const WIN_PROGRESS = {
   gomoku: "win_gomoku",
   go: "win_go",
   uno: "win_uno",
   ludo: "win_ludo",
-  chess: "win_chess"
+  chess: "win_chess",
+  tetris: "win_tetris",
+  doudizhu: "win_doudizhu"
 };
 const BOT_STREAK_KEY = "bot_streak";
+const FARMER_WIN_KEY = "doudizhu_farmer_win";
+export const FARMER_WIN_TARGET = 10;   // 以农民身份获胜 10 次
 
 // 幂等解锁：主键 (user_id, ach_key) + INSERT OR IGNORE，重复触发不会写第二行
 export const UNLOCK_SQL = `INSERT OR IGNORE INTO user_achievements
@@ -315,17 +418,26 @@ export async function judgeSettle(env, info) {
       const won = !!p.won;
       const quickMs = Number(p.quickMs);
       const deficit = Number(p.deficit) || 0;
-      for (const k of (Array.isArray(p.extra) ? p.extra : [])) keys.push(k);
+      // doudizhu_farmer_win 是跨局计数成就：不在这里直接解锁，交给下面的计数逻辑
+      for (const k of (Array.isArray(p.extra) ? p.extra : [])) {
+        if (k !== FARMER_WIN_KEY) keys.push(k);
+      }
       if (won && Number.isFinite(quickMs) && quickMs >= 0 && quickMs < QUICK_WIN_MS) keys.push("quick_win");
       if (won && deficit >= COMEBACK_DEFICIT) keys.push("comeback_win");
 
-      // 五款各赢一局：先落"赢过"标记，五款都赢过才解锁（成就 key 仍是 win_all_four）
+      // 七款各赢一局：先落"赢过"标记，七款都赢过才解锁（成就 key 仍是 win_all_four）
       const winKey = WIN_PROGRESS[game];
       if (winKey) {
         if (won) await setProgress(db, userId, winKey, 1, now);
         const flags = [];
         for (const k of Object.values(WIN_PROGRESS)) flags.push(await readProgress(db, userId, k));
         if (flags.every((v) => v >= 1)) keys.push("win_all_four");
+      }
+
+      // 斗地主：以农民身份获胜 10 次（跨局计数；地主胜不计、农民输不清零）
+      if (game === "doudizhu" && won && (p.extra || []).includes(FARMER_WIN_KEY)) {
+        await bumpProgress(db, userId, FARMER_WIN_KEY, now);
+        if (await readProgress(db, userId, FARMER_WIN_KEY) >= FARMER_WIN_TARGET) keys.push(FARMER_WIN_KEY);
       }
 
       // 人机连胜：只统计含电脑的对局；赢了 +1，输了清零，纯真人对局不计入也不清零

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 12 人贪吃蛇</title>
+  <link rel="stylesheet" href="style.css?v=20261206j">
+  <script src="a11y.js?v=20261206j"></script>
+  <script src="prefs.js?v=20261206j"></script>
+  <script src="settings.js?v=20261206j"></script>
+</head>
+<body>
+  <div class="app">
+    <nav class="top-nav" data-nav="snake" data-guide="snake" data-back="index.html" data-back-label="返回游戏列表"></nav>
+
+    <div id="lobby" class="lobby">
+      <h1>12 人贪吃蛇</h1>
+      <p class="home-tagline">12 条蛇同场：吃到食物变长，把对手挤死，活到最后就赢</p>
+
+      <div class="lobby-card">
+        <label class="field-label">当前账号（昵称来自账号设置）</label>
+        <input id="nameInput" class="field-input" type="text" placeholder="加载中…" disabled>
+
+        <div class="role-choice" id="roleChoice" role="group" aria-label="加入身份">
+          <button type="button" class="role-btn active" data-role="play">加入对局</button>
+          <button type="button" class="role-btn" data-role="spectate">仅观战</button>
+        </div>
+
+        <label class="check-row">
+          <input id="publicRoom" type="checkbox" checked>
+          <span>公开房间（显示在首页房间列表；取消后只能凭房间号或邀请链接进入）</span>
+        </label>
+
+        <div class="lobby-actions">
+          <button id="createBtn" class="btn">创建房间</button>
+          <div class="join-group">
+            <input id="roomInput" class="field-input" type="text" maxlength="6" placeholder="输入房间号">
+            <button id="joinBtn" class="btn btn-ghost">加入</button>
+          </div>
+        </div>
+        <p id="lobbyMsg" class="lobby-msg"></p>
+        <p class="lobby-tip">想先练练手？进房后点「座位」，在空位上点「＋电脑」就是单机练习。</p>
+      </div>
+    </div>
+
+    <div id="gameRoom" class="game-room hidden">
+      <div class="room-bar">
+        <span>房间号 <b id="roomLabel">----</b></span>
+        <button id="copyRoomBtn" class="btn btn-ghost btn-small">复制房间号</button>
+        <button id="copyLinkBtn" class="btn btn-ghost btn-small">复制邀请链接</button>
+        <button id="seatBtn" class="btn btn-ghost btn-small">座位</button>
+      </div>
+
+      <p id="status" class="status">连接中…</p>
+      <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+
+      <div id="spectatorBar" class="spectator-bar hidden">
+        <span id="spectatorText">你正在观战（座位已满）</span>
+        <button id="takeSeatBtn" class="btn btn-small">入座</button>
+      </div>
+
+      <div class="players-bar" id="playersBar"></div>
+      <button id="spectatorsBtn" class="spectators-btn hidden">
+        <span class="eye">👁</span><span id="spectatorsLabel">观战 0 人</span>
+      </button>
+
+      <div class="snake-area">
+        <div class="snake-main">
+          <div class="snake-board-wrap">
+            <canvas id="board" class="snake-board" aria-label="战场"></canvas>
+            <div id="resultBanner" class="result-banner hidden" aria-live="polite">
+              <div class="result-title" id="resultTitle">对局结束</div>
+              <div class="result-sub" id="resultSub"></div>
+            </div>
+            <div id="bubbleLayer" class="bubble-layer" aria-live="polite"></div>
+          </div>
+          <p class="snake-hint" id="snakeHint">方向键 / WASD 转向，空格加速；手机用下面的按钮</p>
+          <div class="snake-touch" id="touchBar">
+            <button type="button" class="snake-btn" data-dir="0" aria-label="上">▲</button>
+            <button type="button" class="snake-btn" data-dir="3" aria-label="左">◀</button>
+            <button type="button" class="snake-btn" data-dir="2" aria-label="下">▼</button>
+            <button type="button" class="snake-btn" data-dir="1" aria-label="右">▶</button>
+            <button type="button" class="snake-btn snake-btn-boost" id="boostBtn" aria-label="加速">加速</button>
+          </div>
+        </div>
+
+        <aside class="snake-side">
+          <div class="snake-box">
+            <span class="snake-box-title">实时排名（前 5）</span>
+            <ol class="snake-rank" id="rankList"></ol>
+          </div>
+          <div class="snake-box">
+            <span class="snake-box-title">我</span>
+            <div class="snake-stat"><span>长度</span><b id="myLen">0</b></div>
+            <div class="snake-stat"><span>存活</span><b id="aliveCount">0</b></div>
+            <div class="snake-stat"><span>剩余</span><b id="matchLeft">5:00</b></div>
+          </div>
+        </aside>
+      </div>
+
+      <section id="feed" class="feed feed-snake" aria-label="战报"></section>
+
+      <div id="requestBar" class="request-bar hidden">
+        <span id="requestText">有人想再来一局</span>
+        <button id="acceptRequestBtn" class="btn btn-small">同意</button>
+        <button id="declineRequestBtn" class="btn btn-small btn-ghost">拒绝</button>
+      </div>
+
+      <button id="chatBtn" class="chat-fab" title="快捷发言" aria-label="快捷发言">💬</button>
+
+      <div id="chatPanel" class="chat-panel hidden">
+        <div class="chat-tabs">
+          <button class="chat-tab active" data-tab="text">快捷语</button>
+          <button class="chat-tab" data-tab="emoji">表情</button>
+          <button id="closeChatBtn" class="chat-close" aria-label="关闭">✕</button>
+        </div>
+        <div id="chatGrid" class="chat-grid"></div>
+        <p class="chat-hint">只能发送预设内容 · 连发有 1.5 秒冷却</p>
+      </div>
+
+      <div class="controls">
+        <button id="startBtn" class="btn hidden">开始游戏</button>
+        <button id="restart" class="btn hidden">请求再来一局</button>
+        <button id="soundToggle" class="btn btn-ghost">音效：开</button>
+        <button id="leaveBtn" class="btn btn-ghost">离开房间</button>
+      </div>
+    </div>
+
+    <div id="seatPanel" class="edit-panel hidden">
+      <div class="seat-card">
+        <div class="replay-head">
+          <h2>座位与观战</h2>
+          <button id="closeSeatBtn" class="link-btn">关闭</button>
+        </div>
+        <p id="seatHint" class="seat-hint">入座参与对局；观战席不限人数，可随时切换。</p>
+        <div id="seatGrid" class="seat-grid"></div>
+        <button id="spectateBtn" class="btn btn-ghost">转为观战</button>
+      </div>
+    </div>
+
+    <div id="hostLeavePanel" class="edit-panel hidden">
+      <div class="seat-card">
+        <div class="replay-head">
+          <h2>房主离开</h2>
+          <button id="cancelHostLeaveBtn" class="link-btn">关闭</button>
+        </div>
+        <p id="hostLeaveHint" class="seat-hint"></p>
+        <div id="hostCandidates" class="host-candidates"></div>
+        <button id="confirmHostLeaveBtn" class="btn btn-danger">确认离开</button>
+      </div>
+    </div>
+
+    <div id="peoplePanel" class="edit-panel hidden">
+      <div class="people-card">
+        <div class="replay-head">
+          <h2>房间里的人</h2>
+          <button id="closePeopleBtn" class="link-btn">关闭</button>
+        </div>
+        <p class="people-hint">点击任意一位可以查看他的主页</p>
+        <div id="peopleList" class="people-list"></div>
+      </div>
+    </div>
+  </div>
+  <script src="boot-check.js?v=20261206j"></script>
+  <script src="guide-data.js?v=20261206j"></script>
+  <script src="guide.js?v=20261206j"></script>
+  <script src="nav.js?v=20261206j"></script>
+  <script src="sound-synth.js?v=20261206j"></script>
+  <script src="sound-files.js?v=20261206j"></script>
+  <script src="sound.js?v=20261206j"></script>
+  <script src="room-ui.js?v=20261206j"></script>
+  <script src="feed.js?v=20261206j"></script>
+  <script src="cheer.js?v=20261206j"></script>
+  <!-- snake.js 在启动时动态 import /snake-core.js（与 worker/snake-rules.js 逐字节相同的规则引擎） -->
+  <script src="snake.js?v=20261206j"></script>
+</body>
+</html>

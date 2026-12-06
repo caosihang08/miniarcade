@@ -42,6 +42,9 @@ function lbWatchPage(game) {
     : game === "go" ? "go-online.html"
     : game === "chess" ? "chess.html"
     : game === "drawguess" ? "draw.html"
+    : game === "tetris" ? "tetris.html"
+    : game === "doudizhu" ? "doudizhu.html"
+    : game === "snake" ? "snake.html"
     : "multiplayer.html";
 }
 
@@ -284,6 +287,9 @@ function roomRow(r) {
     : r.game === "go" ? "go-online.html"
     : r.game === "chess" ? "chess.html"
     : r.game === "drawguess" ? "draw.html"
+    : r.game === "tetris" ? "tetris.html"
+    : r.game === "doudizhu" ? "doudizhu.html"
+    : r.game === "snake" ? "snake.html"
     : "multiplayer.html";
   const row = document.createElement("a");
   row.className = "room-row";
@@ -295,12 +301,18 @@ function roomRow(r) {
     : r.game === "go" ? "go"
     : r.game === "chess" ? "chess"
     : r.game === "drawguess" ? "draw"
+    : r.game === "tetris" ? "tetris"
+    : r.game === "doudizhu" ? "doudizhu"
+    : r.game === "snake" ? "snake"
     : "gomoku");
   game.textContent = r.game === "uno" ? "UNO"
     : r.game === "ludo" ? "飞行棋"
     : r.game === "go" ? "围棋"
     : r.game === "chess" ? "中国象棋"
     : r.game === "drawguess" ? "你画我猜"
+    : r.game === "tetris" ? "俄罗斯方块"
+    : r.game === "doudizhu" ? "斗地主"
+    : r.game === "snake" ? "贪吃蛇"
     : "五子棋";
 
   const main = document.createElement("div");

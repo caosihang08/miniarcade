@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 斗地主</title>
+  <link rel="stylesheet" href="style.css?v=20261206j">
+  <script src="a11y.js?v=20261206j"></script>
+  <script src="prefs.js?v=20261206j"></script>
+  <script src="settings.js?v=20261206j"></script>
+</head>
+<body>
+  <div class="app">
+    <nav class="top-nav" data-nav="doudizhu" data-guide="doudizhu" data-back="index.html" data-back-label="返回游戏列表"></nav>
+
+    <!-- 大厅：建房 / 加房 -->
+    <div id="lobby" class="lobby">
+      <h1>斗地主</h1>
+      <p class="home-tagline">三人一桌：叫分最高者当地主，先出完牌的一方获胜</p>
+
+      <div class="lobby-card">
+        <label class="field-label">当前账号（昵称来自账号设置）</label>
+        <input id="nameInput" class="field-input" type="text" placeholder="加载中…" disabled>
+
+        <div class="role-choice" id="roleChoice" role="group" aria-label="加入身份">
+          <button type="button" class="role-btn active" data-role="play">加入对局</button>
+          <button type="button" class="role-btn" data-role="spectate">仅观战</button>
+        </div>
+
+        <label class="check-row">
+          <input id="publicRoom" type="checkbox" checked>
+          <span>公开房间（显示在首页房间列表；取消后只能凭房间号或邀请链接进入）</span>
+        </label>
+
+        <div class="lobby-actions">
+          <button id="createBtn" class="btn">创建房间</button>
+          <div class="join-group">
+            <input id="roomInput" class="field-input" type="text" maxlength="6" placeholder="输入房间号">
+            <button id="joinBtn" class="btn btn-ghost">加入</button>
+          </div>
+        </div>
+        <p id="lobbyMsg" class="lobby-msg"></p>
+        <p class="lobby-tip">想先练练手？进房后点「座位」，在两个空位上点「＋电脑」就是单机练习。</p>
+      </div>
+    </div>
+
+    <!-- 对局区（连接后显示） -->
+    <div id="gameRoom" class="game-room hidden">
+      <div class="room-bar">
+        <span>房间号 <b id="roomLabel">----</b></span>
+        <button id="copyRoomBtn" class="btn btn-ghost btn-small">复制房间号</button>
+        <button id="copyLinkBtn" class="btn btn-ghost btn-small">复制邀请链接</button>
+        <button id="seatBtn" class="btn btn-ghost btn-small">座位</button>
+      </div>
+
+      <p id="status" class="status">连接中…</p>
+      <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+
+      <div id="spectatorBar" class="spectator-bar hidden">
+        <span id="spectatorText">你正在观战（座位已满）</span>
+        <button id="takeSeatBtn" class="btn btn-small">入座</button>
+      </div>
+
+      <div class="players-bar" id="playersBar"></div>
+      <button id="spectatorsBtn" class="spectators-btn hidden">
+        <span class="eye">👁</span><span id="spectatorsLabel">观战 0 人</span>
+      </button>
+
+      <!-- 三家布局：左右两家在上，自己在下 -->
+      <div class="ddz-table">
+        <div class="ddz-seat" id="seatLeft">
+          <div class="ddz-seat-head"><span class="ddz-badge" id="badgeLeft">2</span><span id="nameLeft">等待加入</span></div>
+          <div class="ddz-remain">剩 <b id="remainLeft">0</b> 张</div>
+          <div class="ddz-played" id="playedLeft"></div>
+        </div>
+        <div class="ddz-seat" id="seatRight">
+          <div class="ddz-seat-head"><span class="ddz-badge" id="badgeRight">3</span><span id="nameRight">等待加入</span></div>
+          <div class="ddz-remain">剩 <b id="remainRight">0</b> 张</div>
+          <div class="ddz-played" id="playedRight"></div>
+        </div>
+
+        <div class="ddz-center">
+          <div class="ddz-bottom" id="bottomBox">
+            <span class="ddz-bottom-label">底牌</span>
+            <div class="ddz-bottom-cards" id="bottomCards"></div>
+          </div>
+          <div class="ddz-lastplay">
+            <span class="ddz-lastplay-label">上一手</span>
+            <div class="ddz-lastplay-cards" id="lastPlayCards"></div>
+            <span class="ddz-lastplay-type" id="lastPlayType"></span>
+          </div>
+        </div>
+
+        <!-- 叫分面板 -->
+        <div class="ddz-bid" id="bidPanel">
+          <p class="ddz-bid-title" id="bidTitle">轮到你叫分</p>
+          <div class="ddz-bid-btns">
+            <button type="button" class="btn btn-small" data-bid="1">1 分</button>
+            <button type="button" class="btn btn-small" data-bid="2">2 分</button>
+            <button type="button" class="btn btn-small" data-bid="3">3 分</button>
+            <button type="button" class="btn btn-small btn-ghost" data-bid="0">不叫</button>
+          </div>
+          <p class="ddz-bid-hint" id="bidHint">当前最高分 0</p>
+        </div>
+
+        <!-- 自己的手牌 -->
+        <div class="ddz-me">
+          <div class="ddz-me-head">
+            <span class="ddz-badge" id="badgeMe">1</span>
+            <span id="nameMe">我</span>
+            <span class="ddz-remain">剩 <b id="remainMe">0</b> 张</span>
+          </div>
+          <div class="ddz-hand" id="hand" aria-label="我的手牌"></div>
+          <div class="ddz-actions">
+            <button id="hintBtn" class="btn btn-small btn-ghost">提示</button>
+            <button id="playBtn" class="btn btn-small">出牌</button>
+            <button id="passBtn" class="btn btn-small btn-ghost">不出</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="resultBanner" class="result-banner hidden" aria-live="polite">
+        <div class="result-title" id="resultTitle">对局结束</div>
+        <div class="result-sub" id="resultSub"></div>
+        <a id="replayLink" class="btn btn-small result-link hidden" href="#">看复盘</a>
+      </div>
+      <div id="bubbleLayer" class="bubble-layer" aria-live="polite"></div>
+
+      <section id="feed" class="feed feed-doudizhu" aria-label="战报"></section>
+
+      <div id="requestBar" class="request-bar hidden">
+        <span id="requestText">有人想再来一局</span>
+        <button id="acceptRequestBtn" class="btn btn-small">同意</button>
+        <button id="declineRequestBtn" class="btn btn-small btn-ghost">拒绝</button>
+      </div>
+
+      <button id="chatBtn" class="chat-fab" title="快捷发言" aria-label="快捷发言">💬</button>
+
+      <div id="chatPanel" class="chat-panel hidden">
+        <div class="chat-tabs">
+          <button class="chat-tab active" data-tab="text">快捷语</button>
+          <button class="chat-tab" data-tab="emoji">表情</button>
+          <button id="closeChatBtn" class="chat-close" aria-label="关闭">✕</button>
+        </div>
+        <div id="chatGrid" class="chat-grid"></div>
+        <p class="chat-hint">只能发送预设内容 · 连发有 1.5 秒冷却</p>
+      </div>
+
+      <div class="controls">
+        <button id="startBtn" class="btn hidden">开始游戏</button>
+        <button id="resignBtn" class="btn btn-ghost btn-danger hidden">认输</button>
+        <button id="restart" class="btn hidden">请求再来一局</button>
+        <button id="soundToggle" class="btn btn-ghost">音效：开</button>
+        <button id="leaveBtn" class="btn btn-ghost">离开房间</button>
+      </div>
+    </div>
+
+    <!-- 座位与观战 -->
+    <div id="seatPanel" class="edit-panel hidden">
+      <div class="seat-card">
+        <div class="replay-head">
+          <h2>座位与观战</h2>
+          <button id="closeSeatBtn" class="link-btn">关闭</button>
+        </div>
+        <p id="seatHint" class="seat-hint">入座参与对局；观战席不限人数，可随时切换。</p>
+        <div id="seatGrid" class="seat-grid"></div>
+        <button id="spectateBtn" class="btn btn-ghost">转为观战</button>
+      </div>
+    </div>
+
+    <!-- 房主离开 -->
+    <div id="hostLeavePanel" class="edit-panel hidden">
+      <div class="seat-card">
+        <div class="replay-head">
+          <h2>房主离开</h2>
+          <button id="cancelHostLeaveBtn" class="link-btn">关闭</button>
+        </div>
+        <p id="hostLeaveHint" class="seat-hint"></p>
+        <div id="hostCandidates" class="host-candidates"></div>
+        <button id="confirmHostLeaveBtn" class="btn btn-danger">确认离开</button>
+      </div>
+    </div>
+
+    <!-- 房间里的人 -->
+    <div id="peoplePanel" class="edit-panel hidden">
+      <div class="people-card">
+        <div class="replay-head">
+          <h2>房间里的人</h2>
+          <button id="closePeopleBtn" class="link-btn">关闭</button>
+        </div>
+        <p class="people-hint">点击任意一位可以查看他的主页</p>
+        <div id="peopleList" class="people-list"></div>
+      </div>
+    </div>
+  </div>
+  <script src="boot-check.js?v=20261206j"></script>
+  <script src="guide-data.js?v=20261206j"></script>
+  <script src="guide.js?v=20261206j"></script>
+  <script src="nav.js?v=20261206j"></script>
+  <script src="sound-synth.js?v=20261206j"></script>
+  <script src="sound-files.js?v=20261206j"></script>
+  <script src="sound.js?v=20261206j"></script>
+  <script src="room-ui.js?v=20261206j"></script>
+  <script src="feed.js?v=20261206j"></script>
+  <script src="odds.js?v=20261206j"></script>
+  <script src="cheer.js?v=20261206j"></script>
+  <!-- doudizhu.js 在启动时动态 import /doudizhu-core.js（与 worker/doudizhu-rules.js 逐字节相同的规则引擎） -->
+  <script src="doudizhu.js?v=20261206j"></script>
+</body>
+</html>

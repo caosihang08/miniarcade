@@ -80,12 +80,48 @@ export const SEASON_THEMES = [
     rule: "任意对手都算（含电脑）；和棋与认输局不计分",
     unit: "胜",
     page: "chess.html"
+  },
+  {
+    key: "tetris_wins",
+    game: "tetris",
+    variant: "",
+    metric: "wins",
+    title: "俄罗斯方块 · 本周胜场",
+    desc: "本周在俄罗斯方块对战中赢下的每一局记 1 分",
+    rule: "任意对手都算（含电脑）；顶出对手或对手认输都算赢，平局不计分",
+    unit: "胜",
+    page: "tetris.html"
+  },
+  {
+    key: "doudizhu_wins",
+    game: "doudizhu",
+    variant: "",
+    metric: "wins",
+    title: "斗地主 · 本周胜场",
+    desc: "本周在斗地主里赢下的每一局记 1 分（地主或农民都算）",
+    rule: "任意对手都算（含电脑）；三人到齐才能开局，作废局不计分",
+    unit: "胜",
+    page: "doudizhu.html"
+  },
+  {
+    key: "snake_maxlen",
+    game: "snake",
+    variant: "",
+    metric: "maxLen",
+    title: "贪吃蛇 · 本周最长长度",
+    desc: "本周每局结束时的最长长度累加计分",
+    rule: "2 人以上（含电脑）才计分；1 人练习局不计分",
+    unit: "节",
+    page: "snake.html"
   }
 ];
 
 const THEME_BY_KEY = new Map(SEASON_THEMES.map((t) => [t.key, t]));
-const GAME_LABEL = { gomoku: "五子棋", go: "围棋", uno: "UNO", ludo: "老北京飞行棋", chess: "中国象棋" };
-const METRIC_LABEL = { wins: "胜场", captures: "吃子数" };
+const GAME_LABEL = {
+  gomoku: "五子棋", go: "围棋", uno: "UNO", ludo: "老北京飞行棋", chess: "中国象棋",
+  tetris: "俄罗斯方块", doudizhu: "斗地主", snake: "贪吃蛇"
+};
+const METRIC_LABEL = { wins: "胜场", captures: "吃子数", maxLen: "最长长度" };
 
 const MAX_BOARD_ROWS = 50;      // 周榜最多返回多少行
 const DEFAULT_BOARD_ROWS = 20;
@@ -275,10 +311,13 @@ function themeFromRow(row) {
   if (!base.title) base.title = `${GAME_LABEL[base.game] || base.game} · ${METRIC_LABEL[base.metric] || base.metric}`;
   if (!base.desc) base.desc = "按本周在该主题下的表现计分";
   if (!base.rule) base.rule = "";
-  if (!base.unit) base.unit = base.metric === "captures" ? "次" : "胜";
+  if (!base.unit) base.unit = base.metric === "captures" ? "次" : base.metric === "maxLen" ? "节" : "胜";
   if (!base.page) {
     base.page = base.game === "uno" ? "uno.html" : base.game === "ludo" ? "ludo.html"
       : base.game === "go" ? "go-online.html" : base.game === "chess" ? "chess.html"
+      : base.game === "tetris" ? "tetris.html"
+      : base.game === "doudizhu" ? "doudizhu.html"
+      : base.game === "snake" ? "snake.html"
       : "multiplayer.html";
   }
   return base;
