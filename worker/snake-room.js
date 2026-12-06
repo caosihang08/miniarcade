@@ -54,6 +54,7 @@ export class SnakeRoom extends RoomCore {
       phase: PHASE.WAITING,
       game: null,          // 规则引擎状态（snakes / food / tick …）
       lastTickAt: 0,
+      frameSentTick: -1,   // 已广播到客户端的 tick（同一 tick 不重复发帧）
       droppedTicks: 0,
       startedAt: 0, playAt: 0, matchAt: 0, finishedAt: 0,
       winner: 0, reason: "", settledAt: 0, rematchBy: 0,
@@ -61,6 +62,32 @@ export class SnakeRoom extends RoomCore {
       maxLen: {}, kills: {}, gold: {}, frames: {},
       foodSent: []         // 上一次广播给客户端的食物键（用于算增删）
     };
+  }
+
+  // ===== 状态读写的内存缓存 + 落盘节流 =====
+  // 贪吃蛇的 state 里塞着 12 条蛇的完整身体，是全站最大的 DO 状态之一。
+  // 旧实现每 tick（15Hz）都 getState + setState，人一多身体一长，
+  // 存储读写就会把 tick 拖慢 —— 玩家看到的就是「人多就卡」。
+  // 读：开局后走内存，不再每次读存储；写：最多 5 次/秒。
+  // DO 若被回收，最多回放 3 帧（200ms），下一次 advanceTo 会按墙钟追平。
+  async getState() {
+    if (this._snakeState) return this._snakeState;
+    const st = await super.getState();
+    this._snakeState = st;
+    return st;
+  }
+
+  async setState(state) {
+    this._snakeState = state;
+    await super.setState(state);
+  }
+
+  persistSoon(state) {
+    this._snakeState = state;
+    const now = Date.now();
+    if (now - (this._persistAt || 0) < 200) return Promise.resolve();
+    this._persistAt = now;
+    return super.setState(state);
   }
 
   // ===== 连接入口 =====
@@ -221,6 +248,7 @@ export class SnakeRoom extends RoomCore {
     state.game = S.newState();
     S.initMatch(state.game, seated, state.playAt);
     state.lastTickAt = state.playAt;
+    state.frameSentTick = -1;
     state.maxLen = {};
     state.kills = {};
     state.gold = {};
@@ -315,6 +343,7 @@ export class SnakeRoom extends RoomCore {
       if (sn) bodies[id] = sn.body;
     }
     const data = JSON.stringify({ type: "snake_full", t: state.game.tick, s: full.s, f: full.f, bodies });
+    state.frameSentTick = state.game.tick;
     for (const ws of this.ctx.getWebSockets()) {
       try { ws.send(data); } catch (e) { /* 已断 */ }
     }
@@ -323,6 +352,11 @@ export class SnakeRoom extends RoomCore {
   broadcastFrame(state) {
     const g = state.game;
     if (!g) return;
+    // 同一个 tick 只广播一次。转向 / 加速会在两次 tick 之间触发 afterAction，
+    // 同一 tick 重复发帧对客户端毫无用处（旧帧会被直接丢弃），
+    // 但服务端要为 12 个连接各序列化发送一遍 —— 人越多越亏。
+    if (state.frameSentTick === g.tick) return;
+    state.frameSentTick = g.tick;
     const delta = this.lastFoodDelta || { added: [], removed: [] };
     const deaths = [];
     for (const id of Object.keys(g.snakes)) {
@@ -411,7 +445,7 @@ export class SnakeRoom extends RoomCore {
     const now = Date.now();
     const changed = this.advanceTo(state, now);
     if (state.phase === PHASE.PLAYING) {
-      await this.setState(state);
+      await this.persistSoon(state);
       if (changed) this.broadcastFrame(state);
       this.kickBotIfTurn(state);
       await this.cancelTimer("tick");
@@ -454,12 +488,13 @@ export class SnakeRoom extends RoomCore {
     this.advanceTo(state, now);
     if (state.phase !== PHASE.PLAYING) { await this.setState(state); await this.broadcastState(state); return; }
     let any = false;
+    const blocked = S.buildBlocked(state.game);   // 本回合所有电脑共用一份障碍集合
     for (const n of this.seatedSeats(state)) {
       if (!this.isBotSeat(state, n)) continue;
       const sn = state.game.snakes[String(n)];
       if (!sn || !sn.alive) continue;
       const level = botLevelAt(state, n) || "normal";
-      const d = S.botDir(state.game, sn, level);
+      const d = S.botDir(state.game, sn, level, blocked);
       if (d !== sn.dir) S.queueTurn(sn, d);
       any = true;
     }
@@ -849,7 +884,7 @@ export class SnakeRoom extends RoomCore {
   }
 
   async afterAction(state) {
-    await this.setState(state);
+    await this.persistSoon(state);
     if (state.phase === PHASE.FINISHED) {
       await this.broadcastState(state);
       return;

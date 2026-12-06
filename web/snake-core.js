@@ -367,15 +367,22 @@ export function snapshotBytes(state, opts = {}) {
 }
 
 // ===== AI（补位用）：BFS 找最近食物 + 避碰，三档只差前瞻深度 =====
-export function botDir(state, snake, level = "normal") {
-  if (!snake || !snake.alive) return snake ? snake.dir : 0;
-  const depth = level === "easy" ? 1 : level === "hard" ? 5 : 3;
+// 障碍集合抽出来：一屋子电脑时 runBotTurn 每 120ms 会对每个电脑算一次，
+// 共用一个集合能把 11 份重复的 Set 构建（每份 500+ 个字符串键）压成 1 份。
+export function buildBlocked(state) {
   const blocked = new Set();
   for (const s of Object.values(state.snakes)) {
     if (!s || !s.alive) continue;
     for (let i = 0; i < s.body.length; i++) blocked.add(`${s.body[i][0]},${s.body[i][1]}`);
   }
   for (const f of state.food) blocked.add(`${f.x},${f.y}`);   // 食物格不算障碍（要吃）
+  return blocked;
+}
+
+export function botDir(state, snake, level = "normal", sharedBlocked) {
+  if (!snake || !snake.alive) return snake ? snake.dir : 0;
+  const depth = level === "easy" ? 1 : level === "hard" ? 5 : 3;
+  const blocked = sharedBlocked || buildBlocked(state);
   const head = snake.body[0];
   let bestDir = snake.dir;
   let bestScore = -Infinity;

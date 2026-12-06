@@ -699,9 +699,9 @@ export default async function run() {
     check("客户端只发意图：转向 / 加速全部走服务端权威消息",
       snkJs.includes('type: "dir"') && snkJs.includes('type: "boost"') && snkJs.includes("seq: lastTick")
       && !/alive:|len:/.test(snkJs.slice(0, 300)));
-    check("按帧号丢弃旧帧 + 头部线性插值（12 人时不做插值会明显卡顿）",
-      snkJs.includes("if (data.t <= lastTick) return;") && snkJs.includes("S.TICK_MS")
-      && snkJs.includes("prevHead") && snkJs.includes("requestAnimationFrame(draw)"));
+    check("按帧号丢弃旧帧 + 全身缓冲插值（12 人时不做插值会明显卡顿）",
+      snkJs.includes("if (data.t <= lastTick) return;") && snkJs.includes("frameDelayMs")
+      && snkJs.includes("function sampleBody") && snkJs.includes("prevHead") && snkJs.includes("requestAnimationFrame(draw)"));
     check("键盘 + 触屏两套输入齐全，触屏按钮高度 ≥ 48px",
       snkJs.includes("ArrowUp") && snkJs.includes("w: 0") && snkJs.includes('e.key === " "')
       && snkHtml.includes('data-dir="0"') && snkHtml.includes('id="boostBtn"')

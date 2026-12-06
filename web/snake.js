@@ -128,6 +128,12 @@ let food = new Map();          // "x,y" -> kind
 let lastTick = 0;
 let lastTickAt = 0;
 let lastLeftSec = -1;
+// 自适应插值缓冲：按最近帧到达间隔的 P90 决定「画面落后最新帧多少毫秒」。
+// 人多 / 服务端 alarm 抖动时，帧会来得更稀更乱，固定 90ms 缓冲会周期性追不上
+// → 蛇停顿一下再跳。把缓冲跟着真实间隔放大，就能一直平滑重放（代价是显示更晚一点）。
+let frameGapHist = [];
+let frameDelayMs = 99;
+let frameAtPrev = 0;
 
 // ===== 渲染状态（全部缓存，绝不每帧重建）=====
 const particles = [];          // 死亡粒子 { x, y, vx, vy, born, color }，上限 200
@@ -421,6 +427,9 @@ function applyFull(data) {
   }
   lastTick = Number(data.t) || 0;
   lastTickAt = Date.now();
+  frameGapHist.length = 0;           // 重连/开新局：旧的到达间隔不再有参考价值
+  frameDelayMs = 99;
+  frameAtPrev = 0;
   for (const sn of snakes.values()) pushHist(sn, lastTickAt);
 }
 
@@ -430,6 +439,16 @@ function applyFrame(data) {
   lastTick = data.t;
   lastTickAt = Date.now();
   const now = lastTickAt;
+  // 记录帧到达间隔，用它决定插值缓冲（人多时服务端帧会更稀，缓冲必须跟着变大）
+  const gap = frameAtPrev ? now - frameAtPrev : 0;
+  frameAtPrev = now;
+  if (gap > 20 && gap < 1500) {
+    frameGapHist.push(gap);
+    if (frameGapHist.length > 24) frameGapHist.shift();
+    const sorted = frameGapHist.slice().sort((a, b) => a - b);
+    const p90 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))];
+    frameDelayMs = Math.max(66 * 1.35, Math.min(420, p90 * 1.45));
+  }
   for (const row of data.s || []) {
     const [id, x, y, len, alive, boost] = row;
     let sn = snakes.get(Number(id));
@@ -561,7 +580,7 @@ function sizeCanvas() {
   boardCanvas.style.height = cssH + "px";
   boardCanvas.width = pxW;
   boardCanvas.height = pxH;
-  if (!ctx2d) ctx2d = boardCanvas.getContext("2d");
+  if (!ctx2d) ctx2d = boardCanvas.getContext("2d", { alpha: false, desynchronized: true });
   ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
   canvasMeta = { pxW, pxH, dpr, view: { ctx: ctx2d, cell, cssW, cssH } };
   bgGradient = null;        // 尺寸变了才重建这些缓存
@@ -615,18 +634,20 @@ function drawBackground(ctx, cssW, cssH, cell) {
 
 // 食物：普通 / 金色（金色带呼吸缩放）；光晕用按 kind 缓存的 radialGradient（只建 2 个，绝不每帧建）
 const FOOD_STYLE = [
-  { color: "#ff6b6b", r: 0.26, halo: 0.55 },   // 普通
-  { color: "#ffd12e", r: 0.32, halo: 0.85 }    // 金色
+  { color: "#ff6b6b", r: 0.26, halo: 0.55, glow: "rgba(255,107,107,.20)" },  // 普通
+  { color: "#ffd12e", r: 0.32, halo: 0.85, glow: "rgba(255,209,46,.24)" }    // 金色
 ];
-function drawFood(ctx, cell, now) {
+function drawFood(ctx, cell, now, lite) {
   if (!haloCache) haloCache = [null, null];
-  for (let kind = 0; kind < 2; kind++) {
-    if (haloCache[kind]) continue;
-    const st = FOOD_STYLE[kind];
-    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, cell * st.halo);
-    g.addColorStop(0, st.color);
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    haloCache[kind] = g;
+  if (!lite) {
+    for (let kind = 0; kind < 2; kind++) {
+      if (haloCache[kind]) continue;
+      const st = FOOD_STYLE[kind];
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, cell * st.halo);
+      g.addColorStop(0, st.color);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      haloCache[kind] = g;
+    }
   }
   for (const [key, kind] of food) {
     const comma = key.indexOf(",");
@@ -634,18 +655,29 @@ function drawFood(ctx, cell, now) {
     const y = Number(key.slice(comma + 1));
     const k = kind ? 1 : 0;
     const st = FOOD_STYLE[k];
+    const cx = (x + 0.5) * cell;
+    const cy = (y + 0.5) * cell;
+    if (lite) {
+      // 人多的降级模式：用便宜的实色光晕代替径向渐变（不建渐变、不逐颗 save/translate）
+      ctx.fillStyle = st.glow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, cell * st.halo * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = st.color;
+      ctx.beginPath();
+      ctx.arc(cx, cy, cell * st.r, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
     const breathe = k ? 1 + 0.08 * Math.sin(now / 300) : 1;
-    ctx.save();
-    ctx.translate((x + 0.5) * cell, (y + 0.5) * cell);
     ctx.fillStyle = haloCache[k];
     ctx.beginPath();
-    ctx.arc(0, 0, cell * st.halo * breathe, 0, Math.PI * 2);
+    ctx.arc(cx, cy, cell * st.halo * breathe, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = st.color;
     ctx.beginPath();
-    ctx.arc(0, 0, cell * st.r * breathe, 0, Math.PI * 2);
+    ctx.arc(cx, cy, cell * st.r * breathe, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
   }
 }
 
@@ -721,12 +753,14 @@ function chaikinOnce(sn, pts, n) {
   return out;
 }
 
-// 长蛇（> 120 段）只平滑前 80 段，其余直接 lineTo —— 远端看不清，省一半开销
-function smoothBody(sn, pts, n) {
-  if (n <= 120) return chaikinOnce(sn, pts, n);
-  const head = chaikinOnce(sn, pts, 81);
+// 长蛇（> 120 段）只平滑前 80 段，其余直接 lineTo —— 远端看不清，省一半开销。
+// 人多时的降级模式把上限压到 40 段：同样能圆掉头部转角，但点数少一半以上。
+function smoothBody(sn, pts, n, cap) {
+  const limit = cap ? Math.min(cap, n) : (n > 120 ? 81 : 0);
+  if (!limit || limit >= n) return chaikinOnce(sn, pts, n);
+  const head = chaikinOnce(sn, pts, limit);
   const headLen = sn.smLen;
-  const need = headLen + (n - 81);
+  const need = headLen + (n - limit);
   let out = sn.smBuf2;
   if (!out || out.length < need) out = sn.smBuf2 = new Array(Math.max(need, 256));
   for (let i = 0; i < headLen; i++) {
@@ -734,9 +768,9 @@ function smoothBody(sn, pts, n) {
     if (!p) p = out[i] = [0, 0];
     p[0] = head[i][0]; p[1] = head[i][1];
   }
-  for (let i = 81; i < n; i++) {
-    let p = out[headLen + i - 81];
-    if (!p) p = out[headLen + i - 81] = [0, 0];
+  for (let i = limit; i < n; i++) {
+    let p = out[headLen + i - limit];
+    if (!p) p = out[headLen + i - limit] = [0, 0];
     p[0] = pts[i][0]; p[1] = pts[i][1];
   }
   sn.smLen = need;
@@ -744,63 +778,61 @@ function smoothBody(sn, pts, n) {
 }
 
 // 蛇身：沿路径一次 stroke（不是逐段方块）。三层描边 = 暗边 → 主色 → 高光。
+// 关键性能点：用 ctx 的当前路径重复 stroke，不再每帧 new Path2D()
+// （12 人局 60fps 就是每秒 720 个 Path2D 对象，GC 和光栅都很吃亏）。
 function drawSnake(ctx, cell, pts, n, skin, opts) {
   if (n < 1) return;
-  const path = new Path2D();
-  path.moveTo((pts[0][0] + 0.5) * cell, (pts[0][1] + 0.5) * cell);
-  for (let i = 1; i < n; i++) path.lineTo((pts[i][0] + 0.5) * cell, (pts[i][1] + 0.5) * cell);
+  ctx.beginPath();
+  ctx.moveTo((pts[0][0] + 0.5) * cell, (pts[0][1] + 0.5) * cell);
+  for (let i = 1; i < n; i++) ctx.lineTo((pts[i][0] + 0.5) * cell, (pts[i][1] + 0.5) * cell);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   const bodyW = Math.max(cell * 0.68, 4);          // 手机上 cell 只有 6–8px，线宽不能低于 4px
   const edgeW = Math.max(cell * 0.86, bodyW + 2);
   if (opts.mine) {
-    // 自己的蛇：白色外描边 + 缓慢呼吸，保证在 12 条蛇里一眼能认出来
-    const pulse = 0.55 + 0.3 * Math.sin((opts.now || 0) / 240);
+    // 自己的蛇：白色外描边（全画质时呼吸，降级时静态但保留识别度）
     const alpha = ctx.globalAlpha;
+    const pulse = opts.lite ? 0.8 : 0.55 + 0.3 * Math.sin((opts.now || 0) / 240);
     ctx.globalAlpha = alpha * pulse;
     ctx.lineWidth = Math.max(cell * 0.98, edgeW + 3);   // 最底层一圈白色外描边
     ctx.strokeStyle = "#ffffff";
-    ctx.stroke(path);
+    ctx.stroke();
     ctx.globalAlpha = alpha;
   }
   ctx.lineWidth = edgeW;
   ctx.strokeStyle = skin.dark;
-  ctx.stroke(path);
+  ctx.stroke();
   ctx.lineWidth = bodyW;
   ctx.strokeStyle = skin.main;
-  ctx.stroke(path);
+  ctx.stroke();
   if (opts.boost) {                                // 加速：沿路径的虚线高光
     const alpha = ctx.globalAlpha;
     ctx.setLineDash([cell * 0.6, cell * 0.6]);
     ctx.lineWidth = Math.max(2, cell * 0.16);
     ctx.strokeStyle = skin.light;
     ctx.globalAlpha = alpha * 0.7;
-    ctx.stroke(path);
+    ctx.stroke();
     ctx.globalAlpha = alpha;
     ctx.setLineDash([]);
   }
-  drawHighlight(ctx, cell, pts, n, skin);
+  if (opts.highlight) drawHighlight(ctx, cell, pts, n, skin);
 }
 
-// 高光：只画前 65% 的子路径，alpha 从 0.85 线性降到 0 —— 亮区集中在前段，立体感来自这里。
-// 每条蛇每帧只建 1 个线性渐变（12 蛇 12 个，可接受）；不要逐段建。
+// 高光：只画头部前 10 段（约 2~3 格）的实色亮线。
+// 旧实现给每条蛇每帧建 1 个线性渐变 —— 12 人局每秒 720 个渐变对象，
+// 渐变描边还是逐像素求值，这正是「人一多就卡」的主要来源之一。
 function drawHighlight(ctx, cell, pts, n, skin) {
   if (n < 2) return;
-  const cut = Math.max(2, Math.min(n, Math.floor(n * 0.65)));
+  const cut = Math.max(2, Math.min(n, 10));
   ctx.beginPath();
   ctx.moveTo((pts[0][0] + 0.5) * cell, (pts[0][1] + 0.5) * cell);
   for (let i = 1; i < cut; i++) ctx.lineTo((pts[i][0] + 0.5) * cell, (pts[i][1] + 0.5) * cell);
   ctx.lineCap = "round";
-  ctx.lineWidth = Math.max(3, cell * 0.2);
-  const g = ctx.createLinearGradient(
-    (pts[0][0] + 0.5) * cell, (pts[0][1] + 0.5) * cell,
-    (pts[cut - 1][0] + 0.5) * cell, (pts[cut - 1][1] + 0.5) * cell
-  );
-  g.addColorStop(0, skin.light);
-  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.lineJoin = "round";
+  ctx.lineWidth = Math.max(2, cell * 0.18);
   const alpha = ctx.globalAlpha;
-  ctx.strokeStyle = g;
-  ctx.globalAlpha = alpha * 0.85;
+  ctx.strokeStyle = skin.light;
+  ctx.globalAlpha = alpha * 0.6;
   ctx.stroke();
   ctx.globalAlpha = alpha;
 }
@@ -962,7 +994,7 @@ function drawPrepBadge(ctx, cssW, cssH, left) {
   ctx.restore();
 }
 
-function drawOneSnake(ctx, sn, cell, now, target, prep, cssW, cssH) {
+function drawOneSnake(ctx, sn, cell, now, target, prep, lite, cssW, cssH) {
   if (sn.ghost) drawGhost(ctx, cell, sn, now);
   if (!sn.alive || !sn.body.length) return;
   const mine = myPlayer > 0 && sn.id === myPlayer;
@@ -988,12 +1020,12 @@ function drawOneSnake(ctx, sn, cell, now, target, prep, cssW, cssH) {
     if (p[0] < 0) p[0] = 0; else if (p[0] > maxX) p[0] = maxX;
     if (p[1] < 0) p[1] = 0; else if (p[1] > maxY) p[1] = maxY;
   }
-  const smooth = smoothBody(sn, pts, n);
+  const smooth = smoothBody(sn, pts, n, lite ? 41 : 0);
   const skin = skinOf(sn.id);
   // 准备期把别人的蛇压暗，自己的全亮：一眼就能找到自己
   const alpha = ctx.globalAlpha;
   if (prep && !mine) ctx.globalAlpha = alpha * 0.35;
-  drawSnake(ctx, cell, smooth, sn.smLen, skin, { mine, boost: sn.boost, now });
+  drawSnake(ctx, cell, smooth, sn.smLen, skin, { mine, boost: sn.boost, now, lite, highlight: true });
   drawHead(ctx, cell, smooth[0][0], smooth[0][1], sn.dirX, sn.dirY, skin, true);
   ctx.globalAlpha = alpha;
   if (mine) drawMineMarker(ctx, cell, smooth[0][0], smooth[0][1], now, cssW, cssH);
@@ -1003,21 +1035,30 @@ function draw() {
   if (!S) { requestAnimationFrame(draw); return; }
   const { ctx, cell, cssW, cssH } = sizeCanvas();
   const now = Date.now();
+  // 人越多，每帧要描边的蛇身总段数越多。超过阈值自动降级：
+  // 去掉高光/光晕/别人的眼睛、把平滑限制在头部 —— 先保住 60fps 的流畅感。
+  let aliveN = 0;
+  let segs = 0;
+  for (const sn of snakes.values()) {
+    if (!sn.alive) continue;
+    aliveN++;
+    segs += sn.body.length;
+  }
+  const lite = aliveN > 6 || segs > 260;
   drawBackground(ctx, cssW, cssH, cell);
-  drawFood(ctx, cell, now);
-  // 缓冲插值：画面比最新帧晚 1.35 个 tick 重放，网络抖动被这点缓冲吸收；
-  // 观战者每 3 帧才收一次，延迟跟着放大到 3 倍。
-  const delay = (S.TICK_MS || 66) * (myPlayer === 0 ? 3 : 1) * 1.35;
-  const target = now - delay;
+  drawFood(ctx, cell, now, lite);
+  // 缓冲插值：按实测帧到达间隔自适应（人多时服务端帧更稀，缓冲自动放大），
+  // 画面永远比最新帧晚一点重放，网络抖动被这点缓冲吸收。
+  const target = now - frameDelayMs;
   const prepLeft = phase === "playing" && prepLeftMs > 0 ? prepLeftMs - (now - prepAt) : 0;
   const prep = prepLeft > 0;
   // 先画别人、最后画自己：自己的蛇永远在最上层，不会被别人盖住
   for (const sn of snakes.values()) {
     if (myPlayer > 0 && sn.id === myPlayer) continue;
-    drawOneSnake(ctx, sn, cell, now, target, prep, cssW, cssH);
+    drawOneSnake(ctx, sn, cell, now, target, prep, lite, cssW, cssH);
   }
   const me = myPlayer > 0 ? snakes.get(myPlayer) : null;
-  if (me) drawOneSnake(ctx, me, cell, now, target, prep, cssW, cssH);
+  if (me) drawOneSnake(ctx, me, cell, now, target, prep, lite, cssW, cssH);
   drawParticles(ctx, cell, now);
   if (prep) drawPrepBadge(ctx, cssW, cssH, prepLeft);
   const left = Math.max(0, matchLeftMs - (now - matchLeftAt));
@@ -1507,7 +1548,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    S = await import("/snake-core.js?v=20261207a");
+    S = await import("/snake-core.js?v=20261207b");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;
