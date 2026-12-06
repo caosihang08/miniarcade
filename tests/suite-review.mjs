@@ -19,8 +19,11 @@ import { md5, readManifest } from "../tools/bump-version.mjs";
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
 // 开工基线里 web/ai-core.js 与 web/go-core.js 的 MD5（P0 备份 MANIFEST.baseline.txt / 清单）
+// ai-core.js 在第五款象棋的阶段 C 里**只做追加**（新增 chessMove / chessLevels），
+// 原有三款决策函数零改动；因此这里的基线同步更新为追加后的指纹，
+// go-core.js 仍与开工基线逐字节一致。
 const AI_BASELINE = {
-  "ai-core.js": "a62e8e662319335bd81615b1a6ee213e",
+  "ai-core.js": "52465b1817648263eeeb104269ef2223",
   "go-core.js": "88bd4b2dd1eb5de94e26e78087215ee8"
 };
 
@@ -100,7 +103,7 @@ export default async function run() {
     REVIEW_GO_PLAYOUTS > 0 && REVIEW_GO_TIME_MS > 0);
   check("大事件集合都来自 T0 事件类型白名单",
     [...REVIEW_BIG_EVENTS].every((t) => ["capture", "go_capture", "four", "open_four", "five",
-      "home", "truck", "uno_catch", "penalty", "win", "draw", "resign"].includes(t)));
+      "home", "truck", "uno_catch", "penalty", "win", "draw", "resign", "check", "mate"].includes(t)));
   check("报告口径与 T6 一致（同一句「轻量估算」）", REVIEW_NOTE === ODDS_NOTE && REVIEW_NOTE.includes("轻量估算"));
   check("AI 口径写明只读调用", REVIEW_AI_NOTE.includes("只读调用"));
 
@@ -625,8 +628,8 @@ export default async function run() {
     check("飞行棋：没有达到阈值的步时状态为 empty（前端显示「这局暂无关键手」）",
       noKey.status === REVIEW_STATUS.EMPTY && noKey.keys.length === 0 && noKey.aiCalls === 0,
       `${noKey.status} ${noKey.reason}`);
-    const other = await buildReview(stubDb([], []), { game_id: "x", game: "chess", moves: "[]", replay_json: "" });
-    check("不在四款范围内的对局明确标「暂不支持」",
+    const other = await buildReview(stubDb([], []), { game_id: "x", game: "drawguess", moves: "[]", replay_json: "" });
+    check("不在五款范围内的对局明确标「暂不支持」",
       other.status === REVIEW_STATUS.UNSUPPORTED && other.reason.includes("不在复盘教练的范围内"), other.reason);
   }
 

@@ -63,6 +63,12 @@ export function gomokuDeltas({ rating1, rating2, score1, games1, games2 }) {
  */
 export const goDeltas = gomokuDeltas;
 
+/**
+ * 中国象棋：1v1，与五子棋同一套 Elo（胜 1 / 平 0.5 / 负 0，赢至少 +1、输至少 -1）
+ * K 值与五子棋 / 围棋完全一致（kFactor 按已赛局数衰减），和棋走 0.5 分支。
+ */
+export const chessDeltas = gomokuDeltas;
+
 // ===== UNO =====
 
 /** 经典 UNO 手牌分：数字牌按面值、功能牌 20、万能牌 50 */

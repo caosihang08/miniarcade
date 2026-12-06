@@ -62,6 +62,12 @@ export const LUDO_DP_EPS = 1e-9;              // 归家道值迭代收敛阈值
 export const LUDO_ITER_CAP = 20000;           // 状态转移总步数上限（实测约 3.7k，远小于上限）
 export const LUDO_LIGHT_TEMPERATURE = 250;    // 降级方法：按 progressOf 进度之和做 softmax
 
+// ---- 中国象棋：子力差 + 位置分 → sigmoid（红方视角）----
+export const CHESS_VALUES = { K: 10000, R: 1000, N: 450, C: 500, A: 200, B: 200, P: 100 };
+export const CHESS_K = 400;                   // sigmoid 的斜率：单车优势 ≈ 0.92，一兵优势 ≈ 0.56
+export const CHESS_TEMPO = 30;                // 轮到谁走谁占一点先手
+export const CHESS_ITER_CAP = 2000;           // 扫描格数上限（10×9 = 90，远小于上限）
+
 // ---- 方法名（写进 game_odds.method；降级方法以 _light 结尾）----
 export const METHODS = {
   gomoku: "gomoku_threat_sigmoid_v1",
@@ -71,10 +77,12 @@ export const METHODS = {
   uno: "uno_hand_logistic_v1",
   unoLight: "uno_hand_light_v1",
   ludo: "ludo_dp_expected_rolls_v1",
-  ludoLight: "ludo_progress_light_v1"
+  ludoLight: "ludo_progress_light_v1",
+  chess: "chess_material_sigmoid_v1",
+  chessLight: "chess_material_light_v1"
 };
 export const DEGRADED_METHODS = new Set([
-  METHODS.gomokuLight, METHODS.goLight, METHODS.unoLight, METHODS.ludoLight
+  METHODS.gomokuLight, METHODS.goLight, METHODS.unoLight, METHODS.ludoLight, METHODS.chessLight
 ]);
 
 export const ODDS_INSERT_SQL = `INSERT OR REPLACE INTO game_odds
@@ -374,11 +382,54 @@ export function ludoOdds(sides, light = false, counter = null) {
 }
 
 // ===================================================================
+// 中国象棋：子力差 + 位置分 → sigmoid（红方视角）
+// ===================================================================
+
+// 单枚棋子的分值：子力价值 + 位置分（light=true 时只有子力价值）
+export function chessPieceScore(piece, r, c, light = false) {
+  const type = String((piece && piece.type) || "").toUpperCase();
+  const base = CHESS_VALUES[type] || 0;
+  if (light || !base) return base;
+  let pos = 0;
+  if (type === "P") {
+    // 兵：推进越多越值钱，过河后陡增
+    const adv = piece.side === "b" ? r : 9 - r;
+    pos = adv >= 5 ? 40 + (adv - 5) * 30 : adv * 4;
+  } else if (type === "N" || type === "R" || type === "C") {
+    // 车 / 马 / 炮：越靠近中路越好
+    pos = (4 - Math.abs(c - 4)) * 8;
+  }
+  return base + pos;
+}
+
+// board：10×9，格子里是 null 或 { type, side }；turn："r" / "b"
+export function chessOdds(board, turn = "r", light = false, counter = null) {
+  let red = 0;
+  let black = 0;
+  for (let r = 0; r < 10; r++) {
+    const row = (board && board[r]) || [];
+    for (let c = 0; c < 9; c++) {
+      const p = row[c];
+      if (!p) continue;
+      if (counter) counter.tick(1);
+      const v = chessPieceScore(p, r, c, light);
+      if (p.side === "b") black += v;
+      else red += v;
+    }
+  }
+  let diff = red - black;
+  if (turn === "b") diff -= CHESS_TEMPO;
+  else diff += CHESS_TEMPO;
+  const p1 = clampProb(sigmoid(diff / CHESS_K));
+  return { 1: p1, 2: clampProb(1 - p1) };
+}
+
+// ===================================================================
 // 统一入口：计算 + 熔断降级
 // ===================================================================
 
 function seatsOf(game, snapshot) {
-  if (game === "gomoku" || game === "go") return [1, 2];
+  if (game === "gomoku" || game === "go" || game === "chess") return [1, 2];
   const list = Array.isArray(snapshot && snapshot.seats) ? snapshot.seats : [];
   return [...new Set(list.map((n) => Number(n)).filter((n) => Number.isFinite(n)))].sort((a, b) => a - b);
 }
@@ -403,6 +454,10 @@ function runMethod(game, snapshot, light, counter) {
   if (game === "ludo") {
     const probs = ludoOdds((snapshot && snapshot.sides) || [], light, counter);
     return { method: light ? METHODS.ludoLight : METHODS.ludo, probs };
+  }
+  if (game === "chess") {
+    const probs = chessOdds((snapshot && snapshot.board) || [], (snapshot && snapshot.turn) || "r", light, counter);
+    return { method: light ? METHODS.chessLight : METHODS.chess, probs };
   }
   return null;
 }
@@ -498,6 +553,7 @@ function defaultIterCap(game) {
   if (game === "go") return GO_ITER_CAP;
   if (game === "uno") return UNO_ITER_CAP;
   if (game === "ludo") return LUDO_ITER_CAP;
+  if (game === "chess") return CHESS_ITER_CAP;
   return 100000;
 }
 

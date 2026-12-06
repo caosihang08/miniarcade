@@ -3,6 +3,8 @@ import { GameRoom } from "./game-room.js";
 import { UnoRoom } from "./uno-room.js";
 import { LudoRoom } from "./ludo-room.js";
 import { GoRoom } from "./go-room.js";
+import { ChessRoom } from "./chess-room.js";
+import { DrawRoom } from "./draw-room.js";
 import { boardInfo } from "./ludo-rules.js";
 import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
@@ -22,12 +24,30 @@ import { json, parseJsonArray } from "./http.js";
 import { randomInt } from "./rng.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
-export { GameRoom, UnoRoom, LudoRoom, GoRoom };
+export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom };
 
-// 游戏名归一化：只允许四种，避免把任意字符串写进 D1 或当成 DO 名称
+// 游戏名归一化：只允许这几种，避免把任意字符串写进 D1 或当成 DO 名称
 function normalizeGame(param) {
   const g = String(param || "").toLowerCase();
-  return g === "uno" || g === "ludo" || g === "go" ? g : "gomoku";
+  return g === "uno" || g === "ludo" || g === "go" || g === "chess" || g === "drawguess" ? g : "gomoku";
+}
+
+// 你画我猜词库（web/draw-words.js）只被服务端 bundle import，绝不能当静态资源被下载：
+// 拿到全部词条等于猜词作弊。静态资源默认由边缘直接返回、根本不进本 Worker，
+// 所以 wrangler.jsonc 用 assets.run_worker_first 把这些路径先交给这里统一返回 404（见该文件注释）。
+function isWordListPath(pathname) {
+  let p = String(pathname || "");
+  // 反复解码（最多 3 次），拦掉 %64raw-words.js、%2564raw-words.js、draw-words%2Ejs 这类编码绕过
+  for (let i = 0; i < 3; i++) {
+    let next = p;
+    try { next = decodeURIComponent(p); } catch (e) { break; }
+    if (next === p) break;
+    p = next;
+  }
+  // 归一化：合并重复斜杠、去掉 "." 段，拦掉 //draw-words.js 与 /./draw-words.js 这类绕过写法
+  p = p.replace(/\/{2,}/g, "/").replace(/(^|\/)\.(?=\/|$)/g, "$1");
+  // 结尾允许 / ? #（%3F 之类编码进来的查询串也一并拦掉）
+  return /(^|\/)draw-words\.js([\/?#]|$)/i.test(p);
 }
 
 // 房间号：6 位数字，避免 4 位太少撞车
@@ -147,7 +167,7 @@ async function handleRequest(request, env) {
     const game = normalizeGame(url.searchParams.get("game"));
     // private=1 表示私密房间：不在首页列表出现，只能凭房间号或邀请链接进入
     const isPublic = url.searchParams.get("private") === "1" ? 0 : 1;
-    const maxPlayers = game === "uno" ? 12 : game === "ludo" ? 4 : 2;
+    const maxPlayers = game === "uno" ? 12 : game === "ludo" ? 4 : game === "drawguess" ? 6 : 2;
     // 人机不再在建房时指定：进房后由房主在座位面板给空位「＋电脑」。
     // 旧链接里的 ?bot= 参数会被忽略（不报错），rooms.bot_level 列保留但只写空串以兼容老库。
     for (let i = 0; i < 8; i++) {
@@ -297,8 +317,15 @@ async function handleRequest(request, env) {
     const stub = roomGame === "uno" ? env.UNO_ROOM.getByName(roomId)
       : roomGame === "ludo" ? env.LUDO_ROOM.getByName(roomId)
       : roomGame === "go" ? env.GO_ROOM.getByName(roomId)
+      : roomGame === "chess" ? env.CHESS_ROOM.getByName(roomId)
+      : roomGame === "drawguess" ? env.DRAW_ROOM.getByName(roomId)
       : env.GAME_ROOM.getByName(roomId);
     return stub.fetch(new Request(request, { headers }));
+  }
+
+  // 词库文件禁止任何 HTTP 访问（查询串 / 双斜杠 / 点号段等变体一并拦掉），其余资源照常交给静态资源
+  if (isWordListPath(pathname)) {
+    return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
   }
 
   // 其余交给静态资源（首页、游戏页等）

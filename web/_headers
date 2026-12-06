@@ -40,6 +40,12 @@
   Cache-Control: no-cache
 /challenge
   Cache-Control: no-cache
+/chess
+  Cache-Control: no-cache
+/chess-solo
+  Cache-Control: no-cache
+/draw
+  Cache-Control: no-cache
 
 # 音频与贴图：现在所有引用都带 ?v= 版本号（style.css 的 url()、sound.js 的路径），
 # 换图/换录音必须跑 node tools/bump-version.mjs，所以可以放心 immutable。
@@ -70,6 +76,18 @@
 /cheer.js
   Cache-Control: public, max-age=31536000, immutable
 /challenge.js
+  Cache-Control: public, max-age=31536000, immutable
+/chess-board.js
+  Cache-Control: public, max-age=31536000, immutable
+/chess-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/chess-solo.js
+  Cache-Control: public, max-age=31536000, immutable
+/chess.js
+  Cache-Control: public, max-age=31536000, immutable
+/draw-board.js
+  Cache-Control: public, max-age=31536000, immutable
+/draw.js
   Cache-Control: public, max-age=31536000, immutable
 /feed.js
   Cache-Control: public, max-age=31536000, immutable
@@ -122,9 +140,14 @@
 /uno.js
   Cache-Control: public, max-age=31536000, immutable
 
-# 例外：这两个文件还会被无版本号加载（new Worker("go-worker.js") / importScripts("go-core.js")），
-# 必须每次校验，否则改版后围棋人机会长期跑旧代码、与服务端规则不一致。
+# 例外：这几个文件还会被无版本号加载（new Worker("go-worker.js") / new Worker("chess-worker.js") /
+# importScripts("go-core.js")），必须每次校验，否则改版后人机会长期跑旧代码、与服务端规则不一致。
+# draw-words.js（你画我猜词库）只被服务端 bundle import，任何页面都不得引用它（前端绝不能拿到词库），同样每次校验。
 /go-core.js
   Cache-Control: no-cache
 /go-worker.js
+  Cache-Control: no-cache
+/chess-worker.js
+  Cache-Control: no-cache
+/draw-words.js
   Cache-Control: no-cache

@@ -74,6 +74,19 @@ async function playGoResign(A, B, size) {
   return { winnerCookie: res?.winner === 1 ? A.cookie : B.cookie, loserCookie: res?.winner === 1 ? B.cookie : A.cookie, res, sockets: [a, b] };
 }
 
+async function playChessResign(A, B) {
+  const created = await post("/api/room/new?game=chess&private=1", {}, { cookie: A.cookie });
+  const a = await connect(A.cookie, created.data.room);
+  await wait(250);
+  const b = await connect(B.cookie, created.data.room);
+  await wait(500);
+  // 黑方（2 号位）认输 → 红方（1 号位）获胜
+  send(b, { type: "resign" });
+  await wait(900);
+  const res = last(b, "result");
+  return { winnerCookie: res?.winner === 1 ? A.cookie : B.cookie, loserCookie: res?.winner === 1 ? B.cookie : A.cookie, res, sockets: [a, b] };
+}
+
 async function playUnoToEnd(A, B) {
   const roomRes = await post("/api/room/new?game=uno&private=1", {}, { cookie: A.cookie });
   const a = await connect(A.cookie, roomRes.data.room);
@@ -139,9 +152,9 @@ async function playLudoCaptures(A, B) {
 export default async function run() {
   console.log("\n[T2 周赛制 + 独立赛季榜]");
 
-  // ===== 1) 主题定义：4 个可轮换主题，每个对应一款游戏，全部用现有能力 =====
-  check("周主题共 4 个，每个对应一款不同的游戏",
-    SEASON_THEMES.length === 4 && new Set(SEASON_THEMES.map((t) => t.game)).size === 4,
+  // ===== 1) 主题定义：5 个可轮换主题，每个对应一款游戏，全部用现有能力 =====
+  check("周主题共 5 个，每个对应一款不同的游戏",
+    SEASON_THEMES.length === 5 && new Set(SEASON_THEMES.map((t) => t.game)).size === 5,
     SEASON_THEMES.map((t) => `${t.game}:${t.key}`).join(","));
   check("主题 key 唯一，且都有标题 / 描述 / 口径 / 单位 / 页面",
     new Set(SEASON_THEMES.map((t) => t.key)).size === SEASON_THEMES.length
@@ -152,6 +165,8 @@ export default async function run() {
   check("计分口径只有胜场与吃子数两种",
     SEASON_THEMES.every((t) => t.metric === "wins" || t.metric === "captures")
     && new Set(SEASON_THEMES.map((t) => t.metric)).size === 2);
+  check("中国象棋有周主题（胜场口径、无规则变体）",
+    SEASON_THEMES.some((t) => t.game === "chess" && t.metric === "wins" && t.variant === ""));
 
   // ===== 2) 服务端换周计算（北京时间周一 00:00）=====
   const mon = cst(2026, 11, 30);              // 2026-11-30 周一 00:00
@@ -478,6 +493,10 @@ export default async function run() {
       const r = await playUnoToEnd(A, B);
       winnerCookie = r.winnerCookie; loserCookie = r.loserCookie; sockets = r.sockets;
       check("UNO：对局能跑到终局", !!r.res && typeof r.res.winner === "number", JSON.stringify(r.res || {}).slice(0, 120));
+    } else if (theme.key === "chess_wins") {
+      const r = await playChessResign(A, B);
+      winnerCookie = r.winnerCookie; loserCookie = r.loserCookie; sockets = r.sockets;
+      check("中国象棋：认输后对手获胜（判定未变）", r.res?.winner === 1 && r.res?.reason === "resign", JSON.stringify(r.res));
     } else {
       const r = await playLudoCaptures(A, B);
       sockets = r.sockets;
@@ -517,7 +536,7 @@ export default async function run() {
         Number(winStats.wins) === 1 && Number(loseStats.losses) === 1
         && Number.isFinite(Number(winStats.rating)) && Number.isFinite(Number(loseStats.rating)),
         `${JSON.stringify(winStats)} / ${JSON.stringify(loseStats)}`);
-      if (gameKey === "gomoku" || gameKey === "go") {
+      if (gameKey === "gomoku" || gameKey === "go" || gameKey === "chess") {
         check("主积分零和（胜者加分 = 败者扣分）",
           (Number(winStats.rating) - 1000) === (1000 - Number(loseStats.rating)),
           `${winStats.rating} / ${loseStats.rating}`);

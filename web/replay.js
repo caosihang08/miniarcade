@@ -21,6 +21,15 @@ let goBoardApi = null;
 let goSize = 19;
 let goMoves = [];
 let goScore = null;
+// 中国象棋专用
+let chessBoardApi = null;
+let chessMoves = [];
+// 你画我猜专用：回合回放（按笔画事件流重演，不做 AI 评价）
+let drawBoard = null;
+let drawSteps = [];     // 每一步 = 一条笔画事件 { round, ev }
+let drawRounds = [];    // 每个回合的摘要 + 它在 drawSteps 里的起点
+let drawDrawn = 0;      // 当前回合已经重放到第几条
+let drawRoundNow = -1;  // 画板当前承载的回合号
 // T6：服务端胜率曲线（按 game_id 拉一次，折线只画一次，之后只移动竖线）
 let oddsCurve = null;
 // T3：AI 复盘报告（按 game_id 拉一次，面板只渲染一次，之后只切换当前步高亮）
@@ -436,6 +445,135 @@ function renderLudo() {
   el("ludoMeta").textContent = `${seats.length} 人局 · 第 ${step} / ${states.length - 1} 步 · ${ludoAction(events[step - 1])}`;
 }
 
+// ===== 中国象棋：按棋谱重放（走法合法性由 chess-core.js 复核，规则与实时对局同一份）=====
+function buildChessStates(replay) {
+  const Chess = window.MiniArcadeChess;
+  chessMoves = Array.isArray(replay.moves) ? replay.moves : [];
+  let board = Chess.fenToBoard(Chess.INIT_FEN);
+  let turn = Chess.RED;
+  const list = [{ board: clone(board), lastMove: null, turn, notation: "", inCheck: "" }];
+  for (const m of chessMoves) {
+    const from = m.from || { r: m[0], c: m[1] };
+    const to = m.to || { r: m[2], c: m[3] };
+    const move = Chess.findLegalMove(board, turn, from, to);
+    if (!move) break;
+    const next = Chess.applyMove(board, move);
+    const nextTurn = Chess.other(turn);
+    const note = m.notation || Chess.notation(board, move);
+    list.push({
+      board: clone(next),
+      lastMove: { from, to },
+      turn: nextTurn,
+      notation: note,
+      inCheck: Chess.inCheck(next, nextTurn) ? nextTurn : ""
+    });
+    board = next;
+    turn = nextTurn;
+  }
+  return list;
+}
+
+function chessAction(st) {
+  if (!st || !st.lastMove) return "开局 · 红方先行";
+  const who = st.turn === "b" ? "红方" : "黑方";   // 这一手走完轮到对方，所以走子方是另一方
+  return `${who} ${st.notation || ""}`;
+}
+
+function renderChess() {
+  const cur = states[step];
+  const root = el("chessReplayBoard");
+  if (!chessBoardApi) chessBoardApi = MiniArcadeChessBoard.mount(root);
+  chessBoardApi.render({
+    board: cur.board,
+    flipped: false,
+    lastMove: cur.lastMove,
+    selected: null,
+    targets: [],
+    inCheck: cur.inCheck || ""
+  });
+  el("chessMeta").textContent = step === 0
+    ? "开局 · 红方先行"
+    : `第 ${step} 手 · ${chessAction(cur)}${cur.inCheck ? " · 将军" : ""}`;
+}
+
+// ===== 你画我猜：回合回放（按笔画事件流重演，不做 AI 评价）=====
+function buildDrawStates(replay) {
+  drawSteps = [];
+  drawRounds = [];
+  const rounds = Array.isArray(replay.rounds) ? replay.rounds : [];
+  for (const r of rounds) {
+    const raw = Array.isArray(r.strokes) ? r.strokes : [];
+    // 兼容两种归档形状：事件列表，或「一个回合一个数组」的嵌套列表
+    const strokes = [];
+    for (const ev of raw) {
+      if (Array.isArray(ev)) { for (const inner of ev) strokes.push(inner); }
+      else strokes.push(ev);
+    }
+    const start = drawSteps.length;
+    for (const ev of strokes) drawSteps.push({ round: Number(r.round) || 0, ev });
+    drawRounds.push({
+      round: Number(r.round) || 0,
+      word: String(r.word || ""),
+      reason: String(r.reason || ""),
+      drawerSeat: Number(r.drawerSeat) || 0,
+      correctSeats: Array.isArray(r.correctSeats) ? r.correctSeats : [],
+      start,
+      count: strokes.length
+    });
+  }
+  // 第 0 步 = 空白画板；第 k 步 = 已经重放完前 k 条笔画事件
+  return [0].concat(drawSteps.map((_, i) => i + 1));
+}
+
+function drawRoundOf(step) {
+  if (step <= 0) return drawRounds[0] || null;
+  const cur = drawSteps[step - 1];
+  return drawRounds.find((r) => r.round === (cur ? cur.round : -1)) || drawRounds[0] || null;
+}
+
+function drawAction(step) {
+  const info = drawRoundOf(step);
+  if (!info) return "没有可回放的笔画";
+  const n = Math.max(0, step - info.start);
+  const who = nameOf(info.drawerSeat) || `${info.drawerSeat} 号位`;
+  const tail = info.reason === "timeout" ? "时间到"
+    : info.reason === "abort" ? "本回合作废"
+    : info.correctSeats.length ? `${nameOf(info.correctSeats[0]) || "有人"} 猜对` : "";
+  return `第 ${info.round + 1} 回合 · 画者 ${who} · 第 ${n} / ${info.count} 笔`
+    + (n > 0 || step > 0 ? ` · 答案「${info.word}」${tail ? " · " + tail : ""}` : "");
+}
+
+function renderDraw() {
+  const root = el("drawReplayBoard");
+  if (!drawBoard && window.MiniArcadeDrawBoard) {
+    drawBoard = MiniArcadeDrawBoard.create(root, { interactive: false });
+  }
+  if (!drawBoard) return;
+  drawBoard.resize();   // 尺寸没变时内部直接返回；变了就按已重放的事件重画
+  const info = drawRoundOf(step);
+  if (!info) {
+    drawBoard.reset();
+    drawDrawn = 0;
+    drawRoundNow = -1;
+  } else {
+    if (drawRoundNow !== info.round) {
+      drawBoard.reset();
+      drawDrawn = 0;
+      drawRoundNow = info.round;
+    }
+    const want = step <= 0 ? 0 : Math.max(0, Math.min(info.count, step - info.start));
+    if (want < drawDrawn) {
+      drawBoard.reset();
+      drawDrawn = 0;
+    }
+    for (let i = drawDrawn; i < want; i++) {
+      drawBoard.apply(drawSteps[info.start + i].ev);
+      drawDrawn = i + 1;
+    }
+  }
+  el("drawMeta").textContent = drawAction(step);
+}
+
 // ===== 时间轴 =====
 function stopPlay() {
   if (timer) { clearInterval(timer); timer = null; }
@@ -449,10 +587,14 @@ function renderStep() {
     ? actionLabel(events[step - 1])
     : gameType === "ludo" ? ludoAction(events[step - 1])
     : gameType === "go" ? goAction(goMoves[step - 1])
+    : gameType === "chess" ? chessAction(states[step])
+    : gameType === "drawguess" ? drawAction(step)
     : (step === 0 ? "开局" : `第 ${step} 手`);
   if (gameType === "uno") renderUno();
   else if (gameType === "ludo") renderLudo();
   else if (gameType === "go") renderGo();
+  else if (gameType === "chess") renderChess();
+  else if (gameType === "drawguess") renderDraw();
   else renderGomoku();
   if (oddsCurve) oddsCurve.setStep(step);
   if (reviewPanel) reviewPanel.setStep(step);
@@ -465,7 +607,15 @@ function setStep(next) {
 
 function playEventSound(i) {
   if (!window.MiniArcadeSound) return;
+  if (gameType === "drawguess") return;   // 回合回放只重演笔画，不出声
   if (gameType === "gomoku") { MiniArcadeSound.stone(i % 2 === 1 ? 1 : 2); return; }
+  if (gameType === "chess") {
+    // 象棋红先：奇数手是红方（1）、偶数手是黑方（2）
+    MiniArcadeSound.stone(i % 2 === 1 ? 1 : 2);
+    const st = states[i];
+    if (st && st.inCheck && MiniArcadeSound.take) MiniArcadeSound.take();
+    return;
+  }
   if (gameType === "go") {
     const mv = goMoves[i - 1];
     if (!mv) return;
@@ -511,7 +661,18 @@ function togglePlay() {
 
 function jumpTurn(dir) {
   stopPlay();
-  if (gameType === "gomoku" || gameType === "go") { setStep(step + dir); return; }
+  if (gameType === "gomoku" || gameType === "go" || gameType === "chess") { setStep(step + dir); return; }
+  if (gameType === "drawguess") {
+    // 你画我猜：一个回合 = 一位画者的整段笔画；跳到上一 / 下一回合的第一笔
+    if (dir > 0) {
+      const next = drawRounds.find((r) => r.start + 1 > step);
+      setStep(next ? next.start + 1 : states.length - 1);
+    } else {
+      const prev = [...drawRounds].reverse().find((r) => r.start + 1 < step);
+      setStep(prev ? prev.start + 1 : 0);
+    }
+    return;
+  }
   if (gameType === "ludo") {
     // 飞行棋没有 play 事件：一个回合 = 同一个座位连续行动，跳到换手的那一步
     let i = step + dir;
@@ -569,7 +730,12 @@ async function boot() {
   if (res.status === 401) { showError("请先登录后再看回放"); return; }
   if (!res.ok) { showError("对局不存在，或你不是这局的参与者"); return; }
   const data = await res.json();
-  gameType = data.game === "uno" ? "uno" : data.game === "ludo" ? "ludo" : data.game === "go" ? "go" : "gomoku";
+  gameType = data.game === "uno" ? "uno"
+    : data.game === "ludo" ? "ludo"
+    : data.game === "go" ? "go"
+    : data.game === "chess" ? "chess"
+    : data.game === "drawguess" ? "drawguess"
+    : "gomoku";
   el("replayLoading").classList.add("hidden");
 
   if (gameType === "ludo") {
@@ -603,6 +769,24 @@ async function boot() {
     states = buildGoStates({ size: replay.size || 19, handicap: replay.handicap || 0, moves });
     el("goReplay").classList.remove("hidden");
     el("replaySub").textContent = `围棋 · ${data.black_name || "黑方"} 对 ${data.white_name || "白方"} · ${fmtTime(data.played_at)}`;
+  } else if (gameType === "chess") {
+    const replay = data.replay || {};
+    const moves = Array.isArray(replay.moves) && replay.moves.length
+      ? replay.moves
+      : (Array.isArray(data.moves) ? data.moves : []);
+    if (!moves.length) { showError("这局没有可回放的棋谱"); return; }
+    states = buildChessStates({ moves });
+    el("chessReplay").classList.remove("hidden");
+    el("replaySub").textContent = `中国象棋 · ${data.black_name || "红方"} 对 ${data.white_name || "黑方"} · ${fmtTime(data.played_at)}`;
+  } else if (gameType === "drawguess") {
+    const replay = data.replay || {};
+    const rounds = Array.isArray(replay.rounds) ? replay.rounds : [];
+    if (!rounds.length) { showError("这局没有可回放的笔画记录"); return; }
+    seats = (Array.isArray(data.scoreboard) ? data.scoreboard : [])
+      .map((r) => ({ seat: Number(r.seat) || 0, name: String(r.name || "") }));
+    states = buildDrawStates(replay);
+    el("drawReplay").classList.remove("hidden");
+    el("replaySub").textContent = `你画我猜 · 回合回放 · ${rounds.length} 个回合 · ${fmtTime(data.played_at)}`;
   } else {
     const moves = Array.isArray(data.moves) ? data.moves : [];
     if (!moves.length) { showError("这局没有可回放的落子记录"); return; }
@@ -612,21 +796,25 @@ async function boot() {
   }
 
   el("replayTimeline").classList.remove("hidden");
-  // T6：按 game_id 拉服务端胜率曲线；拉不到（老对局 / 无权限）就整块隐藏，不报错
-  try {
-    const res = await fetch("/api/odds?game_id=" + encodeURIComponent(gameId), { cache: "no-store" });
-    if (res.ok) {
-      const odds = await res.json();
-      if (window.MiniArcadeOdds) {
-        if (gameType === "gomoku" || gameType === "go") MiniArcadeOdds.setLabels({ 1: "黑", 2: "白" });
-        oddsCurve = MiniArcadeOdds.mountCurve(el("oddsCurve"), odds.rows || []);
+  // 你画我猜不做胜率曲线，也不做 AI 评价（回合回放只重演笔画事件流）
+  if (gameType !== "drawguess") {
+    // T6：按 game_id 拉服务端胜率曲线；拉不到（老对局 / 无权限）就整块隐藏，不报错
+    try {
+      const res = await fetch("/api/odds?game_id=" + encodeURIComponent(gameId), { cache: "no-store" });
+      if (res.ok) {
+        const odds = await res.json();
+        if (window.MiniArcadeOdds) {
+          if (gameType === "gomoku" || gameType === "go") MiniArcadeOdds.setLabels({ 1: "黑", 2: "白" });
+          else if (gameType === "chess") MiniArcadeOdds.setLabels({ 1: "红", 2: "黑" });
+          oddsCurve = MiniArcadeOdds.mountCurve(el("oddsCurve"), odds.rows || []);
+        }
       }
-    }
-  } catch (e) { /* 曲线只是辅助信息，拉不到不影响回放 */ }
+    } catch (e) { /* 曲线只是辅助信息，拉不到不影响回放 */ }
+  }
   bindTimeline();
   setStep(states.length - 1); // 默认停在终局，像看录像一样可以往回拖
   // T3：复盘报告放在最后拉（不 await，不阻塞回放）；拉不到就整块隐藏，不报错
-  loadReview();
+  if (gameType !== "drawguess") loadReview();
 }
 
 // T3：按 game_id 拉一页复盘报告。面板只渲染一次，点关键手跳到那一步。

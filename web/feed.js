@@ -18,6 +18,11 @@
     resign: '<path d="M5 21V4M5 4h9l-1.5 3L14 10H5"/><path d="M15 15l6 6M21 15l-6 6"/>',
     timeout: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     four: '<path d="M5 19V6M9 19V6M13 19V6M17 19V6"/><path d="M3 10h18"/>',
+    check: '<path d="M12 3 4 7v6c0 4 3.4 6.8 8 8 4.6-1.2 8-4 8-8V7z"/><path d="M12 8v5M12 16v.5"/>',
+    mate: '<path d="M4 18h16"/><path d="M6 18V9l3 3 3-6 3 6 3-3v9"/><circle cx="12" cy="4" r="1.2"/>',
+    round_start: '<path d="M4 20h16"/><path d="M6 16c1.5-4 3-6 4.5-6S13 12 14 12s2-1 2.5-3"/><path d="M17 4l3 3-3 3"/>',
+    guessed: '<path d="M4 12.5l5 5L20 6.5"/>',
+    round_end: '<path d="M5 4h14v11H5z"/><path d="M8 20h8M12 15v5"/><path d="M9 9.5l2 2 4-4"/>',
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.5"/>'
   };
 
@@ -36,6 +41,11 @@
     resign: { tone: "red", label: "认输" },
     timeout: { tone: "red", label: "超时" },
     four: { tone: "blue", label: "连四" },
+    check: { tone: "red", label: "将军" },
+    mate: { tone: "gold", label: "将死" },
+    round_start: { tone: "blue", label: "新回合" },
+    guessed: { tone: "gold", label: "猜对" },
+    round_end: { tone: "violet", label: "揭晓" },
     info: { tone: "gray", label: "" }
   };
 

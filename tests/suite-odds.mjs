@@ -6,13 +6,15 @@ import {
 } from "./lib.mjs";
 import {
   computeOdds, gomokuOdds, gomokuThreatScore, goOdds, unoOdds, unoExpectedRounds,
-  ludoOdds, ludoExpectedRolls, hashSnapshot, clearOddsCache, getOddsStats,
+  ludoOdds, ludoExpectedRolls, chessOdds, chessPieceScore, hashSnapshot, clearOddsCache, getOddsStats,
   ODDS_INSERT_SQL, ODDS_NOTE, METHODS, DEGRADED_METHODS,
   CIRCUIT_MS, CIRCUIT_CONSECUTIVE_ALERT, CACHE_LIMIT, MAX_ODDS_ROWS,
   GOMOKU_WEIGHTS, GOMOKU_SCALE, GOMOKU_BIAS, GOMOKU_LIGHT_STONE,
   GO_K, UNO_BASE_PLAYS, UNO_KEY_PLAY_BONUS, UNO_HAND_EPS, UNO_TEMPERATURE,
-  LUDO_TEMPERATURE, LUDO_DIE, LUDO_DIE_PROB, LUDO_DP_ITER_CAP, LUDO_ITER_CAP
+  LUDO_TEMPERATURE, LUDO_DIE, LUDO_DIE_PROB, LUDO_DP_ITER_CAP, LUDO_ITER_CAP,
+  CHESS_K, CHESS_VALUES, CHESS_TEMPO, CHESS_ITER_CAP
 } from "../worker/odds.js";
+import { INIT_FEN, fenToBoard } from "../worker/chess-rules.js";
 
 const SIZE = 15;
 const blank = () => Array.from({ length: SIZE }, () => new Array(SIZE).fill(0));
@@ -102,6 +104,14 @@ export default async function run() {
     && LUDO_DP_ITER_CAP > 0 && LUDO_ITER_CAP > 0);
   check("报告口径写明「轻量估算，不是真实胜率真值」",
     ODDS_NOTE.includes("轻量估算") && ODDS_NOTE.includes("不是真实胜率真值"), ODDS_NOTE);
+  check("象棋参数齐全（子力价值 + sigmoid 斜率 + 先手补偿 + 迭代上限）",
+    CHESS_VALUES.K === 10000 && CHESS_VALUES.R === 1000 && CHESS_VALUES.N === 450
+    && CHESS_VALUES.C === 500 && CHESS_VALUES.A === 200 && CHESS_VALUES.B === 200
+    && CHESS_VALUES.P === 100 && CHESS_K > 0 && CHESS_TEMPO > 0 && CHESS_ITER_CAP > 0,
+    JSON.stringify(CHESS_VALUES));
+  check("象棋方法名已登记（正算 + 降级）",
+    METHODS.chess === "chess_material_sigmoid_v1" && METHODS.chessLight === "chess_material_light_v1"
+    && DEGRADED_METHODS.has(METHODS.chessLight) && !DEGRADED_METHODS.has(METHODS.chess));
 
   // ===== 2) 五子棋：连子威胁 → sigmoid，相对正确性 =====
   {
@@ -194,7 +204,33 @@ export default async function run() {
       Math.abs(four[1] + four[2] + four[3] + four[4] - 1) < 1e-9, JSON.stringify(four));
   }
 
-  // ===== 6) 确定性：同一局面两次计算结果一致（逐位相同） =====
+  // ===== 5b) 中国象棋：子力差 + 位置分 → sigmoid =====
+  {
+    const init = fenToBoard(INIT_FEN);
+    const p0 = chessOdds(init, "r");
+    check("象棋：初始局面双方接近均势（先手略占优）",
+      p0[1] > 0.5 && p0[1] < 0.56 && Math.abs(p0[1] + p0[2] - 1) < 1e-12,
+      `红=${p0[1].toFixed(4)} 黑=${p0[2].toFixed(4)}`);
+    // 少一个车：黑方少一车 → 红方胜率显著升高
+    const noRook = init.map((row) => row.slice());
+    noRook[0][0] = null;                       // 去掉黑方 (0,0) 的车
+    const pRook = chessOdds(noRook, "r");
+    check("象棋：多一个车的一方胜率显著更高（≥ 0.8）",
+      pRook[1] > 0.8 && pRook[1] > p0[1], `红=${pRook[1].toFixed(4)}`);
+    // 少一个兵：差距明显小于少一个车
+    const noPawn = init.map((row) => row.slice());
+    noPawn[3][0] = null;                       // 去掉黑方 (3,0) 的卒
+    const pPawn = chessOdds(noPawn, "r");
+    check("象棋：一兵的差距明显小于一车",
+      pPawn[1] > p0[1] && pPawn[1] - p0[1] < pRook[1] - p0[1],
+      `兵=${pPawn[1].toFixed(4)} 车=${pRook[1].toFixed(4)}`);
+    check("象棋：位置分只影响非降级方法（light 只算子力）",
+      chessPieceScore({ type: "P", side: "r" }, 3, 4, false) > chessPieceScore({ type: "P", side: "r" }, 6, 4, false)
+      && chessPieceScore({ type: "P", side: "r" }, 3, 4, true) === chessPieceScore({ type: "P", side: "r" }, 6, 4, true));
+    check("象棋：轮到谁走谁占一点先手",
+      chessOdds(init, "r")[1] > chessOdds(init, "b")[1]);
+    check("象棋：双方胜率之和为 1", Math.abs(pRook[1] + pRook[2] - 1) < 1e-12);
+  }
   {
     clearOddsCache();
     const gomokuSnap = { board: blank(), size: SIZE, seats: [1, 2] };
@@ -213,7 +249,8 @@ export default async function run() {
         { seat: 2, faction: 1, pieces: [{ z: "track", i: 30 }, { z: "base", i: 1 }, { z: "base", i: 2 }, { z: "base", i: 3 }] }
       ]
     };
-    const snaps = [["gomoku", gomokuSnap], ["go", goSnap], ["uno", unoSnap], ["ludo", ludoSnap]];
+    const chessSnap = { board: fenToBoard(INIT_FEN), turn: "r", seats: [1, 2] };
+    const snaps = [["gomoku", gomokuSnap], ["go", goSnap], ["uno", unoSnap], ["ludo", ludoSnap], ["chess", chessSnap]];
     let allSame = true;
     for (const [game, snap] of snaps) {
       const a = computeOdds(game, snap);
@@ -225,7 +262,7 @@ export default async function run() {
       check(`同一局面两次计算结果一致（${game}）`, same,
         a ? `${a.method} ${JSON.stringify(a.seats)}` : "null");
     }
-    check("四款游戏的确定性断言全部通过", allSame);
+    check("五款游戏的确定性断言全部通过", allSame);
 
     // 局面哈希：同一局面同哈希，不同局面不同哈希
     const h1 = await hashSnapshot("gomoku", gomokuSnap);
@@ -264,6 +301,14 @@ export default async function run() {
     const ok = computeOdds("gomoku", snap);
     check("正常计算后连续降级计数清零",
       ok.degraded === false && ok.method === METHODS.gomoku && getOddsStats().consecutive === 0);
+    // 象棋：迭代上限同样触发降级方法
+    const chessSnap = { board: fenToBoard(INIT_FEN), turn: "r", seats: [1, 2] };
+    const chessCapped = computeOdds("chess", chessSnap, { iterCap: 5 });
+    check("象棋：触发迭代上限 → 降级为 chess_material_light_v1",
+      chessCapped.degraded === true && chessCapped.method === METHODS.chessLight
+      && DEGRADED_METHODS.has(chessCapped.method) && chessCapped.seats.length === 2,
+      `${chessCapped.method} / ${chessCapped.reason}`);
+    computeOdds("chess", chessSnap);
   }
 
   // ===== 8) 时序表：用 migrate-v15.sql 的真实 DDL + 模块的真实 SQL =====
@@ -536,7 +581,8 @@ export default async function run() {
       ["gomoku", { board: gomokuBoard, size: SIZE, seats: [1, 2] }],
       ["go", { board: goBoard, size: N, komi: 7.5, seats: [1, 2] }],
       ["uno", { hands, seats: [1, 2, 3, 4] }],
-      ["ludo", { sides, seats: [1, 2, 3, 4] }]
+      ["ludo", { sides, seats: [1, 2, 3, 4] }],
+      ["chess", { board: fenToBoard(INIT_FEN), turn: "r", seats: [1, 2] }]
     ];
     const all = [];
     let degraded = 0;
@@ -555,7 +601,7 @@ export default async function run() {
     }
     all.sort((x, y) => x - y);
     const p95All = all[Math.floor(all.length * 0.95) - 1];
-    check("四款合计：单步计算 P95 < 50ms 且没有触发降级",
+    check("五款合计：单步计算 P95 < 50ms 且没有触发降级",
       p95All < CIRCUIT_MS && degraded === 0,
       `p95=${p95All.toFixed(3)}ms 降级=${degraded}`);
   }

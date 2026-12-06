@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 对局回放</title>
-  <link rel="stylesheet" href="style.css?v=20261205u">
-  <script src="a11y.js?v=20261205u"></script>
-  <script src="prefs.js?v=20261205u"></script>
-  <script src="settings.js?v=20261205u"></script>
+  <link rel="stylesheet" href="style.css?v=20261206f">
+  <script src="a11y.js?v=20261206f"></script>
+  <script src="prefs.js?v=20261206f"></script>
+  <script src="settings.js?v=20261206f"></script>
 </head>
 <body>
   <div class="app replay-app">
@@ -67,6 +67,22 @@
       <div id="goReplayScore" class="go-score hidden"></div>
     </section>
 
+    <section id="chessReplay" class="chess-replay hidden">
+      <p id="chessMeta" class="replay-meta"></p>
+      <div class="chess-board-wrap">
+        <div id="chessReplayBoard" class="chess-board"></div>
+      </div>
+    </section>
+
+    <!-- 你画我猜：回合回放（按笔画事件流重演，不做 AI 评价） -->
+    <section id="drawReplay" class="draw-replay hidden">
+      <p class="replay-note">回合回放：按服务端归档的笔画事件流重演，不做 AI 评价。</p>
+      <p id="drawMeta" class="replay-meta"></p>
+      <div class="draw-board-wrap">
+        <canvas id="drawReplayBoard" class="draw-board" width="800" height="600" aria-label="回合回放画板"></canvas>
+      </div>
+    </section>
+
     <section id="oddsCurve" class="odds-curve hidden"></section>
 
     <section id="reviewPanel" class="review-panel hidden"></section>
@@ -95,18 +111,22 @@
     </section>
   </div>
 
-  <script src="guide-data.js?v=20261205u"></script>
-  <script src="guide.js?v=20261205u"></script>
-  <script src="nav.js?v=20261205u"></script>
-  <script src="sound-synth.js?v=20261205u"></script>
-  <script src="sound-files.js?v=20261205u"></script>
-  <script src="sound.js?v=20261205u"></script>
-  <script src="room-ui.js?v=20261205u"></script>
-  <script src="ludo-board.js?v=20261205u"></script>
-  <script src="go-core.js?v=20261205u"></script>
-  <script src="go-board.js?v=20261205u"></script>
-  <script src="odds.js?v=20261205u"></script>
-  <script src="review.js?v=20261205u"></script>
-  <script src="replay.js?v=20261205u"></script>
+  <script src="guide-data.js?v=20261206f"></script>
+  <script src="guide.js?v=20261206f"></script>
+  <script src="nav.js?v=20261206f"></script>
+  <script src="sound-synth.js?v=20261206f"></script>
+  <script src="sound-files.js?v=20261206f"></script>
+  <script src="sound.js?v=20261206f"></script>
+  <script src="room-ui.js?v=20261206f"></script>
+  <script src="ludo-board.js?v=20261206f"></script>
+  <script src="ai-core.js?v=20261206f"></script>
+  <script src="go-core.js?v=20261206f"></script>
+  <script src="go-board.js?v=20261206f"></script>
+  <script src="chess-core.js?v=20261206f"></script>
+  <script src="chess-board.js?v=20261206f"></script>
+  <script src="draw-board.js?v=20261206f"></script>
+  <script src="odds.js?v=20261206f"></script>
+  <script src="review.js?v=20261206f"></script>
+  <script src="replay.js?v=20261206f"></script>
 </body>
 </html>

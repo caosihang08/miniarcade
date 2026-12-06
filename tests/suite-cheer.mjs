@@ -73,18 +73,28 @@ export default async function run() {
     CHEER_MIN_INTERVAL_MS === 1000 && CHEER_MAX_PER_MIN === 10
     && SAY_MIN_INTERVAL_MS === 1500 && SAY_MAX_PER_MIN === 12
     && (CHEER_MIN_INTERVAL_MS !== SAY_MIN_INTERVAL_MS || CHEER_MAX_PER_MIN !== SAY_MAX_PER_MIN));
-  check("大事件触发按游戏分流：五子棋五连 / 围棋提子 / UNO +4 / 飞行棋吃子与进地道",
+  check("大事件触发按游戏分流：五子棋五连 / 围棋提子 / UNO +4 / 飞行棋吃子与进地道 / 象棋吃子将军将死 / 画猜猜对",
     !!cheerPromptFor("gomoku", "five") && !!cheerPromptFor("go", "go_capture")
     && !!cheerPromptFor("uno", "four") && !!cheerPromptFor("ludo", "capture")
-    && !!cheerPromptFor("ludo", "home"),
+    && !!cheerPromptFor("ludo", "home")
+    && !!cheerPromptFor("chess", "capture") && !!cheerPromptFor("chess", "check")
+    && !!cheerPromptFor("chess", "mate")
+    && !!cheerPromptFor("drawguess", "guessed"),
     JSON.stringify(CHEER_TRIGGERS));
-  check("五子棋的冲四（four）不会误触发 UNO 的 +4 应援",
+  check("五子棋的冲四（four）不会误触发 UNO 的 +4 应援；画猜的 guessed 不会串到别的游戏",
     cheerPromptFor("gomoku", "four") === null && cheerPromptFor("gomoku", "open_four") === null
-    && cheerPromptFor("uno", "five") === null && cheerPromptFor("go", "capture") === null);
+    && cheerPromptFor("uno", "five") === null && cheerPromptFor("go", "capture") === null
+    && cheerPromptFor("gomoku", "check") === null && cheerPromptFor("ludo", "check") === null
+    && cheerPromptFor("ludo", "guessed") === null && cheerPromptFor("chess", "guessed") === null
+    && cheerPromptFor("gomoku", "guessed") === null);
+  check("画猜只有「有人猜对」触发应援（回合开始 / 回合结束不触发）",
+    cheerPromptFor("drawguess", "round_start") === null && cheerPromptFor("drawguess", "round_end") === null);
   check("每个触发事件都给出 4 个预设应援语",
     Object.keys(CHEER_POOLS).every((k) => (CHEER_POOLS[k] || []).length === 4
       && cheerPromptFor(
-        k === "four" ? "uno" : k === "five" ? "gomoku" : k === "go_capture" ? "go" : "ludo", k
+        k === "four" ? "uno" : k === "five" ? "gomoku" : k === "go_capture" ? "go"
+          : k === "guessed" ? "drawguess"
+            : (k === "check" || k === "mate") ? "chess" : "ludo", k
       )?.options.length === 4));
   check("快捷语选项接口带上应援配置（前端只读，不产生内容）",
     chatOptions().cheer.texts.length === 8 && chatOptions().cheer.minIntervalMs === CHEER_MIN_INTERVAL_MS);

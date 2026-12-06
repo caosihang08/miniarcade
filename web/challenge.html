@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 挑战书</title>
-  <link rel="stylesheet" href="style.css?v=20261205u">
-  <script src="a11y.js?v=20261205u"></script>
-  <script src="prefs.js?v=20261205u"></script>
-  <script src="settings.js?v=20261205u"></script>
+  <link rel="stylesheet" href="style.css?v=20261206f">
+  <script src="a11y.js?v=20261206f"></script>
+  <script src="prefs.js?v=20261206f"></script>
+  <script src="settings.js?v=20261206f"></script>
 </head>
 <body>
   <div class="app challenge-app">
@@ -21,9 +21,14 @@
     <section class="challenge-create">
       <div class="section-head">
         <h2 class="section-title">发起挑战书</h2>
-        <span class="section-hint">目前只支持五子棋</span>
+        <span class="section-hint">五子棋 / 中国象棋</span>
       </div>
       <div class="challenge-create-row">
+        <label class="challenge-label" for="challengeGame">游戏</label>
+        <select id="challengeGame" class="challenge-input">
+          <option value="gomoku" selected>五子棋</option>
+          <option value="chess">中国象棋</option>
+        </select>
         <label class="challenge-label" for="challengeUid">对手 UID</label>
         <input id="challengeUid" class="challenge-input" type="text" inputmode="numeric"
                autocomplete="off" placeholder="对方主页里的 8 位数字">
@@ -46,6 +51,7 @@
         <p id="challengeMeta" class="challenge-meta"></p>
         <div class="board-wrap">
           <div id="challengeBoard" class="board challenge-board"></div>
+          <div id="challengeChessBoard" class="chess-board hidden"></div>
         </div>
         <div class="challenge-actions">
           <button id="challengeResign" class="btn btn-ghost btn-small" type="button" disabled>认输</button>
@@ -55,12 +61,15 @@
     </section>
   </div>
 
-  <script src="guide-data.js?v=20261205u"></script>
-  <script src="guide.js?v=20261205u"></script>
-  <script src="nav.js?v=20261205u"></script>
-  <script src="sound-synth.js?v=20261205u"></script>
-  <script src="sound-files.js?v=20261205u"></script>
-  <script src="sound.js?v=20261205u"></script>
-  <script src="challenge.js?v=20261205u"></script>
+  <script src="guide-data.js?v=20261206f"></script>
+  <script src="guide.js?v=20261206f"></script>
+  <script src="nav.js?v=20261206f"></script>
+  <script src="sound-synth.js?v=20261206f"></script>
+  <script src="sound-files.js?v=20261206f"></script>
+  <script src="sound.js?v=20261206f"></script>
+  <script src="ai-core.js?v=20261206f"></script>
+  <script src="chess-core.js?v=20261206f"></script>
+  <script src="chess-board.js?v=20261206f"></script>
+  <script src="challenge.js?v=20261206f"></script>
 </body>
 </html>

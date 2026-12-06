@@ -1,4 +1,4 @@
-// 房间基础设施：三个 Durable Object（五子棋 / UNO / 老北京飞行棋）共用。
+// 房间基础设施：全部游戏房间的 Durable Object 共用（具体清单见 wrangler.jsonc 的 durable_objects.bindings）。
 //
 // 为什么要抽出来：座位、房主、回收、在局标记、快捷发言这些逻辑原本在三个文件里各写了一份，
 // 历史上多次出现"改一处漏一处"（例如 alarm 忘了清过期座位、markLive 忘了过滤电脑）。

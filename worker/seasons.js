@@ -23,7 +23,7 @@ export const CST_OFFSET_MS = 8 * 60 * 60 * 1000;
 // 轮换纪元：2024-01-01（周一）00:00 北京时间。weekIndex = 距这个周一的整周数。
 export const ROTATION_EPOCH_MS = Date.UTC(2024, 0, 1) - CST_OFFSET_MS;
 
-// ===== 4 个可轮换周主题：每个对应一款游戏，全部用现有能力实现 =====
+// ===== 5 个可轮换周主题：每个对应一款游戏，全部用现有能力实现 =====
 // variant 为空串表示"没有规则变体，只有指定游戏 + 指定目标"。
 export const SEASON_THEMES = [
   {
@@ -69,11 +69,22 @@ export const SEASON_THEMES = [
     rule: "按服务端判定的吃子次数计分；进地道、掷 6 不计分",
     unit: "次",
     page: "ludo.html"
+  },
+  {
+    key: "chess_wins",
+    game: "chess",
+    variant: "",
+    metric: "wins",
+    title: "中国象棋 · 本周胜场",
+    desc: "本周在联机中国象棋里赢下的每一局记 1 分",
+    rule: "任意对手都算（含电脑）；和棋与认输局不计分",
+    unit: "胜",
+    page: "chess.html"
   }
 ];
 
 const THEME_BY_KEY = new Map(SEASON_THEMES.map((t) => [t.key, t]));
-const GAME_LABEL = { gomoku: "五子棋", go: "围棋", uno: "UNO", ludo: "老北京飞行棋" };
+const GAME_LABEL = { gomoku: "五子棋", go: "围棋", uno: "UNO", ludo: "老北京飞行棋", chess: "中国象棋" };
 const METRIC_LABEL = { wins: "胜场", captures: "吃子数" };
 
 const MAX_BOARD_ROWS = 50;      // 周榜最多返回多少行
@@ -267,7 +278,8 @@ function themeFromRow(row) {
   if (!base.unit) base.unit = base.metric === "captures" ? "次" : "胜";
   if (!base.page) {
     base.page = base.game === "uno" ? "uno.html" : base.game === "ludo" ? "ludo.html"
-      : base.game === "go" ? "go-online.html" : "multiplayer.html";
+      : base.game === "go" ? "go-online.html" : base.game === "chess" ? "chess.html"
+      : "multiplayer.html";
   }
   return base;
 }

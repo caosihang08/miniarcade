@@ -105,6 +105,9 @@ async function main() {
     "suite-uno.mjs",
     "suite-ludo.mjs",
     "suite-go.mjs",
+    "suite-chess.mjs",  // 第五款中国象棋：规则单测 + 阶段 A 房间底座
+    "suite-draw-rules.mjs",  // 第六款你画我猜：词库与规则单测 + 阶段 A 房间底座
+    "suite-draw.mjs",  // 第六款你画我猜：阶段 E 前端 + 阶段 F 端到端（真实 WS 全链路 / 越权 / 超时 / 回放）
     "suite-events.mjs",  // T0 服务端事件底座：白名单 / 幂等 / 查询 API / 四款游戏埋点
     "suite-achievements.mjs",  // T1 全站成就系统：定义 / 幂等 / 查询 API / 真实对局触发 / 主积分不变
     "suite-odds.mjs",  // T6 服务端实时胜率引擎：算法 / 确定性 / 熔断 / 时序表 / 四款真实对局 / 实时性 / 性能

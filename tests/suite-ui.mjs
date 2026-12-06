@@ -35,6 +35,9 @@ export default async function run() {
     "go-online.html": { guide: true, script: "go-online.js" },
     "uno.html": { guide: true, script: "uno.js" },
     "ludo.html": { guide: true, script: "ludo.js" },
+    "chess.html": { guide: true, script: "chess.js" },
+    "chess-solo.html": { guide: true, script: "chess-solo.js" },
+    "draw.html": { guide: true, script: "draw.js" },
     "profile.html": { guide: true, script: "profile.js" },
     "replay.html": { guide: true, script: "replay.js" },
     "auth.html": { guide: true, script: "auth.js" }
@@ -126,7 +129,7 @@ export default async function run() {
     required.filter((x) => !x[1]).map((x) => x[0]).join("；"));
 
   // 5) 每个页面都有统一的图标导航（左上角菜单 + 指南/设置/个人主页图标）
-  const navPages = ["index.html", "gomoku.html", "multiplayer.html", "go.html", "go-online.html", "uno.html", "ludo.html", "profile.html", "replay.html", "auth.html"];
+  const navPages = ["index.html", "gomoku.html", "multiplayer.html", "go.html", "go-online.html", "uno.html", "ludo.html", "chess.html", "chess-solo.html", "draw.html", "profile.html", "replay.html", "auth.html"];
   const missingNav = navPages.filter((f) => {
     const src = read(path.join("web", f));
     return !src.includes('class="top-nav"') || !src.includes("nav.js");
@@ -191,7 +194,7 @@ export default async function run() {
     schema.includes("user_prefs") && !/CREATE TABLE IF NOT EXISTS players/.test(schema));
 
   // 11) 音效只保留一份实现；设置里的「音效自检」在任何页面都能用
-  const audioPages = ["index.html", "gomoku.html", "multiplayer.html", "go.html", "go-online.html", "uno.html", "ludo.html", "profile.html", "replay.html", "auth.html"];
+  const audioPages = ["index.html", "gomoku.html", "multiplayer.html", "go.html", "go-online.html", "uno.html", "ludo.html", "chess.html", "chess-solo.html", "draw.html", "profile.html", "replay.html", "auth.html"];
   check("所有页面都加载了 sound.js（自检处处可用）",
     audioPages.every((f) => read(path.join("web", f)).includes("sound.js")), audioPages.join(","));
   const soundFiles = ["sound.js", "sound-synth.js", "sound-files.js"];
@@ -272,7 +275,7 @@ export default async function run() {
   check("设置面板提供音效自检", settingsSrc.includes("播放测试音") && settingsSrc.includes("MiniArcadeSound.test()"));
 
   // 12) 座位 / 看牌 / 回放的结构接入
-  const seatPages = ["multiplayer.html", "go-online.html", "uno.html", "replay.html"];
+  const seatPages = ["multiplayer.html", "go-online.html", "uno.html", "chess.html", "draw.html", "replay.html"];
   check("房间与回放页加载 room-ui.js",
     seatPages.every((f) => read(path.join("web", f)).includes("room-ui.js")), seatPages.join(","));
   check("数据库包含完整回放字段", schema.includes("replay_json"));
@@ -330,18 +333,18 @@ export default async function run() {
     && read("web/_headers").includes("/img/*"));
   // 14) 人机对战入口与共享 AI 内核
   const aiSrc = read("web/ai-core.js");
-  const lobbyPages = ["multiplayer.html", "uno.html", "ludo.html"];
+  const lobbyPages = ["multiplayer.html", "uno.html", "ludo.html", "draw.html"];
   const lobbyWithBot = lobbyPages.filter((f) => {
     const src = read(path.join("web", f));
     return src.includes('id="vsBot"') || src.includes('id="botLevel"') || src.includes("bot-row");
   });
-  check("三个联机大厅不再有建房人机选项", lobbyWithBot.length === 0, lobbyWithBot.join(","));
+  check("四个联机大厅不再有建房人机选项", lobbyWithBot.length === 0, lobbyWithBot.join(","));
   check("单机五子棋页保留人机开关与三档难度",
     read("web/gomoku.html").includes("人机对战") && read("web/gomoku.html").includes('id="vsBot"')
     && read("web/gomoku.html").includes('id="botLevel"') && read("web/gomoku.html").includes("ai-core.js")
     && read("web/game.js").includes("vsBotEl") && read("web/game.js").includes("setBotConfig"));
   check("联机大厅 JS 不再拼 bot 建房参数",
-    ["multiplayer.js", "uno.js", "ludo.js"].every((f) => {
+    ["multiplayer.js", "uno.js", "ludo.js", "draw.js"].every((f) => {
       const src = read(path.join("web", f));
       return !src.includes("vsBotEl") && !src.includes("botLevelEl") && !/botPart/.test(src);
     }));
@@ -371,10 +374,10 @@ export default async function run() {
   check("战报栏实现完整（折叠早期消息 + 分级高亮）",
     feedSrc.includes("MiniArcadeFeed") && feedSrc.includes("展开更早")
     && feedSrc.includes("is-collapsed") && feedSrc.includes("push"));
-  const feedPages = ["web/gomoku.html", "web/multiplayer.html", "web/go.html", "web/go-online.html", "web/uno.html", "web/ludo.html"]
+  const feedPages = ["web/gomoku.html", "web/multiplayer.html", "web/go.html", "web/go-online.html", "web/uno.html", "web/ludo.html", "web/chess.html", "web/chess-solo.html", "web/draw.html"]
     .filter((p) => !read(p).includes("feed.js"));
   check("所有对局页都引入战报栏", feedPages.length === 0, feedPages.join(","));
-  const feedHosts = ["web/gomoku.html", "web/multiplayer.html", "web/go.html", "web/go-online.html", "web/uno.html", "web/ludo.html"]
+  const feedHosts = ["web/gomoku.html", "web/multiplayer.html", "web/go.html", "web/go-online.html", "web/uno.html", "web/ludo.html", "web/chess.html", "web/chess-solo.html", "web/draw.html"]
     .filter((p) => !read(p).includes('id="feed"'));
   check("所有对局页都有战报容器", feedHosts.length === 0, feedHosts.join(","));
 
@@ -444,10 +447,135 @@ export default async function run() {
     && read("worker/rating.js").includes("goDeltas")
     && settingsSrc.includes('openManual("go")') && settingsSrc.includes('goOnline:'));
 
+  // ===== 中国象棋接入（第五款）=====
+  const chessHtml = read("web/chess.html");
+  const chessSoloHtml = read("web/chess-solo.html");
+  const chessJs = read("web/chess.js");
+  const chessSoloJs = read("web/chess-solo.js");
+  const chessBoardSrc = read("web/chess-board.js");
+  const chessCoreSrc = read("web/chess-core.js");
+  check("象棋页面加载内核、棋盘与共享模块",
+    chessHtml.includes("ai-core.js") && chessHtml.includes("chess-core.js") && chessHtml.includes("chess-board.js")
+    && chessHtml.includes("room-ui.js") && chessHtml.includes("feed.js") && chessHtml.includes("odds.js")
+    && chessHtml.includes("cheer.js") && chessHtml.includes("sound.js")
+    && chessSoloHtml.includes("ai-core.js") && chessSoloHtml.includes("chess-core.js")
+    && chessSoloHtml.includes("chess-board.js") && chessSoloHtml.includes("feed.js")
+    && chessSoloHtml.includes("sound.js"));
+  check("棋盘是内联 SVG：不引外部图片、棋子带中文汉字",
+    chessBoardSrc.includes("document.createElementNS(SVG_NS, tag)")
+    && chessBoardSrc.includes("svgEl(\"svg\", \"chess-svg\")")
+    && chessBoardSrc.includes("楚河") && chessBoardSrc.includes("汉界")
+    && chessBoardSrc.includes("帅") && chessBoardSrc.includes("将")
+    && !/https?:\/\//.test(chessBoardSrc.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, ""))
+    && !/\.(png|jpe?g|gif|webp|svg)"/i.test(chessBoardSrc));
+  check("浏览器端规则门面只读复用 ai-core 内核（不另写一套走法生成）",
+    chessCoreSrc.includes("MiniArcadeAI._internal.chess")
+    && chessCoreSrc.includes("k.legal(") && chessCoreSrc.includes("k.inCheck(")
+    && !/function\s+xGen|function\s+genKnight/.test(chessCoreSrc));
+  check("首页有象棋入口（单机 + 联机）与排行榜页签",
+    homeHtml.includes("chess.html") && homeHtml.includes("chess-solo.html")
+    && homeHtml.includes('data-game="chess"') && homeHtml.includes("card-icon-chess"));
+  check("房间跳转映射两处都加了象棋（否则会落到五子棋页）",
+    read("web/home.js").split('"chess.html"').length - 1 >= 2
+    && read("web/home.js").includes('r.game === "chess" ? "chess.html"'));
+  check("个人主页接入象棋（分游戏战绩 + 最近对局回放）",
+    profileJs.includes('["chess", "中国象棋"]') && profileJs.includes('g.game === "chess"')
+    && profileJs.includes('p.activeGame === "chess" ? "chess.html"'));
+  check("说明书含象棋章节、引导与关键规则词",
+    guideAll.includes("chess: {") && guideAll.includes("蹩马腿") && guideAll.includes("塞象眼")
+    && guideAll.includes("长将") && guideAll.includes("困毙")
+    && guideSrc.includes('["chess", "中国象棋"]'));
+  check("回放页支持象棋完整回放",
+    read("web/replay.html").includes("chessReplay") && read("web/replay.html").includes("chess-board.js")
+    && read("web/replay.js").includes("buildChessStates") && read("web/replay.js").includes("renderChess")
+    && read("web/replay.js").includes('data.game === "chess"'));
+  check("战报栏有象棋的将军 / 将死图标与文案",
+    feedSrc.includes("check:") && feedSrc.includes("mate:") && feedSrc.includes("将军") && feedSrc.includes("将死"));
+  check("单机象棋页保留人机开关与三档难度，联机大厅不拼 bot 建房参数",
+    chessSoloHtml.includes("人机对战") && chessSoloHtml.includes('id="vsBot"')
+    && chessSoloHtml.includes('id="botLevel"') && chessSoloHtml.includes('id="botSide"')
+    && chessSoloJs.includes("setBotConfig") && chessSoloJs.includes("chess-worker.js")
+    && chessSoloJs.includes('maybeTour("chess"')
+    && !chessJs.includes("vsBotEl") && !chessJs.includes("botLevelEl") && !/botPart/.test(chessJs));
+  check("联机象棋页走子只发服务端权威消息（不带 promotion）",
+    chessJs.includes('type: "chess_move"') && !chessJs.includes("promotion"));
+  check("象棋棋盘样式齐全且移动端按视口宽度收缩（不溢出）",
+    read("web/style.css").includes(".chess-board-wrap") && read("web/style.css").includes("aspect-ratio: 9.1 / 10.1")
+    && read("web/style.css").includes("width: min(96vw, 520px)"));
+
+  // ===== 你画我猜接入（第六款）=====
+  const drawHtml = read("web/draw.html");
+  const drawJs = read("web/draw.js");
+  const drawBoardSrc = read("web/draw-board.js");
+  const drawRoomSrc = read("worker/draw-room.js");
+  check("你画我猜页面加载画板、座位、战报、应援与共享模块",
+    drawHtml.includes("draw-board.js") && drawHtml.includes("draw.js") && drawHtml.includes("room-ui.js")
+    && drawHtml.includes("feed.js") && drawHtml.includes("cheer.js") && drawHtml.includes("sound.js")
+    && drawHtml.includes("guide-data.js") && drawHtml.includes("nav.js"));
+  check("画板是 Canvas 程序化绘制：不引外部库 / 外部素材，坐标归一化到 0–1",
+    drawHtml.includes('<canvas id="board"') && drawBoardSrc.includes('getContext("2d")')
+    && drawBoardSrc.includes("clamp01") && drawBoardSrc.includes("MAX_POINTS = 120")
+    && !/https?:\/\//.test(drawBoardSrc)
+    && !/\.(png|jpe?g|gif|webp|svg)"/i.test(drawBoardSrc));
+  check("画板只同步笔画事件：画者发 stroke、其他人重放 stroke / strokes 快照，并按 seq 去重丢旧帧",
+    drawJs.includes('type: "stroke"') && drawJs.includes('case "strokes"') && drawJs.includes('case "stroke"')
+    && drawJs.includes("boardSeq") && drawJs.includes("if (seq <= boardSeq) return"));
+  check("猜词走独立受限通道（≤20 字、仅中英数），判定只发服务端权威消息",
+    drawJs.includes('type: "guess"') && drawJs.includes("MAX_GUESS_LEN = 20")
+    && drawJs.includes("GUESS_CLEAN_RE") && drawHtml.includes('maxlength="20"')
+    && drawHtml.includes('id="guessInput"'));
+  check("前端不加载词库、也不从任何接口取答案（答案只来自 {type:word} 与回合结束揭晓）",
+    !/src="draw-words/.test(drawHtml) && !/src="draw-words/.test(read("web/replay.html"))
+    && !/src="draw-words/.test(read("web/index.html"))
+    && !/draw-words\.js["']/.test(drawJs) && !/draw-words\.js["']/.test(drawBoardSrc)
+    && !/draw-words\.js["']/.test(read("web/replay.js"))
+    && !/MiniArcadeDrawWords/.test(drawJs) && !/MiniArcadeDrawWords/.test(drawBoardSrc)
+    && !/MiniArcadeDrawWords/.test(read("web/replay.js")) && !/MiniArcadeDrawWords/.test(read("web/home.js"))
+    && drawJs.includes('case "word"') && drawJs.includes("revealWord"));
+  check("你画我猜页面与画板都不拼 HTML（用户输入一律 textContent，无 XSS）",
+    !/innerHTML\s*=/.test(drawJs) && !/insertAdjacentHTML/.test(drawJs)
+    && !/innerHTML\s*=/.test(drawBoardSrc) && !/insertAdjacentHTML/.test(drawBoardSrc)
+    && drawJs.includes("textContent"));
+  check("服务端状态快照永远不含答案（答案只走 {type:word} 单发给画者）",
+    (() => {
+      const at = drawRoomSrc.indexOf("snapshotFor(state) {");
+      if (at < 0) return false;
+      const body = drawRoomSrc.slice(at, drawRoomSrc.indexOf("\n  }", at));
+      return !/\bword:/.test(body) && body.includes("wordLen") && body.includes("revealWord")
+        && drawRoomSrc.includes('type: "word"');
+    })());
+  check("首页有你画我猜入口与排行榜页签",
+    homeHtml.includes("draw.html") && homeHtml.includes('data-game="drawguess"') && homeHtml.includes("card-icon-draw"));
+  check("房间跳转映射两处都加了你画我猜（否则会落到五子棋页）",
+    read("web/home.js").split('"draw.html"').length - 1 >= 2
+    && read("web/home.js").includes('r.game === "drawguess" ? "draw.html"'));
+  check("个人主页接入你画我猜（分游戏战绩 + 最近对局回合回放 + 观战入口）",
+    profileJs.includes('["drawguess", "你画我猜"]') && profileJs.includes('g.game === "drawguess"')
+    && profileJs.includes('p.activeGame === "drawguess" ? "draw.html"')
+    && read("worker/auth-routes.js").includes('"drawguess"') && read("worker/social-routes.js").includes('"drawguess"'));
+  check("说明书含你画我猜章节、引导与关键规则词",
+    guideAll.includes("drawguess: {") && guideAll.includes("受限输入") && guideAll.includes("回合回放")
+    && guideSrc.includes('["drawguess", "你画我猜"]')
+    && guideAll.includes("drawLobby") && guideAll.includes("drawRoom"));
+  check("回放页支持你画我猜回合回放（不做 AI 评价）",
+    read("web/replay.html").includes("drawReplay") && read("web/replay.html").includes("draw-board.js")
+    && read("web/replay.js").includes("buildDrawStates") && read("web/replay.js").includes("renderDraw")
+    && read("web/replay.js").includes('data.game === "drawguess"')
+    && read("web/replay.js").includes('if (gameType !== "drawguess") loadReview();'));
+  check("战报栏有你画我猜的回合 / 猜对 / 揭晓图标与文案",
+    feedSrc.includes("round_start:") && feedSrc.includes("guessed:") && feedSrc.includes("round_end:")
+    && feedSrc.includes("新回合") && feedSrc.includes("猜对") && feedSrc.includes("揭晓"));
+  check("你画我猜样式齐全且移动端不溢出（画板按视口收缩 + 侧栏换行 + 触控可用）",
+    read("web/style.css").includes(".draw-board-wrap") && read("web/style.css").includes("aspect-ratio: 4 / 3")
+    && read("web/style.css").includes("width: min(100%, 720px)")
+    && read("web/style.css").includes(".draw-main { flex: 1 1 560px; min-width: 0; max-width: 760px; }")
+    && read("web/style.css").includes(".draw-side { flex: 1 1 100%; width: 100%; }")
+    && read("web/style.css").includes("touch-action: none"));
+
   // 房间解散：三个页面都回主页；服务端解散前清"在局"标记
-  const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js"]
+  const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js", "web/chess.js", "web/draw.js"]
     .filter((f) => !read(f).includes('location.replace("/?closed=1")'));
-  check("房间解散后三页都回主页", closedPages.length === 0, closedPages.join(","));
+  check("房间解散后五页都回主页", closedPages.length === 0, closedPages.join(","));
   check("解散前清掉排行榜观战标记",
     read("worker/room-core.js").includes("clearLive")
     && read("worker/room-core.js").includes("DELETE FROM rooms WHERE room_id"));
@@ -516,8 +644,8 @@ export default async function run() {
   // 排行榜页签的无障碍语义：只有样式没有 aria 时，读屏软件会把四个按钮当普通按钮
   const lbHtml = read("web/index.html");
   check("排行榜页签有 aria-selected / aria-controls，面板是 tabpanel",
-    (lbHtml.match(/role="tab"/g) || []).length === 4
-    && (lbHtml.match(/aria-selected="/g) || []).length === 4
+    (lbHtml.match(/role="tab"/g) || []).length === 6
+    && (lbHtml.match(/aria-selected="/g) || []).length === 6
     && lbHtml.includes('aria-controls="leaderboard"')
     && lbHtml.includes('role="tabpanel"')
     && read("web/home.js").includes('setAttribute("aria-selected"'));
@@ -562,14 +690,14 @@ export default async function run() {
   check("_headers 没有空规则（每条路径都带响应头）", emptyRules.length === 0,
     emptyRules.map((b) => b[0]).join(","));
   // 静态资源长缓存：CSS 与所有"只在页面里带 ?v= 引用"的 JS 都要有 immutable 长缓存；
-  // go-core.js / go-worker.js 还会被无版本号加载（Worker / importScripts），必须是 no-cache。
+  // go-core.js / go-worker.js / chess-worker.js 还会被无版本号加载（Worker / importScripts），必须是 no-cache。
   const headersSrc = read("web/_headers").replace(/\r\n/g, "\n");
   const jsFiles = fs.readdirSync("web").filter((f) => f.endsWith(".js"));
-  const noCacheJs = ["go-core.js", "go-worker.js"];
+  const noCacheJs = ["go-core.js", "go-worker.js", "chess-worker.js", "draw-words.js"];
   const missingLong = jsFiles.filter((f) => !noCacheJs.includes(f)
     && !new RegExp(`/${f.replace(/\./g, "\\.")}\\n\\s+Cache-Control: public, max-age=31536000, immutable`).test(headersSrc));
-  check("每个页面脚本都有长缓存头（go-core/go-worker 除外）", missingLong.length === 0, missingLong.join(","));
-  check("无版本号加载的 go-core/go-worker 保持 no-cache",
+  check("每个页面脚本都有长缓存头（go-core/go-worker/chess-worker/draw-words 除外）", missingLong.length === 0, missingLong.join(","));
+  check("无版本号加载的 go-core/go-worker/chess-worker/draw-words 保持 no-cache",
     noCacheJs.every((f) => new RegExp(`/${f.replace(/\./g, "\\.")}\\n\\s+Cache-Control: no-cache`).test(headersSrc))
     && headersSrc.includes("/*.css\n  Cache-Control: public, max-age=31536000, immutable"));
   const noCache = read("web/_headers").replace(/\r\n/g, "\n");
@@ -617,12 +745,13 @@ export default async function run() {
 
   // 1) 说明书必须覆盖三款游戏，且页签里都点得到
   const manual = manualKeys();
-  const needManual = ["site", "gomoku", "go", "uno", "ludo"];
+  const needManual = ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess"];
   const lackManual = needManual.filter((k) => !manual.has(k));
-  check("说明书覆盖基础与四款游戏", lackManual.length === 0, lackManual.join(","));
-  check("说明书页签包含围棋与飞行棋（否则该章节点不到）",
+  check("说明书覆盖基础与六款游戏", lackManual.length === 0, lackManual.join(","));
+  check("说明书页签包含围棋、飞行棋、中国象棋与你画我猜（否则该章节点不到）",
     guideSrc.includes('["ludo", "飞行棋"]') && guideSrc.includes('["uno", "UNO"]')
-    && guideSrc.includes('["go", "围棋"]'));
+    && guideSrc.includes('["go", "围棋"]') && guideSrc.includes('["chess", "中国象棋"]')
+    && guideSrc.includes('["drawguess", "你画我猜"]'));
 
   // 2) 每章都要有「完整流程」与「获胜条件 / 常见误区」这类新手要素
   const flowCount = (guideAll.match(/title: "完整流程"/g) || []).length;
@@ -639,7 +768,9 @@ export default async function run() {
   const scriptToHtml = {
     "home.js": "index.html", "game.js": "gomoku.html", "multiplayer.js": "multiplayer.html",
     "go.js": "go.html", "go-online.js": "go-online.html",
-    "uno.js": "uno.html", "ludo.js": "ludo.html"
+    "uno.js": "uno.html", "ludo.js": "ludo.html",
+    "chess.js": "chess.html", "chess-solo.js": "chess-solo.html",
+    "draw.js": "draw.html"
   };
   const tourCallers = {};
   for (const [js, html] of Object.entries(scriptToHtml)) {
@@ -657,8 +788,8 @@ export default async function run() {
   const settingKeys = [...pageToursBody.matchAll(/\["([a-zA-Z]+)",/g)].map((m) => m[1]);
   const badSettingKeys = settingKeys.filter((k) => !tourKeys.includes(k));
   check("设置里的引导入口都指向真实路线", badSettingKeys.length === 0, badSettingKeys.join(","));
-  check("设置里提供四款游戏与超时的说明书入口",
-    ["site", "gomoku", "go", "uno", "ludo", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
+  check("设置里提供六款游戏与超时的说明书入口",
+    ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
 
   // 5) 每条引导的每一步选择器，必须能在调用它的页面里找到（否则高亮不到 / 步骤被静默丢掉）
   const selectorExists = (html, sel) => {

@@ -78,7 +78,7 @@ export async function handleAuth(pathname, request, env) {
       "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
     ).bind(user.userId).all();
     const byGame = {};
-    for (const g of ["gomoku", "go", "uno", "ludo"]) {
+    for (const g of ["gomoku", "go", "uno", "ludo", "chess", "drawguess"]) {
       const row = (perGame || []).find(r => r.game === g);
       byGame[g] = {
         wins: row?.wins || 0,

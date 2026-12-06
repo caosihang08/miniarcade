@@ -1,11 +1,12 @@
 // 人机自对弈评估/调参：node tools/train-ai.mjs
-// 三款游戏都用 web/ai-core.js 的真实决策器跑自对弈，输出 tools/ai-eval.json。
+// 四款游戏都用 web/ai-core.js 的真实决策器跑自对弈，输出 tools/ai-eval.json。
 // 然后把 tuned 里的参数写回 ai-core.js 的 LEVELS，这就是"预训练精进"的落地方式。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import "../web/ai-core.js";
 import { stepPiece, STARTS, progressOf } from "../worker/ludo-rules.js";
+import * as ChessRules from "../worker/chess-rules.js";
 
 const ai = globalThis.MiniArcadeAI;
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -180,6 +181,35 @@ function playLudo(levelA, levelB, seed) {
   return score(0) === score(1) ? -1 : score(0) > score(1) ? 0 : 1;
 }
 
+// ---------------- 中国象棋（规则用 worker/chess-rules.js，AI 用 ai-core.js 的 chessMove）----------------
+// 返回 0 = 红胜 / 1 = 黑胜 / -1 = 和棋（重复局面或步数用尽）
+function playChess(levelA, levelB, seed) {
+  const rng = rngOf(seed);
+  let board = ChessRules.fenToBoard(ChessRules.INIT_FEN);
+  let turn = ChessRules.RED;
+  const history = [ChessRules.positionEntry(board, turn)];
+  const maxPlies = Number(process.env.CHESS_MAX_PLIES) || 160;
+  for (let step = 0; step < maxPlies; step++) {
+    const level = turn === ChessRules.RED ? levelA : levelB;
+    const keys = history.slice(-12).map((h) => h.key);
+    const mv = ai.chessMove(board, turn, level, { rng, historyKeys: keys });
+    if (!mv) return turn === ChessRules.RED ? 1 : 0;          // 无子可动（将死 / 困毙）→ 对方胜
+    const m = ChessRules.findLegalMove(board, turn, mv.from, mv.to);
+    if (!m) return -1;                                          // AI 给出非法着（不应发生）：按和棋计
+    board = ChessRules.applyMove(board, m);
+    turn = ChessRules.other(turn);
+    history.push(ChessRules.positionEntry(board, turn));
+    const oc = ChessRules.outcome(board, turn);
+    if (oc.over) return oc.winner === ChessRules.RED ? 0 : 1;
+    const rv = ChessRules.repetitionVerdict(history);
+    if (rv.repeated) {
+      if (rv.verdict === "loss") return rv.loser === ChessRules.RED ? 1 : 0;   // 长将判负
+      return -1;
+    }
+  }
+  return -1;
+}
+
 // ---------------- 评估 ----------------
 function series(fn, strong, weak, games) {
   let wins = 0, draws = 0;
@@ -205,7 +235,9 @@ function rateFor(game, strong, weak, n) {
       ? (strongIsFirst ? playGomoku(strong, weak, seed) : playGomoku(weak, strong, seed))
       : game === "uno"
         ? (strongIsFirst ? playUno(strong, weak, seed) : playUno(weak, strong, seed))
-        : (strongIsFirst ? playLudo(strong, weak, seed) : playLudo(weak, strong, seed));
+        : game === "chess"
+          ? (strongIsFirst ? playChess(strong, weak, seed) : playChess(weak, strong, seed))
+          : (strongIsFirst ? playLudo(strong, weak, seed) : playLudo(weak, strong, seed));
     if (winner === -1 || (game === "gomoku" && winner === 0)) { draws++; continue; }
     const strongSeat = game === "gomoku" ? (strongIsFirst ? 1 : 2) : (strongIsFirst ? 0 : 1);
     if (winner === strongSeat) wins++;
@@ -219,16 +251,53 @@ console.log("自对弈评估中（不联网、纯本地）…");
 // UNO 运气成分大，用更多局数抹平方差；棋类 6 局足够看出梯度
 const GAMES = Number(process.env.EVAL_GAMES || 0) || (process.env.EVAL_ONLY === "uno" ? 24 : 12);
 const ONLY = process.env.EVAL_ONLY || "";
-for (const [game, fn] of [["gomoku", playGomoku], ["uno", playUno], ["ludo", playLudo]]) {
+for (const [game, fn] of [["gomoku", playGomoku], ["uno", playUno], ["ludo", playLudo], ["chess", playChess]]) {
   if (ONLY && ONLY !== game) continue;
   const n = game === "uno" ? (Number(process.env.EVAL_GAMES) || 80)
-    : game === "ludo" ? (Number(process.env.EVAL_GAMES) || 60) : GAMES;
+    : game === "ludo" ? (Number(process.env.EVAL_GAMES) || 60)
+    : game === "chess" ? (Number(process.env.EVAL_GAMES) || 4) : GAMES;
   report.matrix[game] = {
     "normal>easy": rateFor(game, "normal", "easy", n),
     "hard>easy": rateFor(game, "hard", "easy", n),
     "hard>normal": rateFor(game, "hard", "normal", n)
   };
   console.log(game, JSON.stringify(report.matrix[game]));
+}
+
+// 象棋单步耗时实测（P95）：三档各 40 步，全部用真实开局与中局局面
+if (!ONLY || ONLY === "chess") {
+  const timing = {};
+  for (const lv of ["easy", "normal", "hard"]) {
+    const rng = rngOf(4242);
+    let board = ChessRules.fenToBoard(ChessRules.INIT_FEN);
+    let turn = ChessRules.RED;
+    const times = [];
+    let depthSum = 0;
+    let steps = 0;
+    for (let i = 0; i < 40; i++) {
+      const t0 = Date.now();
+      const mv = ai.chessMove(board, turn, lv, { rng, seed: 900 + i });
+      times.push(Date.now() - t0);
+      if (!mv) break;
+      depthSum += mv.depth;
+      steps++;
+      const m = ChessRules.findLegalMove(board, turn, mv.from, mv.to);
+      if (!m) break;
+      board = ChessRules.applyMove(board, m);
+      turn = ChessRules.other(turn);
+      if (ChessRules.outcome(board, turn).over) break;
+    }
+    times.sort((a, b) => a - b);
+    timing[lv] = {
+      steps,
+      p50: times[Math.floor(times.length * 0.5)] || 0,
+      p95: times[Math.max(0, Math.floor(times.length * 0.95) - 1)] || 0,
+      max: times[times.length - 1] || 0,
+      avgDepth: steps ? +(depthSum / steps).toFixed(2) : 0
+    };
+    console.log("chess timing", lv, JSON.stringify(timing[lv]));
+  }
+  report.chessTiming = timing;
 }
 
 if (process.env.SELF_UNO) {
@@ -276,5 +345,20 @@ if (ranked.length) {
   }
 }
 
-fs.writeFileSync(path.join(ROOT, "ai-eval.json"), JSON.stringify(report, null, 2) + "\n");
+// 只评估单款游戏时保留其它游戏的既有结果（EVAL_ONLY 不该把别的游戏的数据清掉）
+const outPath = path.join(ROOT, "ai-eval.json");
+let merged = report;
+if (ONLY) {
+  try {
+    const prev = JSON.parse(fs.readFileSync(outPath, "utf8")) || {};
+    merged = {
+      ...prev,
+      ...report,
+      matrix: { ...(prev.matrix || {}), ...report.matrix },
+      tuning: { ...(prev.tuning || {}), ...report.tuning }
+    };
+    if (report.tuned === undefined) delete merged.tuned;
+  } catch (e) { /* 没有旧报告就按本次结果写 */ }
+}
+fs.writeFileSync(outPath, JSON.stringify(merged, null, 2) + "\n");
 console.log("已写入 tools/ai-eval.json");

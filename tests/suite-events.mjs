@@ -12,7 +12,9 @@ const WHITELIST = [
   "move", "capture", "six", "home", "truck", "uno_call", "uno_catch", "penalty",
   "four", "five", "open_four", "go_capture", "go_ko",
   "win", "draw", "resign", "timeout", "undo", "rematch",
-  "cheer"   // P6 / T4 观战应援新增
+  "cheer",   // P6 / T4 观战应援新增
+  "check", "mate", "start",   // 第五款中国象棋新增
+  "round_start", "guessed", "round_end"   // 第六款你画我猜新增
 ];
 
 const typesOf = (events) => new Set((events || []).map((e) => e.event_type));
@@ -37,7 +39,7 @@ export default async function run() {
   console.log("\n[T0 服务端事件底座]");
 
   // ===== 1) 模块单测：白名单 / 规范化 / 哈希 / 行构造 =====
-  check("事件类型白名单齐全（20 个，含 P6 新增的 cheer）",
+  check("事件类型白名单齐全（26 个，含 P6 新增的 cheer、象棋的 check / mate / start 与画猜的 round_start / guessed / round_end）",
     WHITELIST.every((t) => EVENT_TYPES.has(t)) && EVENT_TYPES.size === WHITELIST.length,
     `size=${EVENT_TYPES.size}`);
   check("payload 规范化与键序无关",

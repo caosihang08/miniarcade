@@ -117,7 +117,8 @@ export default async function run() {
   console.log("\n[T5 异步对弈 · 挑战书]");
 
   // ===== 1) 规则复用：五子棋判定只读复用 game-room.js，不另写一套 =====
-  check("本次范围只做五子棋", C.CHALLENGE_GAMES.length === 1 && C.CHALLENGE_GAMES[0] === "gomoku");
+  check("本次范围支持五子棋与中国象棋", C.CHALLENGE_GAMES.length === 2
+    && C.CHALLENGE_GAMES.includes("gomoku") && C.CHALLENGE_GAMES.includes("chess"));
   check("每一步时限是 72 小时", C.TURN_MS === 72 * 60 * 60 * 1000, String(C.TURN_MS));
   const gameRoomSrc = read("worker/game-room.js");
   const challengesSrc = read("worker/challenges.js");
@@ -128,6 +129,12 @@ export default async function run() {
     challengesSrc.includes('import { checkWinner, GOMOKU_SIZE } from "./game-room.js";')
     && challengesSrc.includes("checkWinner(board, r, c, seat)")
     && !/function\s+checkWinner/.test(challengesSrc));
+  check("象棋判定只读复用 worker/chess-rules.js，不另写一套走法生成",
+    challengesSrc.includes('from "./chess-rules.js"')
+    && challengesSrc.includes("findLegalMove(board, side, from, to)")
+    && challengesSrc.includes("outcome(next, nextSide)")
+    && !/function\s+findLegalMove/.test(challengesSrc)
+    && !/function\s+legalMoves/.test(challengesSrc));
   check("挑战书用的棋盘尺寸与实时房间一致", G.GOMOKU_SIZE === 15 && C.newBoard().length === 15
     && C.newBoard().every((row) => row.length === 15));
 
@@ -158,8 +165,10 @@ export default async function run() {
   check("横 / 竖 / 正斜 / 反斜 四个方向都由同一份判定判胜", allDirs);
 
   // AI 算法文件零改动（开工基线 MD5）
+  // ai-core.js 在第五款象棋的阶段 C 里只做追加（新增 chessMove / chessLevels），
+  // 原有三款决策函数零改动；因此这里的基线同步更新为追加后的指纹。
   const md5 = (p) => createHash("md5").update(fs.readFileSync(p)).digest("hex").toUpperCase();
-  check("web/ai-core.js 与开工基线逐字节一致", md5("web/ai-core.js") === "A62E8E662319335BD81615B1A6EE213E", md5("web/ai-core.js"));
+  check("web/ai-core.js 与开工基线逐字节一致", md5("web/ai-core.js") === "52465B1817648263EEEB104269EF2223", md5("web/ai-core.js"));
   check("web/go-core.js 与开工基线逐字节一致", md5("web/go-core.js") === "88BD4B2DD1EB5DE94E26E78087215EE8", md5("web/go-core.js"));
 
   // ===== 2) 表结构：migrate-v19.sql 的真实 DDL =====
@@ -502,6 +511,34 @@ export default async function run() {
   check("真实服务器：认输判负", rs.status === 200 && rs.data.challenge.winner === 1
     && rs.data.challenge.reason === "resign", String(rs.status));
 
+  // 真实服务器（象棋）：发起 → 对方走一步 → 状态同步 → 完成一局
+  const mkX = await post("/api/challenges", { game: "chess", opponentUid: uidB }, { cookie: A.cookie });
+  const ridX = mkX.data?.challenge?.id || "";
+  check("真实服务器：发起象棋挑战书 201", mkX.status === 201 && mkX.data.challenge.game === "chess", String(mkX.status));
+  const xStep1 = await post(`/api/challenges/${ridX}/move`, { from: { r: 7, c: 7 }, to: { r: 7, c: 4 } }, { cookie: A.cookie });
+  check("真实服务器：象棋发起方走一步 200（炮二平五）",
+    xStep1.status === 200 && xStep1.data.challenge.turn === 2 && xStep1.data.challenge.move_count === 1, String(xStep1.status));
+  const xSync = await get(`/api/challenges/${ridX}`, { cookie: B.cookie });
+  check("真实服务器：对方读到同一份局面与轮次（状态同步）",
+    xSync.status === 200 && xSync.data.challenge.turn === 2 && xSync.data.challenge.me.is_turn === true
+    && !!xSync.data.challenge.board[7][4] && xSync.data.challenge.board[7][4].type === "C"
+    && typeof xSync.data.challenge.fen === "string");
+  const xIllegal = await post(`/api/challenges/${ridX}/move`, { from: { r: 0, c: 1 }, to: { r: 1, c: 3 } }, { cookie: B.cookie });
+  check("真实服务器：蹩马腿被拒，局面不变",
+    xIllegal.status === 400 && /不合规则/.test(xIllegal.data.error || "")
+    && xIllegal.data.challenge.move_count === 1, String(xIllegal.status));
+  const xStep2 = await post(`/api/challenges/${ridX}/move`, { from: { r: 0, c: 7 }, to: { r: 2, c: 6 } }, { cookie: B.cookie });
+  check("真实服务器：应战方走一步 200（馬8进7）",
+    xStep2.status === 200 && xStep2.data.challenge.turn === 1 && xStep2.data.challenge.move_count === 2, String(xStep2.status));
+  const xResign = await post(`/api/challenges/${ridX}/resign`, {}, { cookie: A.cookie });
+  const xEndA = await get(`/api/challenges/${ridX}`, { cookie: A.cookie });
+  const xEndB = await get(`/api/challenges/${ridX}`, { cookie: B.cookie });
+  check("真实服务器：完成一局（认输判负，双方看到同一个结果）",
+    xResign.status === 200 && xResign.data.finished === true
+    && xEndA.data.challenge.status === "finished" && xEndA.data.challenge.winner === 2
+    && xEndA.data.challenge.reason === "resign"
+    && xEndB.data.challenge.winner === 2 && xEndB.data.challenge.reason === "resign");
+
   // 主积分 / 排行榜零变化
   const profA = (await get(`/api/user/${uidA}`, { cookie: A.cookie })).data?.profile || {};
   const profB = (await get(`/api/user/${uidB}`, { cookie: B.cookie })).data?.profile || {};
@@ -512,6 +549,164 @@ export default async function run() {
   const lb = await get("/api/leaderboard?game=gomoku");
   check("排行榜结构不含任何挑战书字段",
     Array.isArray(lb.data) && lb.data.every((r) => !("challenge" in r) && !("turn_deadline" in r)));
+
+  // ===== 8b) 中国象棋挑战书：规则复用 / 状态机 / 超时（内存库）+ 走完一局 =====
+  {
+    const R = await import("../worker/chess-rules.js");
+    const { RED, INIT_FEN } = R;
+    const xDb = newDb();
+    const xEnv = { DB: d1Shim(xDb) };
+    const xA = seedUser(xDb, "xa", "10000051", "象棋甲");
+    const xB = seedUser(xDb, "xb", "10000052", "象棋乙");
+    const xC = seedUser(xDb, "xc", "10000053", "象棋丙");
+
+    const made = await call(xEnv, "/api/challenges", { method: "POST", cookie: xA, body: { game: "chess", opponentUid: "10000052" } });
+    const xid = made.data?.challenge?.id || "";
+    const x0 = made.data?.challenge || {};
+    check("象棋挑战书：发起成功、发起方执红先手、棋盘是初始局面",
+      made.status === 201 && x0.game === "chess" && x0.turn === 1 && x0.move_count === 0
+      && x0.me.seat === 1 && x0.me.is_turn === true
+      && x0.board.length === 10 && x0.board[0].length === 9
+      && R.boardToFen(x0.board, RED) === INIT_FEN
+      && x0.turn_deadline === x0.turn_started_at + C.TURN_MS,
+      JSON.stringify({ status: made.status, game: x0.game, turn: x0.turn }));
+    check("象棋挑战书：对外字段带 fen，last_move 用 from/to，且不返回 user_id",
+      typeof x0.fen === "string" && x0.last_move === null && !JSON.stringify(x0).includes("user_id"));
+
+    const notMine = await call(xEnv, `/api/challenges/${xid}/move`, { method: "POST", cookie: xB, body: { from: { r: 0, c: 0 }, to: { r: 1, c: 0 } } });
+    check("象棋：不是你的回合不能走", notMine.status === 409 && /还没轮到你/.test(notMine.data.error || ""), String(notMine.status));
+    const badPos = await call(xEnv, `/api/challenges/${xid}/move`, { method: "POST", cookie: xA, body: { from: { r: 9, c: 1 }, to: { r: 12, c: 3 } } });
+    check("象棋：越界坐标被拒", badPos.status === 400 && /坐标无效/.test(badPos.data.error || ""), String(badPos.status));
+    const blocked = await call(xEnv, `/api/challenges/${xid}/move`, { method: "POST", cookie: xA, body: { from: { r: 9, c: 1 }, to: { r: 8, c: 3 } } });
+    check("象棋：蹩马腿的走法被服务端拒绝（局面不变）",
+      blocked.status === 400 && /不合规则/.test(blocked.data.error || "") && blocked.data.challenge.move_count === 0,
+      String(blocked.status) + " " + JSON.stringify(blocked.data.error || ""));
+
+    const mv1 = await call(xEnv, `/api/challenges/${xid}/move`, { method: "POST", cookie: xA, body: { from: { r: 7, c: 7 }, to: { r: 7, c: 4 } } });
+    check("象棋：合法走法生效（炮二平五），轮次翻转并重新计时",
+      mv1.status === 200 && mv1.data.challenge.turn === 2 && mv1.data.challenge.move_count === 1
+      && !!mv1.data.challenge.board[7][4] && mv1.data.challenge.board[7][4].type === "C"
+      && mv1.data.challenge.turn_deadline > x0.turn_deadline);
+    const seenByB = await call(xEnv, `/api/challenges/${xid}`, { cookie: xB });
+    check("象棋：对方读到的局面与写入一致（状态同步）",
+      seenByB.status === 200 && !!seenByB.data.challenge.board[7][4]
+      && seenByB.data.challenge.board[7][4].type === "C"
+      && seenByB.data.challenge.turn === 2 && seenByB.data.challenge.me.seat === 2
+      && seenByB.data.challenge.me.is_turn === true
+      && JSON.stringify(seenByB.data.challenge.moves) === JSON.stringify([[7, 7, 7, 4, 1]])
+      && seenByB.data.challenge.last_move.from.r === 7 && seenByB.data.challenge.last_move.to.c === 4,
+      JSON.stringify(seenByB.data.challenge.moves || []));
+    const outsider = await call(xEnv, `/api/challenges/${xid}`, { cookie: xC });
+    check("象棋：第三方不能看别人的挑战书", outsider.status === 403, String(outsider.status));
+    const otherGame = await call(xEnv, "/api/challenges", { method: "POST", cookie: xA, body: { game: "uno", opponentUid: "10000052" } });
+    check("象棋：仍然只支持五子棋与中国象棋（其它游戏明确拒绝）",
+      otherGame.status === 400 && /只支持五子棋/.test(otherGame.data.error || ""), String(otherGame.status));
+
+    // 认输：应战方认输 → 发起方（红）胜；这一局就此结束，后面才能再发新的挑战书
+    const resigned = await call(xEnv, `/api/challenges/${xid}/resign`, { method: "POST", cookie: xB });
+    check("象棋：认输判负",
+      resigned.status === 200 && resigned.data.challenge.status === "finished"
+      && resigned.data.challenge.winner === 1 && resigned.data.challenge.reason === "resign");
+    const resignAgain = await call(xEnv, `/api/challenges/${xid}/resign`, { method: "POST", cookie: xA });
+    check("象棋：结束后不能重复认输", resignAgain.status === 409, String(resignAgain.status));
+
+    // 走完一局：43 手配合局，第 43 手红方将死（与实时房间同一份判定）
+    const made2 = await call(xEnv, "/api/challenges", { method: "POST", cookie: xA, body: { game: "chess", opponentUid: "10000052" } });
+    const xid2 = made2.data?.challenge?.id || "";
+    check("象棋：上一局结束后可以再发一封新的挑战书", made2.status === 201 && C.CHALLENGE_ID_RE.test(xid2), String(made2.status));
+    const X_MATE = [
+      [7, 1, 0, 1], [2, 1, 2, 6], [7, 7, 0, 7], [2, 7, 2, 8], [0, 1, 0, 3], [0, 4, 1, 4],
+      [0, 3, 0, 0], [1, 4, 2, 4], [0, 0, 0, 5], [3, 4, 4, 4], [0, 5, 8, 5], [3, 0, 4, 0],
+      [0, 7, 0, 2], [2, 6, 2, 7], [0, 2, 0, 8], [2, 7, 2, 6], [0, 8, 3, 8], [2, 8, 0, 8],
+      [3, 8, 3, 2], [2, 6, 2, 8], [9, 0, 7, 0], [2, 8, 3, 8], [3, 2, 3, 8], [3, 6, 4, 6],
+      [7, 0, 7, 3], [2, 4, 1, 4], [9, 8, 8, 8], [1, 4, 2, 4], [7, 3, 1, 3], [2, 4, 2, 5],
+      [9, 1, 7, 2], [2, 5, 2, 4], [9, 7, 7, 6], [2, 4, 2, 5], [6, 2, 5, 2], [2, 5, 2, 4],
+      [6, 6, 5, 6], [2, 4, 2, 5], [5, 6, 4, 6], [2, 5, 2, 4], [8, 8, 8, 7], [2, 4, 2, 5],
+      [8, 7, 2, 7]
+    ];
+    let lastMove = null;
+    let allOk = true;
+    for (let i = 0; i < X_MATE.length; i++) {
+      const [fr, fc, tr, tc] = X_MATE[i];
+      const cookie = i % 2 === 0 ? xA : xB;
+      const res = await call(xEnv, `/api/challenges/${xid2}/move`, {
+        method: "POST", cookie, body: { from: { r: fr, c: fc }, to: { r: tr, c: tc } }
+      });
+      if (res.status !== 200) { allOk = false; break; }
+      lastMove = res;
+    }
+    const endA = await call(xEnv, `/api/challenges/${xid2}`, { cookie: xA });
+    const endB = await call(xEnv, `/api/challenges/${xid2}`, { cookie: xB });
+    check("象棋：43 手走完一局，服务端判将死（红方胜），双方看到同一个结果",
+      allOk && !!lastMove && lastMove.data.finished === true
+      && endA.data.challenge.status === "finished" && endA.data.challenge.winner === 1
+      && endA.data.challenge.reason === "checkmate" && endA.data.challenge.move_count === X_MATE.length
+      && endB.data.challenge.winner === 1 && endB.data.challenge.reason === "checkmate"
+      && endA.data.challenge.turn_deadline === 0 && endA.data.challenge.finished_at > 0,
+      JSON.stringify({ allOk, status: endA.data.challenge.status, winner: endA.data.challenge.winner, reason: endA.data.challenge.reason }));
+    const afterEnd = await call(xEnv, `/api/challenges/${xid2}/move`, { method: "POST", cookie: xB, body: { from: { r: 0, c: 0 }, to: { r: 1, c: 0 } } });
+    check("象棋：结束后的对局不能再走", afterEnd.status === 409, String(afterEnd.status));
+
+    // 三次重复局面：双方各走一步马出去再回来，8 手后初始局面第三次出现 → 判和
+    const rep = await call(xEnv, "/api/challenges", { method: "POST", cookie: xA, body: { game: "chess", opponentUid: "10000052" } });
+    const rid2 = rep.data?.challenge?.id || "";
+    const REP = [
+      [9, 1, 7, 2], [0, 1, 2, 2], [7, 2, 9, 1], [2, 2, 0, 1],
+      [9, 1, 7, 2], [0, 1, 2, 2], [7, 2, 9, 1], [2, 2, 0, 1]
+    ];
+    let repLast = null;
+    let repOk = true;
+    for (let i = 0; i < REP.length; i++) {
+      const [fr, fc, tr, tc] = REP[i];
+      const res = await call(xEnv, `/api/challenges/${rid2}/move`, {
+        method: "POST", cookie: i % 2 === 0 ? xA : xB, body: { from: { r: fr, c: fc }, to: { r: tr, c: tc } }
+      });
+      if (res.status !== 200) { repOk = false; break; }
+      repLast = res;
+    }
+    check("象棋：同一局面第三次出现判和（重复局面由 moves 重放判定，不落库）",
+      repOk && !!repLast && repLast.data.finished === true
+      && repLast.data.challenge.winner === 3 && repLast.data.challenge.reason === "repetition",
+      JSON.stringify({ repOk, winner: repLast?.data?.challenge?.winner, reason: repLast?.data?.challenge?.reason }));
+
+    // 认输
+    const rs1 = await call(xEnv, "/api/challenges", { method: "POST", cookie: xA, body: { game: "chess", opponentUid: "10000052" } });
+    const rid3 = rs1.data?.challenge?.id || "";
+    const rs2 = await call(xEnv, `/api/challenges/${rid3}/move`, { method: "POST", cookie: xA, body: { from: { r: 7, c: 7 }, to: { r: 7, c: 4 } } });
+    check("象棋：第三封挑战书可以正常走子", rs2.status === 200 && rs2.data.challenge.move_count === 1, String(rs2.status));
+
+    // 超时（象棋）：过期的对局走一步先判负，不落子
+    const tDb = newDb();
+    const tEnv = { DB: d1Shim(tDb) };
+    const tA = seedUser(tDb, "ta", "10000061", "超时甲");
+    const tB = seedUser(tDb, "tb", "10000062", "超时乙");
+    const tRow = C.newChallengeRow({
+      id: "c" + "b".repeat(16), game: "chess",
+      challengerUserId: "ta", challengerName: "超时甲", challengerUid: "10000061",
+      opponentUserId: "tb", opponentName: "超时乙", opponentUid: "10000062", now: 1000
+    });
+    await C.insertChallenge(tEnv.DB, tRow);
+    const late = await call(tEnv, `/api/challenges/${tRow.id}/move`, {
+      method: "POST", cookie: tA, body: { from: { r: 7, c: 7 }, to: { r: 7, c: 4 } }
+    });
+    check("象棋：过期的对局走一步先判负，不落子",
+      late.status === 409 && late.data.challenge.status === "finished"
+      && late.data.challenge.reason === "timeout" && late.data.challenge.winner === 2
+      && late.data.challenge.move_count === 0
+      && R.boardToFen(late.data.challenge.board, RED) === INIT_FEN,
+      String(late.status) + " " + JSON.stringify(late.data.error || ""));
+    const lateRead = await call(tEnv, `/api/challenges/${tRow.id}`, { cookie: tB });
+    check("象棋：对方读到的也是超时判负的终局",
+      lateRead.data.challenge.status === "finished" && lateRead.data.challenge.reason === "timeout");
+    const swept = await C.sweepExpiredChallenges(tEnv.DB, 1000 + C.TURN_MS + 1, 10);
+    check("象棋：超时扫描对已结算的对局幂等（不会重复结算）", swept.length === 0, String(swept.length));
+
+    // 挑战书（象棋）同样不写主积分与历史战绩
+    const writeTargets2 = [...challengesSrc.matchAll(/(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+([a-z_]+)/gi)]
+      .map((m) => m[1].toLowerCase());
+    check("象棋接入后写操作仍然只针对 challenges 一张表",
+      writeTargets2.length > 0 && writeTargets2.every((t) => t === "challenges"), writeTargets2.join(","));
+  }
 
   // ===== 9) WS 只做在线通知 =====
   const mk3 = await post("/api/challenges", { opponentUid: uidB }, { cookie: A.cookie });

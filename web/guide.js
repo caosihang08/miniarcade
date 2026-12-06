@@ -467,6 +467,8 @@ const MiniArcadeGuide = (() => {
       ["go", "围棋"],
       ["uno", "UNO"],
       ["ludo", "飞行棋"],
+      ["chess", "中国象棋"],
+      ["drawguess", "你画我猜"],
       ["limits", "超时"]
     ];
     for (const [key, name] of tabs) {
@@ -492,7 +494,7 @@ const MiniArcadeGuide = (() => {
     tourBtn.type = "button";
     tourBtn.addEventListener("click", () => {
       // 页签 → 路线：说明书页签名与 TOURS 的 key 不同名（uno→unoLobby 等）
-      const map = { site: "site", limits: "site", gomoku: "gomoku", go: "go", uno: "unoLobby", ludo: "ludoLobby" };
+      const map = { site: "site", limits: "site", gomoku: "gomoku", go: "go", uno: "unoLobby", ludo: "ludoLobby", chess: "chess", drawguess: "drawLobby" };
       const key = map[activeTab] || "site";
       closeManual();
       setTimeout(() => startTour(key, { force: true }), 120);

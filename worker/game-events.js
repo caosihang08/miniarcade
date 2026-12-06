@@ -6,14 +6,18 @@ import { json, parseJsonArray } from "./http.js";
 
 // 事件类型白名单：扩展现有战报分级，供成就 / 复盘 / 胜率共用。
 // 新增类型必须同时写进 innovation-log.md。
-// `cheer` 是 P6/T4 新增的观战应援事件（19 → 20 个）。
+// `cheer` 是 P6/T4 新增的观战应援事件（19 → 20 个）；
+// `check` / `mate` / `start` 是第五款中国象棋新增（20 → 23 个）；
+// `round_start` / `guessed` / `round_end` 是第六款你画我猜新增（23 → 26 个）。
 export const EVENT_TYPES = new Set([
   "move", "capture", "six", "home", "truck",
   "uno_call", "uno_catch", "penalty",
   "four", "five", "open_four",
   "go_capture", "go_ko",
   "win", "draw", "resign", "timeout", "undo", "rematch",
-  "cheer"
+  "cheer",
+  "check", "mate", "start",
+  "round_start", "guessed", "round_end"
 ]);
 
 // 幂等写入：4 列唯一键（game_id, seq, event_type, payload_hash）。

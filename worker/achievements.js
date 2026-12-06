@@ -130,11 +130,11 @@ export const ACHIEVEMENTS = [
   // ---------- 收藏类（3 个） ----------
   {
     key: "win_all_four",
-    name: "四款全胜",
-    desc: "五子棋、围棋、UNO、飞行棋各赢过一局",
-    hint: "四款游戏各赢一局",
+    name: "五款全胜",
+    desc: "五子棋、围棋、UNO、飞行棋、中国象棋各赢过一局",
+    hint: "五款游戏各赢一局",
     category: "collect",
-    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#111827"/><rect x="9" y="9" width="13" height="13" rx="3" fill="#7b3fb5"/><rect x="26" y="9" width="13" height="13" rx="3" fill="#1f5eb5"/><rect x="9" y="26" width="13" height="13" rx="3" fill="#1f8a5b"/><rect x="26" y="26" width="13" height="13" rx="3" fill="#b51f2e"/></svg>'
+    svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#111827"/><rect x="9" y="9" width="13" height="13" rx="3" fill="#7b3fb5"/><rect x="26" y="9" width="13" height="13" rx="3" fill="#1f5eb5"/><rect x="9" y="26" width="13" height="13" rx="3" fill="#1f8a5b"/><rect x="26" y="26" width="13" height="13" rx="3" fill="#b51f2e"/><circle cx="24" cy="24" r="5" fill="#ffd54a"/></svg>'
   },
   {
     key: "first_taste_all",
@@ -147,8 +147,8 @@ export const ACHIEVEMENTS = [
   {
     key: "four_in_day",
     name: "一日四局",
-    desc: "同一天把四款游戏各打了一局",
-    hint: "同一天内玩过五子棋、围棋、UNO、飞行棋",
+    desc: "同一天内打过四款不同的游戏（任意四款都算）",
+    hint: "同一天内打过四款不同的游戏：五子棋、围棋、UNO、飞行棋、中国象棋、你画我猜里任意四款",
     category: "collect",
     svg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="8" fill="#0369a1"/><rect x="9" y="12" width="30" height="26" rx="4" fill="#fff"/><rect x="9" y="12" width="30" height="7" rx="3" fill="#bae6fd"/><g fill="#0369a1"><circle cx="17" cy="27" r="2.5"/><circle cx="24" cy="27" r="2.5"/><circle cx="31" cy="27" r="2.5"/><circle cx="24" cy="33" r="2.5"/></g></svg>'
   },
@@ -222,11 +222,19 @@ export const FIRST_TASTE_KEYS = [
 ];
 
 // 跨局进度 key
+// 决策（写进 newgames-log.md）：把 chess 加进 WIN_PROGRESS，「四款全胜」升级为「五款全胜」。
+// 理由：象棋是第五款正式游戏，不计入会让"全胜"名不副实；已解锁的老用户不受影响（解锁幂等），
+// 未解锁者的门槛从四款提高到五款。成就 key 保持 win_all_four 不变（幂等 + 老数据兼容），
+// 名称 / 描述 / 提示已同步改成"五款"。
+// 决策（第六款你画我猜 drawguess）：**不**加进 WIN_PROGRESS，「五款全胜」口径保持不变。
+// 理由：画猜的"赢"是回合积分第一（多人、可能并列），与对弈类"击败对手"的胜利语义不同；
+// 且画猜的结算点在阶段 D 才落地。成就名 / 描述 / 提示与实际口径一致，无需改动。
 const WIN_PROGRESS = {
   gomoku: "win_gomoku",
   go: "win_go",
   uno: "win_uno",
-  ludo: "win_ludo"
+  ludo: "win_ludo",
+  chess: "win_chess"
 };
 const BOT_STREAK_KEY = "bot_streak";
 
@@ -311,7 +319,7 @@ export async function judgeSettle(env, info) {
       if (won && Number.isFinite(quickMs) && quickMs >= 0 && quickMs < QUICK_WIN_MS) keys.push("quick_win");
       if (won && deficit >= COMEBACK_DEFICIT) keys.push("comeback_win");
 
-      // 四款各赢一局：先落"赢过"标记，四款都赢过才解锁
+      // 五款各赢一局：先落"赢过"标记，五款都赢过才解锁（成就 key 仍是 win_all_four）
       const winKey = WIN_PROGRESS[game];
       if (winKey) {
         if (won) await setProgress(db, userId, winKey, 1, now);

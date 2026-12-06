@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniArcade — 中国象棋</title>
+  <link rel="stylesheet" href="style.css?v=20261206f">
+  <script src="a11y.js?v=20261206f"></script>
+  <script src="prefs.js?v=20261206f"></script>
+  <script src="settings.js?v=20261206f"></script>
+</head>
+<body>
+  <div class="app">
+    <nav class="top-nav" data-nav="chess" data-guide="chess" data-back="index.html" data-back-label="返回游戏列表"></nav>
+
+    <h1>中国象棋</h1>
+    <p id="status" class="status">红方先手，请走子</p>
+    <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+
+    <div class="game-area">
+      <aside class="player-panel red-panel" id="panelRed">
+        <div class="player-badge red-badge">红</div>
+        <div class="player-name" id="redName">红方</div>
+        <div class="stat-row">
+          <span class="stat-label">吃子</span>
+          <span class="stat-value" id="redCaptures">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">胜场</span>
+          <span class="stat-value" id="redWins">0</span>
+        </div>
+      </aside>
+
+      <div class="chess-board-wrap">
+        <div id="board" class="chess-board"></div>
+        <div id="resultBanner" class="result-banner hidden" aria-live="polite">
+          <div class="result-title" id="resultTitle">红方获胜</div>
+          <div class="result-sub" id="resultSub"></div>
+        </div>
+      </div>
+
+      <aside class="player-panel black-panel" id="panelBlack">
+        <div class="player-badge black-badge">黑</div>
+        <div class="player-name" id="blackName">黑方</div>
+        <div class="stat-row">
+          <span class="stat-label">吃子</span>
+          <span class="stat-value" id="blackCaptures">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">胜场</span>
+          <span class="stat-value" id="blackWins">0</span>
+        </div>
+      </aside>
+    </div>
+
+    <div class="bot-bar">
+      <label class="bot-toggle"><input type="checkbox" id="vsBot"> 人机对战</label>
+      <label class="bot-select">难度
+        <select id="botLevel">
+          <option value="easy">轻松拿捏</option>
+          <option value="normal" selected>旗鼓相当</option>
+          <option value="hard">无法反制</option>
+        </select>
+      </label>
+      <label class="bot-select">我执
+        <select id="botSide">
+          <option value="red" selected>红（我先手）</option>
+          <option value="black">黑（电脑先手）</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="controls">
+      <button id="undoBtn" class="btn btn-ghost">悔棋</button>
+      <button id="restart" class="btn">重新开始</button>
+      <button id="soundToggle" class="btn btn-ghost">音效：开</button>
+      <a id="onlineLink" class="btn btn-ghost" href="chess.html">联机对弈</a>
+    </div>
+
+    <section class="chess-movebox" aria-label="棋谱">
+      <div class="chess-movebox-head">
+        <h2>棋谱</h2>
+        <span id="moveCountLabel" class="chess-move-count">0 手</span>
+      </div>
+      <ol id="moveList" class="chess-moves"></ol>
+      <p id="moveEmpty" class="chess-moves-empty">开局后每一步的中文记谱会记在这里</p>
+    </section>
+
+    <section id="feed" class="feed feed-solo" aria-label="战报"></section>
+  </div>
+  <script src="boot-check.js?v=20261206f"></script>
+  <script src="guide-data.js?v=20261206f"></script>
+  <script src="guide.js?v=20261206f"></script>
+  <script src="nav.js?v=20261206f"></script>
+  <script src="sound-synth.js?v=20261206f"></script>
+  <script src="sound-files.js?v=20261206f"></script>
+  <script src="sound.js?v=20261206f"></script>
+  <script src="ai-core.js?v=20261206f"></script>
+  <script src="chess-core.js?v=20261206f"></script>
+  <script src="chess-board.js?v=20261206f"></script>
+  <script src="feed.js?v=20261206f"></script>
+  <script src="chess-solo.js?v=20261206f"></script>
+</body>
+</html>

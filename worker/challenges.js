@@ -17,10 +17,17 @@ import { readJsonLimited } from "./security.js";
 import { isBotPid } from "./ai-bot.js";
 import { liveRoomOf, roomStubFor } from "./room-db.js";
 import { checkWinner, GOMOKU_SIZE } from "./game-room.js";
+// 象棋：走子合法性 / 终局判定只读复用 worker/chess-rules.js（纯函数模块），不另写一套规则
+import {
+  INIT_FEN, RED, BLACK, ROWS, COLS,
+  fenToBoard, boardToFen, findLegalMove, inCheck, outcome, notation,
+  positionEntry, repetitionVerdict,
+  applyMove as applyChessBoardMove, other as otherChessSide
+} from "./chess-rules.js";
 
-// ===== 规则常量（本次范围：只做五子棋）=====
-export const CHALLENGE_GAMES = ["gomoku"];
-const GAME_LABEL = { gomoku: "五子棋" };
+// ===== 规则常量 =====
+export const CHALLENGE_GAMES = ["gomoku", "chess"];
+const GAME_LABEL = { gomoku: "五子棋", chess: "中国象棋" };
 
 // 每一步的时限：72 小时。超时即判当前该走的一方负（服务端判定）。
 export const TURN_MS = 72 * 60 * 60 * 1000;
@@ -61,9 +68,21 @@ export function newBoard() {
   return Array.from({ length: GOMOKU_SIZE }, () => new Array(GOMOKU_SIZE).fill(0));
 }
 
-export function parseBoard(raw) {
+export function parseBoard(raw, game = "gomoku") {
   let v;
   try { v = typeof raw === "string" ? JSON.parse(raw) : raw; } catch (e) { return null; }
+  if (game === "chess") {
+    if (!Array.isArray(v) || v.length !== ROWS) return null;
+    for (const row of v) {
+      if (!Array.isArray(row) || row.length !== COLS) return null;
+      for (const cell of row) {
+        if (cell === null) continue;
+        if (!cell || typeof cell !== "object") return null;
+        if (typeof cell.type !== "string" || (cell.side !== RED && cell.side !== BLACK)) return null;
+      }
+    }
+    return v;
+  }
   if (!Array.isArray(v) || v.length !== GOMOKU_SIZE) return null;
   for (const row of v) {
     if (!Array.isArray(row) || row.length !== GOMOKU_SIZE) return null;
@@ -72,10 +91,16 @@ export function parseBoard(raw) {
   return v;
 }
 
-export function parseMoves(raw) {
+// 走子序列：五子棋 [行, 列, 座位]；象棋 [起点行, 起点列, 终点行, 终点列, 座位]
+export function parseMoves(raw, game = "gomoku") {
   let v;
   try { v = typeof raw === "string" ? JSON.parse(raw) : raw; } catch (e) { return []; }
   if (!Array.isArray(v)) return [];
+  if (game === "chess") {
+    return v.filter((m) => Array.isArray(m) && m.length >= 5
+      && Number.isInteger(m[0]) && Number.isInteger(m[1])
+      && Number.isInteger(m[2]) && Number.isInteger(m[3]) && (m[4] === 1 || m[4] === 2));
+  }
   return v.filter((m) => Array.isArray(m) && m.length >= 3
     && Number.isInteger(m[0]) && Number.isInteger(m[1]) && (m[2] === 1 || m[2] === 2));
 }
@@ -105,9 +130,10 @@ export function newChallengeId() {
 
 export function newChallengeRow(info) {
   const now = Number(info.now) || Date.now();
+  const game = info.game === "chess" ? "chess" : "gomoku";
   return {
     id: String(info.id),
-    game: "gomoku",
+    game,
     challenger_user_id: String(info.challengerUserId),
     challenger_name: String(info.challengerName || "").slice(0, 12),
     challenger_uid: String(info.challengerUid || ""),
@@ -115,10 +141,10 @@ export function newChallengeRow(info) {
     opponent_name: String(info.opponentName || "").slice(0, 12),
     opponent_uid: String(info.opponentUid || ""),
     status: "active",
-    board_json: JSON.stringify(newBoard()),
+    board_json: JSON.stringify(game === "chess" ? fenToBoard(INIT_FEN) : newBoard()),
     moves_json: "[]",
     move_count: 0,
-    turn: 1,                       // 发起方（黑）先走
+    turn: 1,                       // 发起方先走（五子棋执黑 / 象棋执红）
     winner: 0,
     reason: "",
     win_line_json: "[]",
@@ -182,6 +208,74 @@ export function applyMove(row, seat, r, c, now = Date.now()) {
   row.turn_started_at = now;
   row.turn_deadline = now + TURN_MS;
   return { ok: true, finished: false, winner: 0, reason: "", line: [] };
+}
+
+// ===== 象棋：走一步（判定只读复用 worker/chess-rules.js）=====
+// 座位 1 = 发起方执红（先手）、座位 2 = 应战方执黑。
+// 局面记录（重复局面 / 长将判定用）不落库：由 moves_json 从初始局面重放得到（纯函数、确定性）。
+function validCoord(p) {
+  return !!p && Number.isInteger(p.r) && Number.isInteger(p.c)
+    && p.r >= 0 && p.r < ROWS && p.c >= 0 && p.c < COLS;
+}
+
+export function chessPositions(moves) {
+  let board = fenToBoard(INIT_FEN);
+  let side = RED;
+  const history = [positionEntry(board, side)];
+  for (const m of moves) {
+    const mv = findLegalMove(board, side, { r: m[0], c: m[1] }, { r: m[2], c: m[3] });
+    if (!mv) break;
+    board = applyChessBoardMove(board, mv);
+    side = otherChessSide(side);
+    history.push(positionEntry(board, side));
+  }
+  return history;
+}
+
+export function applyChessMove(row, seat, from, to, now = Date.now()) {
+  if (!row || String(row.status) !== "active") {
+    return { ok: false, error: "这局挑战书已经结束", status: 409 };
+  }
+  if (seat !== 1 && seat !== 2) return { ok: false, error: "只能操作自己参与的挑战书", status: 403 };
+  if (Number(row.turn) !== seat) return { ok: false, error: "还没轮到你", status: 409 };
+  if (!validCoord(from) || !validCoord(to)) return { ok: false, error: "走法坐标无效", status: 400 };
+  const board = parseBoard(row.board_json, "chess");
+  if (!board) return { ok: false, error: "棋盘数据异常", status: 500 };
+  const side = seat === 1 ? RED : BLACK;
+  const move = findLegalMove(board, side, from, to);   // 服务端校验：非法走法与送将都被拒绝
+  if (!move) return { ok: false, error: "这一步不合规则（不能送将，也不能走被蹩住的路）", status: 400 };
+
+  const note = notation(board, move);
+  const next = applyChessBoardMove(board, move);
+  const nextSide = otherChessSide(side);
+  const check = inCheck(next, nextSide);
+  const moves = parseMoves(row.moves_json, "chess");
+  moves.push([from.r, from.c, to.r, to.c, seat]);
+  row.board_json = JSON.stringify(next);
+  row.moves_json = JSON.stringify(moves);
+  row.move_count = moves.length;
+  row.updated_at = now;
+
+  const oc = outcome(next, nextSide);
+  if (oc.over) {
+    const win = oc.winner === RED ? 1 : 2;
+    finish(row, win, oc.reason, now, []);
+    return { ok: true, finished: true, winner: win, reason: oc.reason, notation: note, check };
+  }
+  const rv = repetitionVerdict(chessPositions(moves));
+  if (rv.repeated) {
+    if (rv.verdict === "loss") {
+      const win = rv.loser === RED ? 2 : 1;
+      finish(row, win, "perpetual_check", now, []);
+      return { ok: true, finished: true, winner: win, reason: "perpetual_check", notation: note, check };
+    }
+    finish(row, 3, "repetition", now, []);
+    return { ok: true, finished: true, winner: 3, reason: "repetition", notation: note, check };
+  }
+  row.turn = otherSeat(seat);
+  row.turn_started_at = now;
+  row.turn_deadline = now + TURN_MS;
+  return { ok: true, finished: false, winner: 0, reason: "", notation: note, check };
 }
 
 // 认输：认输方判负
@@ -305,14 +399,16 @@ export async function notifyChallenge(env, userIds, message) {
 // ===== 对外状态字段（不返回 user_id，与排行榜 / 周榜一致只给昵称 + UID）=====
 export function publicChallenge(row, viewerUserId, now = Date.now(), full = true) {
   const seat = seatOf(row, viewerUserId);
-  const moves = parseMoves(row.moves_json);
+  const game = String(row.game || "gomoku");
+  const isChess = game === "chess";
+  const moves = parseMoves(row.moves_json, game);
   const lastMove = moves.length ? moves[moves.length - 1] : null;
   const active = String(row.status) === "active";
   const deadline = Number(row.turn_deadline) || 0;
   const base = {
     id: String(row.id),
-    game: String(row.game || "gomoku"),
-    gameLabel: GAME_LABEL[String(row.game || "gomoku")] || String(row.game || ""),
+    game,
+    gameLabel: GAME_LABEL[game] || game,
     status: String(row.status || "active"),
     turn: Number(row.turn) || 1,
     move_count: Number(row.move_count) || 0,
@@ -321,7 +417,11 @@ export function publicChallenge(row, viewerUserId, now = Date.now(), full = true
     challenger: { name: String(row.challenger_name || ""), uid: String(row.challenger_uid || "") },
     opponent: { name: String(row.opponent_name || ""), uid: String(row.opponent_uid || "") },
     me: { seat, is_turn: seat > 0 && active && Number(row.turn) === seat },
-    last_move: lastMove ? { row: lastMove[0], col: lastMove[1], seat: lastMove[2] } : null,
+    last_move: lastMove
+      ? (isChess
+        ? { from: { r: lastMove[0], c: lastMove[1] }, to: { r: lastMove[2], c: lastMove[3] }, seat: lastMove[4] }
+        : { row: lastMove[0], col: lastMove[1], seat: lastMove[2] })
+      : null,
     turn_started_at: Number(row.turn_started_at) || 0,
     turn_deadline: deadline,
     remaining_ms: active ? Math.max(0, deadline - now) : 0,
@@ -336,13 +436,15 @@ export function publicChallenge(row, viewerUserId, now = Date.now(), full = true
     const v = JSON.parse(row.win_line_json || "[]");
     if (Array.isArray(v)) winLine = v;
   } catch (e) { /* 坏数据按空数组 */ }
+  const board = parseBoard(row.board_json, game) || (isChess ? fenToBoard(INIT_FEN) : newBoard());
   return {
     ...base,
-    board: parseBoard(row.board_json) || newBoard(),
+    board,
     moves,
     win_line: winLine,
     turn_ms: TURN_MS,
-    note: CHALLENGE_NOTE
+    note: CHALLENGE_NOTE,
+    ...(isChess ? { fen: boardToFen(board, Number(row.turn) === 2 ? BLACK : RED) } : {})
   };
 }
 
@@ -430,7 +532,9 @@ export async function handleChallenges(pathname, request, env) {
         challenge: publicChallenge(cur, user.userId, now, true)
       }, 409);
     }
-    const res = applyMove(cur, seat, data.row, data.col, now);
+    const res = String(cur.game || "gomoku") === "chess"
+      ? applyChessMove(cur, seat, data.from, data.to, now)
+      : applyMove(cur, seat, data.row, data.col, now);
     if (!res.ok) {
       return json({
         error: res.error,
@@ -494,7 +598,7 @@ async function createChallenge(db, env, user, request, now) {
   if (parsed.error) return json({ error: parsed.error }, 400);
   const data = parsed.data || {};
   const game = String(data.game || "gomoku").toLowerCase();
-  if (!CHALLENGE_GAMES.includes(game)) return json({ error: "目前只支持五子棋挑战书" }, 400);
+  if (!CHALLENGE_GAMES.includes(game)) return json({ error: "目前只支持五子棋与中国象棋挑战书" }, 400);
   const opponentUid = String(data.opponentUid || "").trim();
   if (!UID_RE.test(opponentUid)) return json({ error: "对手 UID 格式不正确" }, 400);
 
@@ -527,6 +631,7 @@ async function createChallenge(db, env, user, request, now) {
   const id = newChallengeId();
   const row = newChallengeRow({
     id,
+    game,
     challengerUserId: user.userId,
     challengerName: user.displayName,
     challengerUid: user.uid,

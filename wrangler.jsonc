@@ -12,7 +12,14 @@
 
   "assets": {
     "directory": "./web",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    // 你画我猜词库 web/draw-words.js 只被服务端 bundle import，绝不能当静态资源被下载（拿到词库 = 猜词作弊）。
+    // 静态资源默认由边缘直接返回、根本不进 worker/index.js，所以必须用 run_worker_first 把这些路径
+    // 先交给 User Worker，由 worker/index.js 的 isWordListPath() 统一返回 404；其余资源与四款老游戏不受影响。
+    // 用通配而不是逐个列举：/%64raw-words.js、/draw-words%2Ejs、//draw-words.js、/./draw-words.js 这类
+    // 编码 / 归一化变体在匹配前就可能被边缘改写，逐条列举必然漏。"/%*" 兜住「首字符被百分号编码」的写法
+    // （这类路径在 web/ 里没有任何合法资源，交给 Worker 后仍会原样落到 ASSETS）。
+    "run_worker_first": ["/*draw-words*", "/%*"]
   },
 
   "durable_objects": {
@@ -32,6 +39,14 @@
       {
         "name": "GO_ROOM",
         "class_name": "GoRoom"
+      },
+      {
+        "name": "CHESS_ROOM",
+        "class_name": "ChessRoom"
+      },
+      {
+        "name": "DRAW_ROOM",
+        "class_name": "DrawRoom"
       }
     ]
   },
@@ -60,6 +75,14 @@
     {
       "tag": "v4",
       "new_sqlite_classes": ["GoRoom"]
+    },
+    {
+      "tag": "v5",
+      "new_sqlite_classes": ["ChessRoom"]
+    },
+    {
+      "tag": "v6",
+      "new_sqlite_classes": ["DrawRoom"]
     }
   ]
 }

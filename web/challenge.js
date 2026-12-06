@@ -1,5 +1,6 @@
 // T5 挑战书前端：只展示服务端给的状态，只把"我想走哪一步 / 我要认输 / 我要发起"发给服务端。
 // 不判定胜负、不产生任何结果、不上报成绩；同源脚本、无框架、无内联脚本，所有文本都走 textContent。
+// 支持两款：五子棋（点格子落子）与中国象棋（先点棋子看落点，再点落点走子）。
 (function () {
   const el = (id) => document.getElementById(id);
   const listEl = el("challengeList");
@@ -9,16 +10,21 @@
   const statusEl = el("challengeStatus");
   const metaEl = el("challengeMeta");
   const boardEl = el("challengeBoard");
+  const chessEl = el("challengeChessBoard");
   const hintEl = el("challengeHint");
   const resignBtn = el("challengeResign");
   const refreshBtn = el("challengeRefresh");
   const uidInput = el("challengeUid");
+  const gameSelect = el("challengeGame");
   const createBtn = el("challengeCreate");
   const createHintEl = el("challengeCreateHint");
 
   let current = null;      // 正在看的挑战书（服务端返回的完整状态）
   let currentId = "";
-  let cells = [];          // 15×15 的格子按钮，只建一次
+  let cells = [];          // 五子棋 15×15 的格子按钮，只建一次
+  let chessApi = null;     // 象棋棋盘渲染器
+  let selected = null;     // 象棋：已选中的棋子 { r, c }
+  let targets = [];        // 象棋：选中棋子的合法落点（仅提示，服务端才判定）
   let pollTimer = 0;
   let reqSeq = 0;
 
@@ -47,11 +53,27 @@
     return `${(side && side.name) || "玩家"}${uid}`;
   }
 
+  function isChess(c) {
+    return !!c && c.game === "chess";
+  }
+
+  function reasonText(c) {
+    if (isChess(c)) {
+      const map = {
+        checkmate: "将死", stalemate: "困毙", perpetual_check: "长将判负",
+        repetition: "三次重复和棋", resign: "对方认输", timeout: "对方超时"
+      };
+      return map[c.reason] || "终局";
+    }
+    return c.reason === "resign" ? "对方认输" : c.reason === "timeout" ? "对方超时" : "五子连珠";
+  }
+
   function statusText(c) {
     if (c.status === "finished") {
-      if (c.reason === "draw") return "平局（棋盘已满）";
-      const why = c.reason === "resign" ? "对方认输" : c.reason === "timeout" ? "对方超时" : "五子连珠";
-      return `${sideName(c, c.winner)} 获胜 · ${why}`;
+      if (c.winner === 3 || c.reason === "draw" || c.reason === "repetition") {
+        return isChess(c) ? "和棋（三次重复）" : "平局（棋盘已满）";
+      }
+      return `${sideName(c, c.winner)} 获胜 · ${reasonText(c)}`;
     }
     return c.me.is_turn ? "轮到你走" : `等 ${sideName(c, c.turn)} 走`;
   }
@@ -78,6 +100,7 @@
     }
   }
 
+  // ===== 五子棋棋盘 =====
   function buildBoard(size) {
     boardEl.replaceChildren();
     cells = [];
@@ -96,7 +119,7 @@
     }
   }
 
-  function renderBoard(c) {
+  function renderGomokuBoard(c) {
     const board = c.board || [];
     const size = board.length || 15;
     if (cells.length !== size) buildBoard(size);
@@ -115,6 +138,58 @@
     }
   }
 
+  // ===== 象棋棋盘 =====
+  function renderChessBoard() {
+    const c = current;
+    if (!c || !chessEl) return;
+    if (!chessApi) {
+      chessApi = MiniArcadeChessBoard.mount(chessEl);
+      chessApi.onCellClick = onChessCell;
+    }
+    chessApi.render({
+      board: c.board || [],
+      flipped: c.me.seat === 2,          // 执黑时翻转：自己始终在下方
+      lastMove: c.last_move && c.last_move.from ? { from: c.last_move.from, to: c.last_move.to } : null,
+      selected,
+      targets,
+      inCheck: ""
+    });
+  }
+
+  function onChessCell(r, col) {
+    const c = current;
+    if (!c || c.status !== "active" || !c.me.is_turn) return;
+    const Chess = window.MiniArcadeChess;
+    if (!Chess) return;
+    const board = c.board || [];
+    const mySide = c.me.seat === 1 ? Chess.RED : Chess.BLACK;
+    if (selected && targets.some((t) => t.r === r && t.c === col)) {
+      const from = selected;
+      selected = null;
+      targets = [];
+      act(`/api/challenges/${encodeURIComponent(c.id)}/move`, { from, to: { r, c: col } });
+      return;
+    }
+    const p = board[r] && board[r][col];
+    if (p && p.side === mySide) {
+      if (selected && selected.r === r && selected.c === col) {
+        selected = null;
+        targets = [];
+      } else {
+        selected = { r, c: col };
+        targets = Chess.legalMovesFrom(board, r, col).map((m) => ({ r: m.to.r, c: m.to.c }));
+        if (!targets.length) setHint("这个子现在没有能走的地方");
+      }
+      renderChessBoard();
+      return;
+    }
+    if (selected) {
+      selected = null;
+      targets = [];
+      renderChessBoard();
+    }
+  }
+
   function renderDetail() {
     const c = current;
     if (!c) {
@@ -125,15 +200,17 @@
     }
     if (statusEl) statusEl.textContent = statusText(c);
     if (metaEl) {
-      const parts = [
-        `黑：${sideName(c, 1)}`,
-        `白：${sideName(c, 2)}`,
-        `第 ${c.move_count} 手`
-      ];
+      const parts = isChess(c)
+        ? [`红：${sideName(c, 1)}`, `黑：${sideName(c, 2)}`, `第 ${c.move_count} 手`]
+        : [`黑：${sideName(c, 1)}`, `白：${sideName(c, 2)}`, `第 ${c.move_count} 手`];
       if (c.status === "active") parts.push(leftText(c.remaining_ms));
       metaEl.textContent = parts.join(" · ");
     }
-    renderBoard(c);
+    const chess = isChess(c);
+    if (boardEl) boardEl.classList.toggle("hidden", chess);
+    if (chessEl) chessEl.classList.toggle("hidden", !chess);
+    if (chess) renderChessBoard();
+    else renderGomokuBoard(c);
     if (resignBtn) resignBtn.disabled = c.status !== "active";
   }
 
@@ -162,6 +239,8 @@
         return;
       }
       current = data.challenge;
+      selected = null;
+      targets = [];
       renderDetail();
       setHint("");
     } catch (e) {
@@ -187,6 +266,8 @@
       const data = await res.json().catch(() => ({}));
       if (data.challenge) {
         current = data.challenge;
+        selected = null;
+        targets = [];
         renderDetail();
       }
       setHint(res.ok ? "" : (data.error || `操作失败（HTTP ${res.status}）`));
@@ -222,12 +303,13 @@
         setCreateHint("先填对手的 UID");
         return;
       }
+      const game = gameSelect && gameSelect.value === "chess" ? "chess" : "gomoku";
       setCreateHint("发送中…");
       try {
         const res = await fetch("/api/challenges", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ game: "gomoku", opponentUid })
+          body: JSON.stringify({ game, opponentUid })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {

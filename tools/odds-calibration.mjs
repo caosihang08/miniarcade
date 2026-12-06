@@ -5,7 +5,7 @@
 // 用法：
 //   1) 先导出样本（wrangler 的 --json 输出）：
 //      npx wrangler d1 execute miniarcade-db --remote --json --command "
-//        SELECT o.game, o.method, o.win_prob, o.seat, g.winner
+//        SELECT g.game, o.method, o.win_prob, o.seat, g.winner
 //        FROM game_odds o JOIN games g ON g.game_id = o.game_id
 //        WHERE g.winner IN (1, 2) AND o.seat IN (1, 2)
 //        LIMIT 200000" > odds-export.json

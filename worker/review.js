@@ -12,6 +12,7 @@ import { getCurrentUser } from "./auth.js";
 import { json, parseJsonArray } from "./http.js";
 import { TRACK, STARTS, stepPiece, progressOf, clonePos } from "./ludo-rules.js";
 import { DEGRADED_METHODS, MAX_ODDS_ROWS, ODDS_NOTE } from "./odds.js";
+import * as Chess from "./chess-rules.js";
 import "../web/ai-core.js";
 import "../web/go-core.js";
 
@@ -33,15 +34,19 @@ export const REVIEW_AI_NOTE = "AI 建议来自 web/ai-core.js / web/go-core.js �
 export const REVIEW_STATUS = { OK: "ok", EMPTY: "empty", UNSUPPORTED: "unsupported" };
 
 // AI 难度档：只用算法文件里现成的档位，不新增档位、不改参数表
-export const REVIEW_LEVELS = { gomoku: "hard", go: "normal", uno: "hard", ludo: "hard" };
+export const REVIEW_LEVELS = { gomoku: "hard", go: "normal", uno: "hard", ludo: "hard", chess: "hard" };
 // 围棋 MCTS 的预算通过 aiMove 的 opts 传入（算法文件里已有这两个 opts），保证复盘不拖慢请求
 export const REVIEW_GO_PLAYOUTS = 120;
 export const REVIEW_GO_TIME_MS = 150;
+// 象棋的搜索预算同样走 chessMove 已有的 opts（timeMs / maxDepth），不新增档位、不改参数表
+export const REVIEW_CHESS_TIME_MS = 250;
+export const REVIEW_CHESS_MAX_DEPTH = 4;
 
 // 算「关键手」时认的大事件（都来自 T0 事件表）
 export const REVIEW_BIG_EVENTS = new Set([
   "capture", "go_capture", "four", "open_four", "five",
-  "home", "truck", "uno_catch", "penalty", "win", "draw", "resign"
+  "home", "truck", "uno_catch", "penalty", "win", "draw", "resign",
+  "check", "mate"
 ]);
 
 export const REVIEW_INSERT_SQL = `INSERT OR REPLACE INTO game_reviews
@@ -499,6 +504,65 @@ function ludoSteps(row, replay) {
   return { supported: true, steps, movePlies, totalPlies: events.length, names };
 }
 
+// ---- 中国象棋：games.moves = [[fromR, fromC, toR, toC], ...]，replay_json.moves 带中文记谱 ----
+function chessSteps(row, replay) {
+  const list = parseJsonArray(row.moves);
+  if (!list.length) return { supported: false, reason: "这局没有可复盘的走子记录" };
+  if (!AI || typeof AI.chessMove !== "function") {
+    return { supported: false, reason: "象棋决策器未加载，无法给出 AI 建议" };
+  }
+  const notes = Array.isArray(replay.moves) ? replay.moves : [];
+  let board = Chess.fenToBoard(Chess.INIT_FEN);
+  let turn = Chess.RED;
+  const steps = [];
+  const movePlies = [];
+  for (let i = 0; i < list.length; i++) {
+    const mv = list[i];
+    if (!Array.isArray(mv) || mv.length < 4) {
+      return { supported: false, reason: "棋谱数据不完整，无法重建局面" };
+    }
+    const from = { r: Number(mv[0]), c: Number(mv[1]) };
+    const to = { r: Number(mv[2]), c: Number(mv[3]) };
+    const legal = Chess.findLegalMove(board, turn, from, to);
+    if (!legal) return { supported: false, reason: "棋谱数据不完整，无法重建局面" };
+    const before = board.map((line) => line.slice());
+    const side = turn;                                  // 闭包捕获：turn 后面还会变
+    const seat = side === Chess.RED ? 1 : 2;
+    const label = (notes[i] && notes[i].notation) || Chess.notation(board, legal);
+    board = Chess.applyMove(board, legal);
+    const ply = i + 1;
+    movePlies.push(ply);
+    steps.push({
+      ply,
+      seat,
+      kind: "move",
+      actualLabel: label,
+      captured: legal.captured ? 1 : 0,
+      evaluate() {
+        const pick = AI.chessMove(before, side, REVIEW_LEVELS.chess, {
+          seed: seedOf(row.game_id, ply),
+          timeMs: REVIEW_CHESS_TIME_MS,
+          maxDepth: REVIEW_CHESS_MAX_DEPTH
+        });
+        if (!pick || !pick.from || !pick.to) return null;
+        const m = Chess.findLegalMove(before, side, pick.from, pick.to);
+        const aiLabel = m
+          ? Chess.notation(before, m)
+          : `(${pick.from.r + 1},${pick.from.c + 1})→(${pick.to.r + 1},${pick.to.c + 1})`;
+        return {
+          aiLabel,
+          same: pick.from.r === from.r && pick.from.c === from.c
+            && pick.to.r === to.r && pick.to.c === to.c,
+          aiSource: "web/ai-core.js chessMove（只读调用）",
+          aiLevel: REVIEW_LEVELS.chess
+        };
+      }
+    });
+    turn = Chess.other(turn);
+  }
+  return { supported: true, steps, movePlies, totalPlies: list.length };
+}
+
 // ===================================================================
 // T0 事件对齐：把服务端事件挂到步号上
 //  - 第 k 条 move 事件 ↔ movePlies[k]（四款都是"每个动作一条 move 事件"）
@@ -674,11 +738,12 @@ export async function buildReview(db, row, opts = {}) {
   else if (game === "go") built = goSteps(row, replay);
   else if (game === "uno") built = unoSteps(row, replay);
   else if (game === "ludo") built = ludoSteps(row, replay);
+  else if (game === "chess") built = chessSteps(row, replay);
   else {
     return {
       ...base,
       status: REVIEW_STATUS.UNSUPPORTED,
-      reason: "这款游戏不在复盘教练的范围内（只支持五子棋 / 围棋 / UNO / 飞行棋）",
+      reason: "这款游戏不在复盘教练的范围内（只支持五子棋 / 围棋 / UNO / 飞行棋 / 中国象棋）",
       keys: [], ranges: [], summary: "", evaluated: 0, aiCalls: 0, truncated: false,
       computeMs: Math.max(0, nowMs() - t0)
     };
@@ -724,11 +789,15 @@ export async function buildReview(db, row, opts = {}) {
   const aligned = alignEvents(t0Events, built.movePlies, built.steps);
   for (const s of built.steps) s.events = aligned.byPly.get(s.ply) || [];
 
-  // 座位名：五子棋 / 围棋用 games 的 black_name / white_name；UNO / 飞行棋用回放里的座位名
+  // 座位名：五子棋 / 围棋用 games 的 black_name / white_name；象棋用红 / 黑；UNO / 飞行棋用回放里的座位名
   const nameOf = (seat) => {
     if (game === "gomoku" || game === "go") {
       const n = Number(seat) === 2 ? row.white_name : row.black_name;
       return `${Number(seat) === 2 ? "白" : "黑"}方${n ? "（" + n + "）" : ""}`;
+    }
+    if (game === "chess") {
+      const n = Number(seat) === 2 ? row.white_name : row.black_name;
+      return `${Number(seat) === 2 ? "黑" : "红"}方${n ? "（" + n + "）" : ""}`;
     }
     return (built.names && built.names[String(seat)]) || `座位 ${seat}`;
   };
@@ -790,7 +859,7 @@ export async function buildReview(db, row, opts = {}) {
   const maxPly = odds.length ? Math.max(...odds.map((r) => r.ply)) : 0;
   const oddsComplete = maxPly >= built.totalPlies;
   let winnerText = "";
-  if (game === "gomoku" || game === "go") {
+  if (game === "gomoku" || game === "go" || game === "chess") {
     const w = Number(row.winner) || 0;
     if (w === 1 || w === 2) winnerText = `终局由${nameOf(w)}取胜`;
     else if (w === 3 || w === 0) winnerText = "终局为和棋";

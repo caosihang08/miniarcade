@@ -176,6 +176,8 @@ function render() {
     const watchPage = p.activeGame === "uno" ? "uno.html"
       : p.activeGame === "ludo" ? "ludo.html"
       : p.activeGame === "go" ? "go-online.html"
+      : p.activeGame === "chess" ? "chess.html"
+      : p.activeGame === "drawguess" ? "draw.html"
       : "multiplayer.html";
     el("liveBadge").href = watchPage + "?room=" + encodeURIComponent(p.activeRoom);
   }
@@ -211,7 +213,7 @@ function renderPerGame(p) {
   const box = el("perGame");
   if (!box) return;
   const games = p.byGame || {};
-  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"], ["ludo", "老北京飞行棋"]];
+  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"], ["ludo", "老北京飞行棋"], ["chess", "中国象棋"], ["drawguess", "你画我猜"]];
   box.innerHTML = "";
   for (const [key, label] of items) {
     const st = games[key] || { wins: 0, losses: 0, draws: 0, rating: 1000 };
@@ -478,7 +480,10 @@ el("copyUidBtn").addEventListener("click", async () => {
 });
 
 // ===== 最近对局（仅本人可见）=====
-const REASON_LABEL = { five: "五连", draw: "棋盘下满", resign: "认输", count: "数子" };
+const REASON_LABEL = {
+  five: "五连", draw: "棋盘下满", resign: "认输", count: "数子",
+  checkmate: "将死", stalemate: "困毙", repetition: "三次重复和棋", perpetual_check: "长将判负"
+};
 
 function fmtDur(ms) {
   const total = Math.round((ms || 0) / 1000);
@@ -598,6 +603,54 @@ function recentRow(g) {
     const replayBtn = document.createElement("button");
     replayBtn.className = "btn btn-ghost btn-small";
     replayBtn.textContent = "回放";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 中国象棋：1v1，将死 / 困毙 / 长将 / 认输结束；带棋谱回放（1 号位执红，存在 black_user_id 列里）
+  if (g.game === "chess") {
+    l1.textContent = `中国象棋 · ${isBlack ? "执红" : "执黑"} 对 ${oppName || "对手"}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || "结束"}`;
+    info.append(l1, l2);
+
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "象棋";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "回放";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 你画我猜：多人回合制，胜负看服务端结算表（分数第一算赢）；回放是「回合回放」
+  if (g.game === "drawguess") {
+    const rows = MiniArcadeScoreboard.parse(g.score_json);
+    const total = rows.length || MiniArcadeScoreboard.parse(g.players_json).length;
+    const mySeat = g.black_user_id === (profile && profile.userId) ? 1
+      : g.white_user_id === (profile && profile.userId) ? 2 : 0;
+    const mine = mySeat ? rows.find((r) => Number(r.seat) === mySeat) : null;
+    const won = !!mine && !!mine.isWinner;
+    badge.className = "recent-result " + (rows.length ? (won ? "win" : "lose") : "draw");
+    badge.textContent = rows.length ? (won ? "胜" : "负") : "局";
+    l1.textContent = `你画我猜 · ${total || "?"} 人局`
+      + (mine ? ` · ${mine.score || 0} 分` : "")
+      + (rows.length ? ` · 冠军 ${(rows.find((r) => r.isWinner) || {}).name || "—"}` : "");
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 回合 · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "你画我猜";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "回合回放";
     replayBtn.addEventListener("click", () => {
       location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
     });

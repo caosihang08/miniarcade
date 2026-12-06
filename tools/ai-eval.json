@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-03T14:34:46.359Z",
+  "at": "2026-12-05T20:06:56.984Z",
   "matrix": {
     "gomoku": {
       "normal>easy": {
@@ -60,6 +60,26 @@
         "draws": 0,
         "rate": 0.533
       }
+    },
+    "chess": {
+      "normal>easy": {
+        "games": 4,
+        "wins": 4,
+        "draws": 0,
+        "rate": 1
+      },
+      "hard>easy": {
+        "games": 4,
+        "wins": 4,
+        "draws": 0,
+        "rate": 1
+      },
+      "hard>normal": {
+        "games": 4,
+        "wins": 4,
+        "draws": 0,
+        "rate": 1
+      }
     }
   },
   "tuning": {
@@ -103,5 +123,27 @@
       "msPerGame": 510
     }
   },
-  "tuned": null
+  "chessTiming": {
+    "easy": {
+      "steps": 40,
+      "p50": 0,
+      "p95": 1,
+      "max": 1,
+      "avgDepth": 1
+    },
+    "normal": {
+      "steps": 40,
+      "p50": 7,
+      "p95": 21,
+      "max": 34,
+      "avgDepth": 3
+    },
+    "hard": {
+      "steps": 40,
+      "p50": 1081,
+      "p95": 1202,
+      "max": 1202,
+      "avgDepth": 5.33
+    }
+  }
 }

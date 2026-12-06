@@ -77,5 +77,7 @@ export function roomStubFor(env, game, roomId) {
   if (g === "uno") return env.UNO_ROOM ? env.UNO_ROOM.getByName(roomId) : null;
   if (g === "ludo") return env.LUDO_ROOM ? env.LUDO_ROOM.getByName(roomId) : null;
   if (g === "go") return env.GO_ROOM ? env.GO_ROOM.getByName(roomId) : null;
+  if (g === "chess") return env.CHESS_ROOM ? env.CHESS_ROOM.getByName(roomId) : null;
+  if (g === "drawguess") return env.DRAW_ROOM ? env.DRAW_ROOM.getByName(roomId) : null;
   return env.GAME_ROOM ? env.GAME_ROOM.getByName(roomId) : null;
 }

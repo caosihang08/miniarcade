@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 小游戏合集</title>
-  <link rel="stylesheet" href="style.css?v=20261205u">
-  <script src="a11y.js?v=20261205u"></script>
-  <script src="prefs.js?v=20261205u"></script>
-  <script src="settings.js?v=20261205u"></script>
+  <link rel="stylesheet" href="style.css?v=20261206f">
+  <script src="a11y.js?v=20261206f"></script>
+  <script src="prefs.js?v=20261206f"></script>
+  <script src="settings.js?v=20261206f"></script>
 </head>
 <body class="home">
   <div class="app home-app">
@@ -60,7 +60,7 @@
     <section class="challenge-entry">
       <div class="section-head">
         <h2 class="section-title">挑战书</h2>
-        <span class="section-hint">异步对弈 · 五子棋</span>
+        <span class="section-hint">异步对弈 · 五子棋 / 中国象棋</span>
       </div>
       <p class="challenge-entry-desc">给对方下一封挑战书：对方不在线也能在方便时走一步，每步 72 小时，超时自动判负。</p>
       <a class="btn btn-small challenge-entry-go" href="challenge.html">打开挑战书</a>
@@ -156,6 +156,51 @@
           <span class="card-cta">开始游戏 →</span>
         </article>
       </a>
+
+      <!-- 第六款：中国象棋（单机 / 人机） -->
+      <a href="chess-solo.html" class="game-card-link">
+        <article class="game-card">
+          <div class="card-icon card-icon-chess">象</div>
+          <h2>中国象棋</h2>
+          <p>9×10 棋盘、七种棋子；将军、应将、将死、困毙与长将判负一应俱全。</p>
+          <div class="card-tags">
+            <span class="tag tag-green">可玩</span>
+            <span class="tag">单机</span>
+            <span class="tag">人机三档</span>
+          </div>
+          <span class="card-cta">开始游戏 →</span>
+        </article>
+      </a>
+
+      <!-- 第七款：联机中国象棋 -->
+      <a href="chess.html" class="game-card-link">
+        <article class="game-card">
+          <div class="card-icon card-icon-chess">帥</div>
+          <h2>联机中国象棋</h2>
+          <p>创建房间和朋友对弈；红先黑后，中文记谱、实时胜率与复盘都有。</p>
+          <div class="card-tags">
+            <span class="tag tag-green">可玩</span>
+            <span class="tag tag-purple">联机</span>
+            <span class="tag">实时对战</span>
+          </div>
+          <span class="card-cta">开始游戏 →</span>
+        </article>
+      </a>
+
+      <!-- 第八款：你画我猜 -->
+      <a href="draw.html" class="game-card-link">
+        <article class="game-card">
+          <div class="card-icon card-icon-draw">画</div>
+          <h2>你画我猜</h2>
+          <p>2-6 人轮流当画者：画板实时同步，猜对得分，答案只在服务端判定。</p>
+          <div class="card-tags">
+            <span class="tag tag-green">可玩</span>
+            <span class="tag tag-purple">联机</span>
+            <span class="tag">2-6 人</span>
+          </div>
+          <span class="card-cta">开始游戏 →</span>
+        </article>
+      </a>
     </div>
 
     <!-- 公开房间：可直接进入，私密房间不会出现在这里 -->
@@ -177,6 +222,8 @@
         <button class="lb-tab" id="lbTab-uno" data-game="uno" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">UNO</button>
         <button class="lb-tab" id="lbTab-ludo" data-game="ludo" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">老北京飞行棋</button>
         <button class="lb-tab" id="lbTab-go" data-game="go" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">围棋</button>
+        <button class="lb-tab" id="lbTab-chess" data-game="chess" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">中国象棋</button>
+        <button class="lb-tab" id="lbTab-drawguess" data-game="drawguess" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">你画我猜</button>
       </div>
       <p class="section-sub">按积分排序（Elo，初始 1000）· 每项只显示前 20 名真人玩家</p>
       <div id="siteStats" class="site-stats"></div>
@@ -189,13 +236,13 @@
       <span>MiniArcade · 从零开始的项目</span>
     </footer>
   </div>
-  <script src="guide-data.js?v=20261205u"></script>
-  <script src="guide.js?v=20261205u"></script>
-  <script src="nav.js?v=20261205u"></script>
-  <script src="sound-synth.js?v=20261205u"></script>
-  <script src="sound-files.js?v=20261205u"></script>
-  <script src="sound.js?v=20261205u"></script>
-  <script src="seasons.js?v=20261205u"></script>
-  <script src="home.js?v=20261205u"></script>
+  <script src="guide-data.js?v=20261206f"></script>
+  <script src="guide.js?v=20261206f"></script>
+  <script src="nav.js?v=20261206f"></script>
+  <script src="sound-synth.js?v=20261206f"></script>
+  <script src="sound-files.js?v=20261206f"></script>
+  <script src="sound.js?v=20261206f"></script>
+  <script src="seasons.js?v=20261206f"></script>
+  <script src="home.js?v=20261206f"></script>
 </body>
 </html>

@@ -56,16 +56,23 @@ export const CHEER_POOLS = {
   home: ["c_go", "c_clap", "c_great", "c_666"],            // 飞行棋：进地道
   four: ["c_ouch", "c_lucky", "c_666", "c_steady"],        // UNO：+4
   five: ["c_great", "c_666", "c_clap", "c_nice"],          // 五子棋：五连
-  go_capture: ["c_nice", "c_great", "c_666", "c_clap"]     // 围棋：提子
+  go_capture: ["c_nice", "c_great", "c_666", "c_clap"],    // 围棋：提子
+  check: ["c_nice", "c_steady", "c_666", "c_ouch"],        // 象棋：将军
+  mate: ["c_great", "c_666", "c_clap", "c_go"],            // 象棋：将死
+  guessed: ["c_nice", "c_great", "c_666", "c_clap"]        // 你画我猜：有人猜对
 };
 
 // 哪些大事件触发应援按钮：必须按游戏分流
-// （五子棋的 `four` 是"冲四"威胁分类，UNO 的 `four` 才是"+4"，不能混用）
+// （五子棋的 `four` 是"冲四"威胁分类，UNO 的 `four` 才是"+4"，不能混用；
+//   象棋的 `capture` 与飞行棋同名但只对 chess 生效；
+//   画猜的 `guessed` 只对 drawguess 生效，且 `round_start` / `round_end` 不触发应援）
 export const CHEER_TRIGGERS = {
   gomoku: { five: "五连" },
   go: { go_capture: "提子" },
   uno: { four: "+4" },
-  ludo: { capture: "吃子", home: "进地道" }
+  ludo: { capture: "吃子", home: "进地道" },
+  chess: { capture: "吃子", check: "将军", mate: "将死" },
+  drawguess: { guessed: "猜对了" }
 };
 
 // 应援独立节流：与对局内发言（SAY_*）互不影响

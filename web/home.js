@@ -37,7 +37,12 @@ let lbReqSeq = 0;   // 排行榜请求序号：只认最后一次请求的响应
 const LB_HEAD = ["排名", "玩家", "积分", "胜", "负", "平", "胜率", "对局"];
 
 function lbWatchPage(game) {
-  return game === "uno" ? "uno.html" : game === "ludo" ? "ludo.html" : game === "go" ? "go-online.html" : "multiplayer.html";
+  return game === "uno" ? "uno.html"
+    : game === "ludo" ? "ludo.html"
+    : game === "go" ? "go-online.html"
+    : game === "chess" ? "chess.html"
+    : game === "drawguess" ? "draw.html"
+    : "multiplayer.html";
 }
 
 // 名字列：昵称可点进主页；是否附带 #UID 由设置决定（重名玩家可手动打开）。
@@ -274,14 +279,29 @@ async function loadRooms() {
 }
 
 function roomRow(r) {
-  const page = r.game === "uno" ? "uno.html" : r.game === "ludo" ? "ludo.html" : r.game === "go" ? "go-online.html" : "multiplayer.html";
+  const page = r.game === "uno" ? "uno.html"
+    : r.game === "ludo" ? "ludo.html"
+    : r.game === "go" ? "go-online.html"
+    : r.game === "chess" ? "chess.html"
+    : r.game === "drawguess" ? "draw.html"
+    : "multiplayer.html";
   const row = document.createElement("a");
   row.className = "room-row";
   row.href = page + "?room=" + encodeURIComponent(r.room_id);
 
   const game = document.createElement("span");
-  game.className = "room-game " + (r.game === "uno" ? "uno" : r.game === "ludo" ? "ludo" : r.game === "go" ? "go" : "gomoku");
-  game.textContent = r.game === "uno" ? "UNO" : r.game === "ludo" ? "飞行棋" : r.game === "go" ? "围棋" : "五子棋";
+  game.className = "room-game " + (r.game === "uno" ? "uno"
+    : r.game === "ludo" ? "ludo"
+    : r.game === "go" ? "go"
+    : r.game === "chess" ? "chess"
+    : r.game === "drawguess" ? "draw"
+    : "gomoku");
+  game.textContent = r.game === "uno" ? "UNO"
+    : r.game === "ludo" ? "飞行棋"
+    : r.game === "go" ? "围棋"
+    : r.game === "chess" ? "中国象棋"
+    : r.game === "drawguess" ? "你画我猜"
+    : "五子棋";
 
   const main = document.createElement("div");
   main.className = "room-main";

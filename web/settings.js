@@ -129,7 +129,10 @@ const MiniArcadeSettings = (() => {
     go: ["go", "单机围棋"],
     goOnline: ["goLobby", "联机围棋"],
     uno: ["unoLobby", "联机 UNO"],
-    ludo: ["ludoLobby", "老北京飞行棋"]
+    ludo: ["ludoLobby", "老北京飞行棋"],
+    chess: ["chess", "单机中国象棋"],
+    chessOnline: ["chessLobby", "联机中国象棋"],
+    draw: ["drawLobby", "你画我猜"]
   };
   function pageTour() {
     const nav = document.querySelector(".top-nav[data-nav]");
@@ -284,6 +287,8 @@ const MiniArcadeSettings = (() => {
       { text: "围棋", onClick: () => openManual("go") },
       { text: "UNO", onClick: () => openManual("uno") },
       { text: "飞行棋", onClick: () => openManual("ludo") },
+      { text: "象棋", onClick: () => openManual("chess") },
+      { text: "你画我猜", onClick: () => openManual("drawguess") },
       { text: "超时", onClick: () => openManual("limits") }
     ]));
     g3.append(actionRow("指引进度", "清除已看记录，下次进入会重新引导", [

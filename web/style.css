@@ -4031,19 +4031,19 @@ html[data-motion="reduced"] *::after {
 
 /* UNO 牌面：纸纹 + 内描边，牌面字符仍由 CSS 文字绘制 */
 .uno-card.card-r {
-  background: url("img/card-face-r.jpg?v=20261205u") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
+  background: url("img/card-face-r.jpg?v=20261206f") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
 }
 .uno-card.card-y {
-  background: url("img/card-face-y.jpg?v=20261205u") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
+  background: url("img/card-face-y.jpg?v=20261206f") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
 }
 .uno-card.card-g {
-  background: url("img/card-face-g.jpg?v=20261205u") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
+  background: url("img/card-face-g.jpg?v=20261206f") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
 }
 .uno-card.card-b {
-  background: url("img/card-face-b.jpg?v=20261205u") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
+  background: url("img/card-face-b.jpg?v=20261206f") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
 }
 .uno-card.card-w {
-  background: url("img/card-face-w.jpg?v=20261205u") center / cover no-repeat,
+  background: url("img/card-face-w.jpg?v=20261206f") center / cover no-repeat,
     conic-gradient(from 45deg, #e5484d 0 25%, #f5c518 0 50%, #30a46c 0 75%, #3b82f6 0 100%);
 }
 
@@ -4056,14 +4056,14 @@ html[data-motion="reduced"] *::after {
     radial-gradient(circle at 18% 12%, rgba(123, 63, 181, 0.1), transparent 34%),
     radial-gradient(circle at 82% 88%, rgba(31, 138, 91, 0.1), transparent 36%),
     linear-gradient(158deg, rgba(42, 33, 25, 0.72), rgba(23, 19, 16, 0.78) 55%, rgba(34, 25, 16, 0.72)),
-    url("img/board-brick.jpg?v=20261205u");
+    url("img/board-brick.jpg?v=20261206f");
   background-size: auto, auto, auto, auto, auto, auto, 256px 256px;
   background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
 }
 
 /* 中央地道门楼：贴图做底，原有 SVG 门楼叠在上面 */
 .ludo-board .cell.center {
-  background-image: url("img/ludo-gate.jpg?v=20261205u");
+  background-image: url("img/ludo-gate.jpg?v=20261206f");
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -4073,7 +4073,7 @@ html[data-motion="reduced"] *::after {
 body.home {
   background-image:
     radial-gradient(circle at 50% 0%, rgba(163, 113, 247, 0.12), transparent 55%),
-    url("img/home-bg.jpg?v=20261205u");
+    url("img/home-bg.jpg?v=20261206f");
   background-size: auto, cover;
   background-position: center top, center center;
   background-repeat: no-repeat, no-repeat;
@@ -4233,7 +4233,7 @@ body.home {
     linear-gradient(rgba(24, 13, 5, 0.34), rgba(24, 13, 5, 0.34)),
     radial-gradient(120% 120% at 18% 8%, rgba(255, 224, 170, 0.14), transparent 52%),
     radial-gradient(120% 120% at 82% 96%, rgba(0, 0, 0, 0.34), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261205u") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261206f") center / cover no-repeat,
     #8a5a2b;
   border: 1px solid rgba(255, 214, 150, 0.22);
   border-radius: 12px;
@@ -4300,7 +4300,7 @@ body.home {
   background:
     radial-gradient(ellipse at 50% 26%, rgba(52, 196, 120, 0.18), transparent 62%),
     radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.55) 88%),
-    url("img/uno-felt.jpg?v=20261205u") center / cover no-repeat,
+    url("img/uno-felt.jpg?v=20261206f") center / cover no-repeat,
     #0a1710;
   border-color: rgba(120, 220, 165, 0.14);
   box-shadow:
@@ -4358,7 +4358,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.2), rgba(30, 17, 6, 0.2)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.2), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261205u") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261206f") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -5142,4 +5142,344 @@ body.home {
 }
 .challenge-cell.is-win {
   box-shadow: inset 0 0 0 2px #f5d76e;
+}
+
+/* ===================================================================
+   中国象棋：9×10 木纹棋盘 + 楚河汉界 + 内联 SVG 棋子（2026-12-06）
+   棋盘几何全部在 chess-board.js 的 SVG 里，这里只管外观与移动端宽度。
+   =================================================================== */
+.chess-board-wrap {
+  position: relative;
+  width: min(92vw, 520px);
+}
+.chess-board {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 9.1 / 10.1;
+  background:
+    linear-gradient(rgba(30, 17, 6, 0.18), rgba(30, 17, 6, 0.18)),
+    radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.22), transparent 52%),
+    radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
+    url("img/gomoku-wood.jpg?v=20261206f") center / cover no-repeat,
+    #b98a4a;
+  border: 1px solid rgba(255, 214, 150, 0.24);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 7px #2c1a0c,
+    0 0 0 8px rgba(255, 214, 150, 0.16),
+    0 0 0 9px rgba(0, 0, 0, 0.55),
+    0 30px 70px rgba(0, 0, 0, 0.62),
+    inset 0 0 0 1px rgba(255, 231, 190, 0.12);
+  isolation: isolate;
+  touch-action: manipulation;
+}
+.chess-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.chess-grid line,
+.chess-grid rect {
+  stroke: rgba(38, 20, 6, 0.86);
+  stroke-width: 1.3px;
+  vector-effect: non-scaling-stroke;
+  fill: none;
+}
+.chess-grid .chess-frame { stroke-width: 2.4px; }
+.chess-grid .chess-mark { stroke-width: 1px; }
+.chess-river {
+  fill: rgba(48, 26, 8, 0.78);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+.chess-hit { fill: transparent; cursor: pointer; }
+.chess-hit:hover { fill: rgba(255, 238, 200, 0.12); }
+
+.chess-piece { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.5)); pointer-events: none; }
+.chess-piece-face { fill: #f6e2b6; stroke: #3d2510; stroke-width: 0.045; }
+.chess-piece-ring { fill: none; stroke-width: 0.03; }
+.chess-piece.red .chess-piece-ring { stroke: #b3261e; }
+.chess-piece.black .chess-piece-ring { stroke: #22262c; }
+.chess-piece-char { font-weight: 700; }
+.chess-piece.red .chess-piece-char { fill: #b3261e; }
+.chess-piece.black .chess-piece-char { fill: #1b1f24; }
+.chess-piece.is-moved .chess-piece-body {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chessDrop 0.2s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+@keyframes chessDrop {
+  from { transform: scale(0.4); opacity: 0.2; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.chess-last {
+  fill: none;
+  stroke: rgba(255, 206, 84, 0.9);
+  stroke-width: 0.05;
+  pointer-events: none;
+}
+.chess-selected {
+  fill: rgba(88, 166, 255, 0.16);
+  stroke: rgba(88, 166, 255, 0.95);
+  stroke-width: 0.06;
+  pointer-events: none;
+}
+.chess-target {
+  fill: rgba(88, 166, 255, 0.72);
+  stroke: rgba(13, 17, 23, 0.5);
+  stroke-width: 0.02;
+  pointer-events: none;
+}
+.chess-target.is-capture {
+  fill: rgba(224, 99, 109, 0.16);
+  stroke: rgba(224, 99, 109, 0.95);
+  stroke-width: 0.06;
+}
+.chess-check {
+  fill: rgba(224, 99, 109, 0.14);
+  stroke: rgba(224, 99, 109, 0.95);
+  stroke-width: 0.06;
+  stroke-dasharray: 0.12 0.08;
+  pointer-events: none;
+}
+
+/* 面板：红方（1 号位）与黑方（2 号位） */
+.red-badge {
+  background: linear-gradient(145deg, #e0574f, #8f1d18);
+  color: #fff4f2;
+  border: 1px solid #f0887f;
+  box-shadow: inset -2px -2px 5px rgba(0, 0, 0, 0.45), 0 0 16px rgba(224, 99, 109, 0.25);
+}
+.red-panel.active {
+  border-color: rgba(224, 99, 109, 0.65);
+  box-shadow: 0 0 26px rgba(224, 99, 109, 0.2);
+}
+.red-panel .stat-value { color: #ff8f87; }
+.chip-role.red { background: #8f1d18; color: #fff4f2; }
+.chip-role.black { background: #0d1117; color: #e6edf3; }
+
+/* 中文记谱 */
+.chess-movebox {
+  width: 100%;
+  max-width: 760px;
+  margin: 14px auto 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.chess-movebox-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.chess-movebox-head h2 { margin: 0; font-size: 14px; color: #e6edf3; }
+.chess-move-count { font-size: 12px; color: #8b949e; }
+.chess-moves {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  max-height: 132px;
+  overflow-y: auto;
+}
+.chess-move {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border-left: 3px solid transparent;
+}
+.chess-move.red { border-left-color: #e0636d; color: #f6c9c4; }
+.chess-move.black { border-left-color: #8b949e; color: #d0d7de; }
+.chess-move-no { font-size: 11px; color: #6e7681; }
+.chess-move-tag {
+  font-size: 11px;
+  padding: 0 4px;
+  border-radius: 6px;
+}
+.chess-move-tag.is-capture { background: rgba(232, 131, 58, 0.18); color: #f0c9a8; }
+.chess-move-tag.is-check { background: rgba(224, 99, 109, 0.2); color: #f2c0c4; }
+.chess-moves-empty { margin: 0; font-size: 12px; color: #6e7681; }
+.chess-moves-empty.hidden { display: none; }
+
+.feed-chess { flex: 1 1 100%; max-width: 760px; margin: 2px auto 0; }
+.lobby-tip { margin: 10px 0 0; font-size: 12px; color: #8b949e; text-align: center; }
+.lobby-tip a { color: #58a6ff; }
+.result-link { margin-top: 8px; }
+
+@media (max-width: 640px) {
+  .chess-board-wrap { width: min(96vw, 520px); }
+  .chess-movebox { padding: 10px 12px; }
+  .chess-moves { max-height: 108px; }
+}
+
+/* ---------- 中国象棋：首页卡片图标与房间标签（2026-12-06） ---------- */
+.card-icon-chess {
+  background: linear-gradient(145deg, #c9853b, #6d3d14);
+  color: #fff6e6;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 20px rgba(201, 133, 59, 0.35);
+}
+.room-game.chess {
+  background: rgba(201, 133, 59, 0.18);
+  border: 1px solid rgba(232, 168, 92, 0.42);
+  color: #f0c9a8;
+}
+
+/* ---------- 你画我猜：画板 / 猜词 / 得分榜（2026-12-06） ---------- */
+.draw-layout {
+  display: flex; gap: 16px; align-items: flex-start; justify-content: center;
+  flex-wrap: wrap; max-width: 1060px; margin: 8px auto 0;
+}
+.draw-main { flex: 1 1 560px; min-width: 0; max-width: 760px; }
+.draw-side { flex: 0 0 240px; width: 240px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+
+.draw-roundbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  padding: 8px 12px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px; color: #c9d1d9;
+}
+.draw-round { font-weight: 700; color: #e6edf3; }
+.draw-drawer { color: #adbac7; }
+.draw-hint { margin-left: auto; color: #f0c9a8; }
+
+.draw-timebar {
+  position: relative; height: 18px; margin-top: 8px; border-radius: 999px; overflow: hidden;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.draw-timefill {
+  height: 100%; width: 0%; border-radius: 999px;
+  background: linear-gradient(90deg, #2f81f7, #58a6ff);
+  transition: width .2s linear;
+}
+.draw-timebar.is-low .draw-timefill { background: linear-gradient(90deg, #da3633, #f85149); }
+.draw-timelabel {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; color: #e6edf3; text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
+}
+
+.draw-word {
+  margin: 10px 0 0; padding: 8px 12px; border-radius: 12px; text-align: center;
+  background: rgba(242, 204, 96, 0.12); border: 1px solid rgba(242, 204, 96, 0.4);
+  color: #f2cc60; font-size: 14px;
+}
+.draw-word b { font-size: 18px; letter-spacing: 2px; color: #fff3c4; }
+
+.draw-board-wrap {
+  position: relative; width: min(100%, 720px); margin: 10px auto 0;
+  aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden;
+  background: #ffffff; border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.draw-board {
+  display: block; width: 100%; height: 100%;
+  background: #ffffff; touch-action: none; cursor: crosshair;
+}
+.draw-mask {
+  position: absolute; inset: 0; z-index: 5;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(13, 17, 23, 0.72); color: #e6edf3; font-size: 14px;
+}
+
+.draw-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  margin-top: 10px; padding: 8px 10px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.draw-tools { display: flex; gap: 6px; }
+.draw-tool {
+  padding: 6px 12px; border-radius: 10px; font-size: 13px; cursor: pointer;
+  color: #c9d1d9; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.draw-tool.active { color: #0d1117; background: #58a6ff; border-color: #58a6ff; font-weight: 700; }
+.draw-tool.draw-clear { color: #ff8f87; }
+.draw-colors { display: flex; flex-wrap: wrap; gap: 6px; }
+.draw-color {
+  width: 22px; height: 22px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+}
+.draw-color.active { border-color: #58a6ff; box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.45); }
+.draw-width { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #adbac7; }
+.draw-width input { width: 110px; }
+
+.draw-guess { display: flex; gap: 8px; margin-top: 10px; }
+.draw-guess-input { flex: 1 1 auto; min-width: 0; }
+.draw-guess-hint { margin: 6px 0 0; min-height: 18px; font-size: 12px; color: #8b949e; }
+.draw-guess-hint.is-good { color: #56d364; }
+.draw-guess-hint.is-close { color: #f0c9a8; }
+.draw-guess-hint.is-wrong { color: #ff8f87; }
+.draw-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+.draw-scoreboard {
+  padding: 12px 13px 10px; border-radius: 16px; text-align: left;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.018));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.draw-score-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.draw-score-head h2 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 2px; color: #adbac7; }
+.draw-score-head span { font-size: 11px; color: #6e7681; }
+.draw-score-empty { margin: 8px 0 0; font-size: 11px; line-height: 1.6; color: #6e7681; }
+.draw-score-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.draw-score-row {
+  display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04); border-left: 3px solid transparent;
+  font-size: 13px; color: #c9d1d9;
+}
+.draw-score-row.is-me { background: rgba(88, 166, 255, 0.12); }
+.draw-score-row.is-top { border-left-color: #f2cc60; }
+.draw-score-row.is-drawer { border-left-color: #58a6ff; }
+.draw-score-no {
+  flex: none; width: 18px; height: 18px; line-height: 18px; border-radius: 50%;
+  text-align: center; font-size: 11px; color: #8b949e; background: rgba(255, 255, 255, 0.08);
+}
+.draw-score-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draw-score-pts { flex: none; color: #e6edf3; }
+.draw-score-tag, .chip-drawer {
+  flex: none; font-style: normal; font-size: 10px; padding: 0 5px; border-radius: 6px;
+  color: #0d1117; background: #58a6ff;
+}
+.feed-draw { margin-top: 0; }
+
+.replay-note {
+  margin: 0 0 8px; padding: 6px 10px; border-radius: 10px; font-size: 12px;
+  color: #f0c9a8; background: rgba(242, 204, 96, 0.1); border: 1px solid rgba(242, 204, 96, 0.3);
+}
+.draw-replay .draw-board-wrap { margin: 8px auto 0; }
+
+.card-icon-draw {
+  background: linear-gradient(145deg, #2f81f7, #1a4f9c);
+  color: #f0f6ff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 20px rgba(47, 129, 247, 0.35);
+}
+.room-game.draw {
+  background: rgba(47, 129, 247, 0.18);
+  border: 1px solid rgba(88, 166, 255, 0.42);
+  color: #b6d4fe;
+}
+
+@media (max-width: 980px) {
+  .draw-main { flex: 1 1 100%; max-width: 100%; }
+  .draw-side { flex: 1 1 100%; width: 100%; }
+}
+@media (max-width: 640px) {
+  .draw-board-wrap { width: 100%; border-radius: 10px; }
+  .draw-roundbar { font-size: 12px; padding: 6px 10px; }
+  .draw-hint { margin-left: 0; }
+  .draw-width input { width: 90px; }
 }
