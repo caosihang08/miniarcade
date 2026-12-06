@@ -75,29 +75,100 @@ export default async function run() {
 
   // ---- 跑 300 帧：每人收到帧号单调递增、单帧 ≤ 2KB、alarm 延迟实测 ----
   const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-  const lastDir = new Map();
-  // 简易避墙 + 避头转向：让 12 条蛇活到 300 帧（不转向的话几十帧就全撞墙了）
-  function pickDir(frame, seat) {
+  const HORIZON = 8;
+  // 头部轨迹：服务端只发头部坐标 + 长度（带宽压缩），身体要客户端自己还原出来才能避让。
+  // 旧版驱动只看得到别人的头、而且贴墙才转向，12 条蛇跑 300 帧时偶尔会撞身体 / 头对头 / 撞墙，
+  // 触发「只剩一条存活」的终局，断言「跑满 300 帧」就会偶发失败（实测 3 次里 1 次）。
+  // 两个关键点：① 转向消息最快下一帧生效、最慢要等两帧（到达时服务端可能已经先推进了一帧），
+  // 所以评估方向时必须按「最坏情况：先沿原方向再走 2 格」来算；② 每 2 帧只决策一次，
+  // 服务端输入队列（长度 2）不会被塞满，也不会出现「连转两次」。
+  const hist = new Map();       // seat -> 头部轨迹（旧的在前，新的在后）
+  const prevHead = new Map();   // seat -> 上一帧头部
+  const actualDir = new Map();  // seat -> 服务端实际方向（由头部位移推出，比「我上次发的」可靠）
+
+  const dirOf = (dx, dy) => (dx > 0 && dy === 0 ? 1 : dx < 0 && dy === 0 ? 3 : dy > 0 && dx === 0 ? 2 : dy < 0 && dx === 0 ? 0 : -1);
+
+  function noteFrame(frame) {
+    for (const v of frame.s || []) {
+      const seat = v[0], x = v[1], y = v[2];
+      const prev = prevHead.get(seat);
+      if (prev) {
+        const d = dirOf(x - prev[0], y - prev[1]);
+        if (d >= 0) actualDir.set(seat, d);
+      }
+      prevHead.set(seat, [x, y]);
+      if (!v[4]) { hist.set(seat, []); continue; }
+      const h = hist.get(seat) || [];
+      const tail = h[h.length - 1];
+      if (!tail || tail[0] !== x || tail[1] !== y) h.push([x, y]);
+      if (h.length > 80) h.shift();
+      hist.set(seat, h);
+    }
+  }
+
+  // 选方向：三种生效时机（立刻 / 晚一帧 / 晚两帧）都要安全，再比直线跑道长度与开阔度。
+  // planned 是本帧已经决定好的落点，避免两条蛇抢同一格。
+  function pickDir(frame, seat, planned) {
     const me = (frame.s || []).find((v) => v[0] === seat);
     if (!me || !me[4]) return null;
-    const [, x, y] = me;
-    const others = (frame.s || []).filter((v) => v[0] !== seat && v[4]);
-    const cur = lastDir.get(seat);
+    const x = me[1], y = me[2];
+    const cur = actualDir.get(seat);
+
+    const blocked = new Set(planned || []);
+    const heads = [];
+    for (const v of frame.s || []) {
+      if (!v[4]) continue;
+      const h = hist.get(v[0]) || [];
+      for (const c of h.slice(-Math.max(1, v[3] || 1))) blocked.add(c[0] + "," + c[1]);
+      if (v[0] !== seat) heads.push([v[1], v[2]]);
+    }
+    const risk = new Set();
+    for (const [hx, hy] of heads) {
+      for (const [dx, dy] of DIRS) risk.add((hx + dx) + "," + (hy + dy));
+    }
+    const free = (cx, cy) => cx >= 0 && cx < S.COLS && cy >= 0 && cy < S.ROWS && !blocked.has(cx + "," + cy);
+
     let best = -1;
     let bestScore = -1e9;
     for (let d = 0; d < 4; d++) {
       if (cur !== undefined && (d + 2) % 4 === cur) continue;      // 不能掉头
       const [dx, dy] = DIRS[d];
       let score = 0;
-      for (let step = 1; step <= 10; step++) {
-        const nx = x + dx * step;
-        const ny = y + dy * step;
-        if (nx < 0 || nx >= S.COLS || ny < 0 || ny >= S.ROWS) { score -= 200; break; }
-        for (const o of others) {
-          if (Math.abs(o[1] - nx) + Math.abs(o[2] - ny) <= 2) score -= 80;
-        }
-        score += 1;
+      if (free(x + dx, y + dy)) score += 100;                       // 立刻生效
+      let sx = x, sy = y;
+      if (cur !== undefined) {
+        const p1x = x + DIRS[cur][0], p1y = y + DIRS[cur][1];
+        if (free(p1x + dx, p1y + dy)) score += 100;                 // 晚一帧生效
+        const p2x = p1x + DIRS[cur][0], p2y = p1y + DIRS[cur][1];
+        if (free(p2x + dx, p2y + dy)) score += 100;                 // 晚两帧生效
+        sx = p2x; sy = p2y;
       }
+      let run = 0;
+      for (let s = 1; s <= HORIZON; s++) {
+        if (!free(sx + dx * s, sy + dy * s)) break;
+        run++;
+      }
+      score += run * 12;                                            // 直线跑道：越早转越安全
+      let fill = 0;
+      if (run > 0) {
+        const ex = sx + dx * run, ey = sy + dy * run;
+        const seen = new Set([ex + "," + ey]);
+        const queue = [[ex, ey]];
+        while (queue.length && fill < 60) {
+          const [cx, cy] = queue.shift();
+          fill++;
+          for (const [ax, ay] of DIRS) {
+            const tx = cx + ax, ty = cy + ay;
+            const k = tx + "," + ty;
+            if (!free(tx, ty) || seen.has(k)) continue;
+            seen.add(k);
+            queue.push([tx, ty]);
+          }
+        }
+      }
+      score += fill * 0.4;                                          // 开阔度
+      if (risk.has((x + dx) + "," + (y + dy))) score -= 60;         // 别人下一步可能撞进来
+      if (d === cur) score += 1;
       if (score > bestScore) { bestScore = score; best = d; }
     }
     return best;
@@ -135,13 +206,24 @@ export default async function run() {
       if (gap > maxGap) maxGap = gap;
       lastFrameAt = now;
       seenTick = lastFrame.t;
-      // 每 5 帧给每条蛇发一次转向
-      if (lastFrame.t % 5 === 0) {
+      // 每帧先更新头部轨迹与实际方向；每 2 帧决策一次（转向最快下一帧、最慢两帧生效，
+      // 两帧内不重复发，服务端输入队列不会被塞满）。同一帧里按座位顺序串行决策，
+      // 后面的蛇能看到前面已经定下的落点。
+      noteFrame(lastFrame);
+      if (lastFrame.t % 2 === 0) {
+        const planned = new Set();
         for (let i = 0; i < sockets.length; i++) {
           const seat = i + 1;
-          const d = pickDir(lastFrame, seat);
+          if (!actualDir.has(seat)) continue;                       // 还没观察到位移，先不猜方向
+          const d = pickDir(lastFrame, seat, planned);
           if (d === null || d === undefined || d < 0) continue;
-          lastDir.set(seat, d);
+          const me = (lastFrame.s || []).find((v) => v[0] === seat);
+          if (me) {
+            const [dx, dy] = DIRS[d];
+            planned.add((me[1] + dx) + "," + (me[2] + dy));
+          }
+          if (d === actualDir.get(seat)) continue;
+          actualDir.set(seat, d);
           send(sockets[i], { type: "dir", d, seq: lastFrame.t });
         }
       }
