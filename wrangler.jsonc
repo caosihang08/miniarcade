@@ -13,9 +13,10 @@
   "assets": {
     "directory": "./web",
     "binding": "ASSETS",
-    // 你画我猜词库 web/draw-words.js 只被服务端 bundle import，绝不能当静态资源被下载（拿到词库 = 猜词作弊）。
-    // 静态资源默认由边缘直接返回、根本不进 worker/index.js，所以必须用 run_worker_first 把这些路径
-    // 先交给 User Worker，由 worker/index.js 的 isWordListPath() 统一返回 404；其余资源与四款老游戏不受影响。
+    // 你画我猜词库已放在 worker/draw-words.js（只被 worker/draw-rules.js import、随 bundle 打包），
+    // 静态资源目录 web/ 里根本没有这个文件，所以从根上不存在「被下载」这条路（拿到词库 = 猜词作弊）。
+    // 下面这条 run_worker_first 是**纵深防御**：即便有人把词库误放回 web/，这些路径也会先交给 User Worker，
+    // 由 worker/index.js 的 isWordListPath() 统一返回 404；其余资源与老游戏不受影响。
     // 用通配而不是逐个列举：/%64raw-words.js、/draw-words%2Ejs、//draw-words.js、/./draw-words.js 这类
     // 编码 / 归一化变体在匹配前就可能被边缘改写，逐条列举必然漏。"/%*" 兜住「首字符被百分号编码」的写法
     // （这类路径在 web/ 里没有任何合法资源，交给 Worker 后仍会原样落到 ASSETS）。

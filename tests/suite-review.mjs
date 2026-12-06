@@ -20,10 +20,13 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 
 // 开工基线里 web/ai-core.js 与 web/go-core.js 的 MD5（P0 备份 MANIFEST.baseline.txt / 清单）
 // ai-core.js 在第五款象棋的阶段 C 里**只做追加**（新增 chessMove / chessLevels），
-// 原有三款决策函数零改动；因此这里的基线同步更新为追加后的指纹，
+// 原有三款决策函数零改动；因此这里的基线同步更新为追加后的指纹。
+// 2026-12-06 收尾修复：easy 档的「随手走一步」分支不再走进会让已知局面第 3 次出现的着法
+// （服务端在第三次重复时会判和，连续照将时直接判长将方负，easy 档不能因为随手把自己送掉）。
+// 只改 chessMove 里 easy 档的随机分支，三款老游戏的决策函数仍零改动；基线随之同步。
 // go-core.js 仍与开工基线逐字节一致。
 const AI_BASELINE = {
-  "ai-core.js": "52465b1817648263eeeb104269ef2223",
+  "ai-core.js": "d8c86b4a0f1c615a40776607a51c4244",
   "go-core.js": "88bd4b2dd1eb5de94e26e78087215ee8"
 };
 

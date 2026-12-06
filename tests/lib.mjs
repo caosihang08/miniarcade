@@ -73,7 +73,10 @@ export async function driveLudo(a, b, opts = {}) {
 
   let lastSig = "";
   let lastSendAt = 0;
-  while (Date.now() - begin < maxMs) {
+  // 驱动时间从「已经开局」之后重新起算：等开局可能吃掉十几秒（DO 冷启动 / 房间还在等人），
+  // 和驱动共用一个时钟会让 maxMs 只剩几秒，掷不出 6 就超时——这是飞行棋套件偶发失败的根因。
+  const driveBegin = Date.now();
+  while (Date.now() - driveBegin < maxMs) {
     const s = last(a, "state");
     result.iterations++;
     if (!s) { await wait(intervalMs); continue; }

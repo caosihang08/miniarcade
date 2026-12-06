@@ -32,9 +32,9 @@ function normalizeGame(param) {
   return g === "uno" || g === "ludo" || g === "go" || g === "chess" || g === "drawguess" ? g : "gomoku";
 }
 
-// 你画我猜词库（web/draw-words.js）只被服务端 bundle import，绝不能当静态资源被下载：
-// 拿到全部词条等于猜词作弊。静态资源默认由边缘直接返回、根本不进本 Worker，
-// 所以 wrangler.jsonc 用 assets.run_worker_first 把这些路径先交给这里统一返回 404（见该文件注释）。
+// 你画我猜词库（worker/draw-words.js）只被服务端 bundle import，绝不能被下载：
+// 拿到全部词条等于猜词作弊。它已经不在静态资源目录 web/ 里，这里是纵深防御——
+// 万一词库被误放回 web/，wrangler.jsonc 的 assets.run_worker_first 会把这些路径先交给本函数统一返回 404。
 function isWordListPath(pathname) {
   let p = String(pathname || "");
   // 反复解码（最多 3 次），拦掉 %64raw-words.js、%2564raw-words.js、draw-words%2Ejs 这类编码绕过

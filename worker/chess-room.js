@@ -379,7 +379,7 @@ export class ChessRoom extends RoomCore {
     if (!p) return;
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== p.player) return;
-    await this.applyRestart(st);
+    if (!(await this.applyRestart(st))) return;
     const botSeat = firstBotSeat(st, p.player);
     if (botSeat) botRematchLine(this, st, botSeat);
   }
@@ -410,14 +410,15 @@ export class ChessRoom extends RoomCore {
   }
 
   // 真正把棋盘重置并开一局（人类同意 / 电脑自动同意 都走这里）
+  // 幂等：电脑的自动同意（alarm）与真人的「同意」可能同时到达，只认第一次；返回是否真的重开了。
   async applyRestart(state) {
-    const wasFinished = state.phase === PHASE.FINISHED;
+    if (state.phase !== PHASE.FINISHED) return false;
     const by = state.restartRequestedBy;
     const prevGameId = state.eventGameId || "";
     this.reseatBotsForNewGame(state);   // 上一局的电脑已销毁：这里补一台全新的临时人机
     this.resetBoard(state);
     // T0 埋点：重开属于新一局的事件，seq 从 0 起
-    if (wasFinished) this.emitGameEvent(state, "rematch", by, { by, prevGameId });
+    this.emitGameEvent(state, "rematch", by, { by, prevGameId });
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
     await this.broadcastState();
@@ -425,6 +426,7 @@ export class ChessRoom extends RoomCore {
     this.broadcast({ type: "system", text: "新的一局开始了" });
     botGreeting(this, state);
     this.kickBotIfTurn(state);
+    return true;
   }
 
   async handleRestartAccept(ws, a, state) {
@@ -435,7 +437,7 @@ export class ChessRoom extends RoomCore {
     if (state.restartRequestedBy === player) return this.err(ws, "需要等对方同意");
     if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "座位已失效");
 
-    await this.applyRestart(state);
+    if (!(await this.applyRestart(state))) return;
     this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
   }
 

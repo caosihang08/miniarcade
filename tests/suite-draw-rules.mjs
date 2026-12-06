@@ -39,7 +39,7 @@ export default async function run() {
     const badRoot = rootList.filter((r) => wordSet.has(r) || Object.prototype.hasOwnProperty.call(bank.ALIASES, r));
     check("词库：roots 词根不与标准词或别名撞名", badRoot.length === 0, badRoot.join(","));
     check("词库：加载时不请求外部（纯数据文件）",
-      !/fetch\(|XMLHttpRequest|import\(|https?:\/\//.test(fs.readFileSync("web/draw-words.js", "utf8")));
+      !/fetch\(|XMLHttpRequest|import\(|https?:\/\//.test(fs.readFileSync("worker/draw-words.js", "utf8")));
 
     // 敏感词检查：词 / 别名 / 词根逐条过 moderation.screenMessage
     let rejected = 0;
@@ -657,13 +657,22 @@ export default async function run() {
       check("C：猜错不广播（其它连接没有多出任何消息）", extra.length === 0, extra.join(" | "));
       check("C：猜错的回执里不回显原文", !!m && JSON.stringify(m).indexOf("zzzz") < 0, JSON.stringify(m || {}));
     }
-    // 接近：只回本人且带提示
+    // 接近：只回本人且带提示。
+    // 「接近」有两条路：命中词根，或与答案是包含关系——后者要求**双方长度都 ≥2**（刻意设计，避免误判）。
+    // 词库里有 11 个单字词（猫 / 狗 / 狼 / 熊 / 马 / 驴 / 猪 / 鸡 / 鹅 / 蛇 / 梨），其中 6 个没配词根：
+    // 抽到它们时构造不出「接近」输入，此时必须判 wrong（不能把单字答案误判成接近）。
+    // 之前这里无条件用 `${word}x`，抽到单字答案就会偶发失败（约 1.3%）。
+    const closeEntry = R.wordBank().entryOf(word);
+    const closeRoots = (closeEntry && closeEntry.roots) || [];
+    const closeText = [...word].length >= 2 ? `${word}x` : (closeRoots[0] || "");
     {
       await wait(1400);
-      const m = await replyOf(w1, { type: "guess", round: 0, text: `${word}x` });
+      const m = await replyOf(w1, { type: "guess", round: 0, text: closeText || `${word}x` });
       check("C：接近只回本人（guessResult=close，带提示）",
-        !!m && m.type === "guessResult" && m.verdict === "close" && String(m.hint || "") !== "",
-        JSON.stringify(m || {}));
+        closeText
+          ? (!!m && m.type === "guessResult" && m.verdict === "close" && String(m.hint || "") !== "")
+          : (!!m && m.type === "guessResult" && m.verdict === "wrong"),
+        JSON.stringify({ word, closeText, m: m || {} }));
     }
 
     // 限频：同一连接连发两条，第二条被拒
@@ -680,7 +689,7 @@ export default async function run() {
 
     // 没有任何路径把用户自由文本广播出去（无 stored XSS 载体）
     {
-      const forbidden = ["<script", "alert(1)", "DROP TABLE", "onerror", "zzzz", `${word}x`, "裸聊", "代练", "13800138000"];
+      const forbidden = ["<script", "alert(1)", "DROP TABLE", "onerror", "zzzz", closeText || `${word}x`, "裸聊", "代练", "13800138000"];
       const leak = [];
       for (const w of all) {
         for (const m of w.msgs) {

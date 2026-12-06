@@ -387,7 +387,7 @@ export default async function run() {
     await wait(300);
   }
 
-  // ===== 防作弊：词库文件（web/draw-words.js）禁止任何 HTTP 访问（拿到词库 = 猜词作弊）=====
+  // ===== 防作弊：词库文件（worker/draw-words.js）禁止任何 HTTP 访问（拿到词库 = 猜词作弊）=====
   {
     const indexSrc = read("worker/index.js");
     const wrangler = read("wrangler.jsonc");
@@ -395,7 +395,9 @@ export default async function run() {
     check("防作弊：worker/index.js 在落到 env.ASSETS 之前拦截词库路径",
       indexSrc.includes("function isWordListPath") && atCheck > 0
       && atCheck < indexSrc.indexOf("return env.ASSETS.fetch(request)"), String(atCheck));
-    check("防作弊：wrangler.jsonc 用 run_worker_first 把词库路径先交给 Worker（否则静态资源由边缘直出、拦截不生效）",
+    check("防作弊：词库文件不在静态资源目录 web/ 里（只在 worker/，随 bundle 打包，从根上没有可下载的路径）",
+      !fs.existsSync("web/draw-words.js") && fs.existsSync("worker/draw-words.js"), "");
+    check("防作弊：wrangler.jsonc 仍用 run_worker_first 把词库路径先交给 Worker（纵深防御，不依赖边缘通配是否生效）",
       /"run_worker_first"\s*:\s*\[[^\]]*draw-words[^\]]*\]/.test(wrangler), "");
     check("防作弊：_headers 没给词库配 immutable 长缓存（该文件已不可公开取用）",
       !/\/draw-words\.js\r?\n\s+Cache-Control:[^\n]*immutable/.test(read("web/_headers")), "");

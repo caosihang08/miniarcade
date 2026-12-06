@@ -142,12 +142,11 @@
 
 # 例外：这几个文件还会被无版本号加载（new Worker("go-worker.js") / new Worker("chess-worker.js") /
 # importScripts("go-core.js")），必须每次校验，否则改版后人机会长期跑旧代码、与服务端规则不一致。
-# draw-words.js（你画我猜词库）只被服务端 bundle import，任何页面都不得引用它（前端绝不能拿到词库），同样每次校验。
+# 你画我猜词库已移到 worker/draw-words.js（只被服务端 bundle import，不在静态资源目录里），
+# 所以这里不再有它的规则——任何页面都拿不到词库。
 /go-core.js
   Cache-Control: no-cache
 /go-worker.js
   Cache-Control: no-cache
 /chess-worker.js
-  Cache-Control: no-cache
-/draw-words.js
   Cache-Control: no-cache

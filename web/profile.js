@@ -633,9 +633,12 @@ function recentRow(g) {
   if (g.game === "drawguess") {
     const rows = MiniArcadeScoreboard.parse(g.score_json);
     const total = rows.length || MiniArcadeScoreboard.parse(g.players_json).length;
+    // black/white 两列只存座位 1 / 2，且看别人主页时 profile 里没有 userId；
+    // 3–6 号座位与「看他人主页」都要靠结算表里的 uid 认人，座位号只作老数据兜底。
     const mySeat = g.black_user_id === (profile && profile.userId) ? 1
       : g.white_user_id === (profile && profile.userId) ? 2 : 0;
-    const mine = mySeat ? rows.find((r) => Number(r.seat) === mySeat) : null;
+    const mine = MiniArcadeScoreboard.findMine(rows, profile && profile.uid)
+      || (mySeat ? rows.find((r) => Number(r.seat) === mySeat) : null);
     const won = !!mine && !!mine.isWinner;
     badge.className = "recent-result " + (rows.length ? (won ? "win" : "lose") : "draw");
     badge.textContent = rows.length ? (won ? "胜" : "负") : "局";

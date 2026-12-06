@@ -1396,7 +1396,24 @@ const MiniArcadeAI = (() => {
     let pick = bestMove;
     if (cfg.pool > 1 || cfg.random > 0) {
       if (cfg.random > 0 && rng() < cfg.random) {
-        pick = rootMoves[Math.floor(rng() * n)];
+        // 随手走一步，但绝不走进「已知局面第 3 次出现」的着法：
+        // 服务端在第三次重复时会判和，连续照将时直接判长将方负——easy 档不能因为随手把自己送掉。
+        let candidates = rootMoves;
+        if (keyCount.size) {
+          const safe = [];
+          for (const mv of rootMoves) {
+            const f = (mv / XCELLS) | 0;
+            const t = mv % XCELLS;
+            const piece = ctx.b[f];
+            const victim = ctx.b[t];
+            xMake(ctx, f, t, piece, victim);
+            const seen = keyCount.get(xKey(ctx.b, -sd)) || 0;
+            xUnmake(ctx, f, t, piece, victim);
+            if (seen < 2) safe.push(mv);
+          }
+          if (safe.length) candidates = safe;
+        }
+        pick = candidates[Math.floor(rng() * candidates.length)];
       } else {
         const pool = ranked.slice(0, Math.max(1, Math.min(cfg.pool, ranked.length)));
         let bestKey = -Infinity;

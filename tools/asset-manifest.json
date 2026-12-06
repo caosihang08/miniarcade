@@ -1,9 +1,9 @@
 {
-  "version": "20261206f",
+  "version": "20261206i",
   "note": "带 ?v= 的资源清单与内容指纹。改了 web/ 下任何 JS / CSS / 图片 / 音频后必须运行 node tools/bump-version.mjs <新版本号>，否则 tests/suite-ui.mjs 会失败。",
   "files": {
     "a11y.js": "4a1cbd2585f1911bb782e9379ac1914f",
-    "ai-core.js": "52465b1817648263eeeb104269ef2223",
+    "ai-core.js": "d8c86b4a0f1c615a40776607a51c4244",
     "audio/didao.wav": "9c4005048b4a59d57a2c28acc439a416",
     "audio/ludo-bgm.m4a": "6a3205cfe7c886f0b7df1f9f7280a670",
     "audio/ludo-bgm.mp3": "5c07f665dbcd56cc1b269ed32209f817",
@@ -17,7 +17,7 @@
     "chess-solo.js": "8cd39567c3de0af7e25401f6351e7026",
     "chess.js": "147a33e1297c269b9514d4ed0996eedb",
     "draw-board.js": "880c9fb4aa596f032144eab356f97bbb",
-    "draw.js": "a4b3baaf8a2a961f0b3bc8eb562443f2",
+    "draw.js": "4ae087adbde19ea4061f7188da882b0a",
     "feed.js": "90f993367c1d12d29782040a5ecab88d",
     "game.js": "453e5a264371b25991f9e07b299076c3",
     "go-board.js": "99397787c1448c222ccff9ed175dc298",
@@ -43,17 +43,17 @@
     "nav.js": "ee85e02bdaf8c6d76460a8cae01010f1",
     "odds.js": "cbe91ed3797ae59454bb99eae9a03aee",
     "prefs.js": "bf5dbb77212b3d9b5b262fb715479c34",
-    "profile.js": "7f837d8ab5430b1c7d4040fa82d197bd",
+    "profile.js": "bab88ecfdb251053e5a472e239a65fd2",
     "replay.js": "d5a0c82be1458a8dc806cbc2865187b2",
     "review.js": "4ce695b905e284a3897fc8b86f393cb0",
     "room-ui.js": "1f8bf003154989ab764462c493f435ee",
     "scoreboard.js": "51fe851d2e9a7cd179851e24845f92c5",
     "seasons.js": "db705f91c5aaf9f2f25012f37a272b94",
     "settings.js": "839a52ca805a47652b4a2c3fc534309f",
-    "sound-files.js": "ac3385745df895ed1528429a518cc458",
+    "sound-files.js": "e4294ba7662efc34a7426050e14f4202",
     "sound-synth.js": "d2253de2f2835ec27917a38bf09a13d3",
     "sound.js": "7ac0dbcacd72e28a77416c9cbb2e1203",
-    "style.css": "64a4eb86956c5c5aa294b933dc4da230",
+    "style.css": "3db413944279d119ca8f2db0e1a84a14",
     "uno.js": "640c43f1c1aae971d0093803d5560f9e"
   }
 }

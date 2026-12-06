@@ -1,5 +1,6 @@
 // 你画我猜规则引擎：纯函数、无副作用、不依赖 Durable Object / D1 / 系统时钟。
-// 词库来自 web/draw-words.js（纯数据文件，与 go-core.js / ai-core.js 同一套「浏览器 + Worker 共用」模式）。
+// 词库来自 worker/draw-words.js（纯数据文件，只被 Worker import、随 bundle 打包，
+// 刻意不放 web/：静态资源目录里的文件都能被边缘直接下载，拿到词库 = 猜词作弊）。
 //
 // 铁律：
 //  - 答案是否正确**只在服务端**判定（这里是唯一判定入口）；前端只做展示与输入。
@@ -7,7 +8,7 @@
 //    服务端下发 startedAt + roundDuration，客户端据此算剩余时间，不靠本地倒计时。
 //  - 不做模糊编辑距离匹配：只认「完全一致 / 别名表 / 词根 / 包含关系」，避免误判。
 //  - 时间一律由调用方传进来（payload.now），本模块不读系统时钟，保证可复现。
-import "../web/draw-words.js";
+import "./draw-words.js";
 import { screenMessage, MESSAGE_MAX_LEN } from "./moderation.js";
 
 const bank = () => globalThis.MiniArcadeDrawWords;

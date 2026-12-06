@@ -3,7 +3,7 @@
 // 前端只做三件事：把画者的笔画事件发给服务端、把服务端广播的笔画事件重放到画板上、把状态画出来。
 // 铁律：
 //  1. 答案只来自 { type:"word" }（只发给画者）与回合结束后的 revealWord / roundEnd；
-//     前端不加载词库（web/draw-words.js 只被服务端 import），也不从任何接口猜答案。
+//     前端不加载词库（worker/draw-words.js 只被服务端 import，不在静态资源目录里），也不从任何接口猜答案。
 //  2. 一切用户可见文本都用 textContent 写入，不拼 HTML（无 XSS）。
 const el = (id) => document.getElementById(id);
 

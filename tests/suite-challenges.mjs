@@ -167,8 +167,10 @@ export default async function run() {
   // AI 算法文件零改动（开工基线 MD5）
   // ai-core.js 在第五款象棋的阶段 C 里只做追加（新增 chessMove / chessLevels），
   // 原有三款决策函数零改动；因此这里的基线同步更新为追加后的指纹。
+  // 2026-12-06 收尾修复：easy 档随机分支不再走进「已知局面第 3 次出现」的着法（避免被服务端判长将负），
+  // 同样只动 chessMove，三款老游戏决策函数零改动，基线随之同步。
   const md5 = (p) => createHash("md5").update(fs.readFileSync(p)).digest("hex").toUpperCase();
-  check("web/ai-core.js 与开工基线逐字节一致", md5("web/ai-core.js") === "52465B1817648263EEEB104269EF2223", md5("web/ai-core.js"));
+  check("web/ai-core.js 与开工基线逐字节一致", md5("web/ai-core.js") === "D8C86B4A0F1C615A40776607A51C4244", md5("web/ai-core.js"));
   check("web/go-core.js 与开工基线逐字节一致", md5("web/go-core.js") === "88BD4B2DD1EB5DE94E26E78087215EE8", md5("web/go-core.js"));
 
   // ===== 2) 表结构：migrate-v19.sql 的真实 DDL =====

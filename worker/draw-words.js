@@ -1,5 +1,7 @@
 // MiniArcade 你画我猜词库：纯数据文件，加载时不请求任何外部服务。
-// 浏览器用 <script src="draw-words.js"> 加载；Worker 侧 import 本文件后从 globalThis 取。
+// **只被 Worker 侧 import**（worker/draw-rules.js）后从 globalThis 取，随 bundle 打包进服务端；
+// 故意放在 worker/ 而不是 web/：静态资源目录里的任何文件都能被边缘直接下载，
+// 拿到词库等于猜词作弊，放在这里从根上不存在「被下载」这条路。
 //
 // 结构：
 //  - CATEGORIES：五个分类（日常 / 动物 / 食物 / 影视 / 成语）

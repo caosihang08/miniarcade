@@ -287,7 +287,8 @@ export class DrawRoom extends RoomCore {
     });
     await this.broadcastState();
 
-    this.judgeRound(state, "guessed", now);
+    // 进不了 judging 说明回合已经被超时 / 作废推进过：这次猜对不再结算，避免重复结算
+    if (!this.judgeRound(state, "guessed", now)) return;
     await this.setState(state);
     await this.settleRound(state);
   }
@@ -466,7 +467,9 @@ export class DrawRoom extends RoomCore {
   }
 
   // 结算本回合：画者得分 → result → 揭晓答案 → 归档笔画 → 排下一轮定时器
+  // 幂等：只有 judging 阶段能结算。结算完 phase 变 result，重复调用直接返回。
   async settleRound(state) {
+    if (state.roundPhase !== PHASES.JUDGING) return;
     const now = Date.now();
     const drawer = Number(state.drawerSeat) || 0;
     const correct = (state.correctSeats || []).length;
@@ -586,11 +589,15 @@ export class DrawRoom extends RoomCore {
   }
 
   // ===== alarm 驱动的定时器 =====
+  // 与 WS 消息走同一条串行链：超时推进与「刚好猜对」可能同时到达，
+  // 不串行会出现同一回合结算两次（画者分翻倍、roundsPlayed 多计、roundEnd 广播两遍）。
   async onTimer(t) {
     if (!t || !t.kind) return;
-    if (t.kind === "round") return this.onRoundTimeout();
-    if (t.kind === "settle") return this.onSettleDue();
-    if (t.kind === "next") return this.onNextDue();
+    await this.runExclusive(() => {
+      if (t.kind === "round") return this.onRoundTimeout();
+      if (t.kind === "settle") return this.onSettleDue();
+      if (t.kind === "next") return this.onNextDue();
+    });
   }
 
   // 回合超时：到点重新读状态确认再推进（不依赖任何客户端请求）
@@ -782,12 +789,20 @@ export class DrawRoom extends RoomCore {
     });
     if (!db || !humans.length) return;
 
-    const scoreboard = seated.map((n) => ({
-      seat: n,
-      name: this.seatName(state, n),
-      score: Number(scores[String(n)]) || 0,
-      isWinner: winners.includes(n)
-    }));
+    // score_json 的行带 uid：3–6 号座位不在 games.black/white 两列里（那两列只存座位 1 / 2），
+    // 个人主页要靠 uid 认出「这一行是我」，否则 3–6 号座位的战绩会恒显示成负。
+    const scoreboard = seated.map((n) => {
+      const s = state.seats[String(n)] || {};
+      const bot = !!(s.pid && isBotPid(s.pid));
+      return {
+        seat: n,
+        name: this.seatName(state, n),
+        uid: bot ? "" : (s.uid || ""),
+        isBot: bot,
+        score: Number(scores[String(n)]) || 0,
+        isWinner: winners.includes(n)
+      };
+    });
     const replay = await this.buildReplay(state);
     const participants = humans.map((n) => state.seats[String(n)].pid);
     const statements = [];

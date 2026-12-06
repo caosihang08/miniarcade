@@ -693,11 +693,11 @@ export default async function run() {
   // go-core.js / go-worker.js / chess-worker.js 还会被无版本号加载（Worker / importScripts），必须是 no-cache。
   const headersSrc = read("web/_headers").replace(/\r\n/g, "\n");
   const jsFiles = fs.readdirSync("web").filter((f) => f.endsWith(".js"));
-  const noCacheJs = ["go-core.js", "go-worker.js", "chess-worker.js", "draw-words.js"];
+  const noCacheJs = ["go-core.js", "go-worker.js", "chess-worker.js"];
   const missingLong = jsFiles.filter((f) => !noCacheJs.includes(f)
     && !new RegExp(`/${f.replace(/\./g, "\\.")}\\n\\s+Cache-Control: public, max-age=31536000, immutable`).test(headersSrc));
-  check("每个页面脚本都有长缓存头（go-core/go-worker/chess-worker/draw-words 除外）", missingLong.length === 0, missingLong.join(","));
-  check("无版本号加载的 go-core/go-worker/chess-worker/draw-words 保持 no-cache",
+  check("每个页面脚本都有长缓存头（go-core/go-worker/chess-worker 除外）", missingLong.length === 0, missingLong.join(","));
+  check("无版本号加载的 go-core/go-worker/chess-worker 保持 no-cache",
     noCacheJs.every((f) => new RegExp(`/${f.replace(/\./g, "\\.")}\\n\\s+Cache-Control: no-cache`).test(headersSrc))
     && headersSrc.includes("/*.css\n  Cache-Control: public, max-age=31536000, immutable"));
   const noCache = read("web/_headers").replace(/\r\n/g, "\n");
