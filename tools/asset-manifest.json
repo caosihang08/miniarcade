@@ -1,5 +1,5 @@
 {
-  "version": "20261206j",
+  "version": "20261206k",
   "note": "带 ?v= 的资源清单与内容指纹。改了 web/ 下任何 JS / CSS / 图片 / 音频后必须运行 node tools/bump-version.mjs <新版本号>，否则 tests/suite-ui.mjs 会失败。",
   "files": {
     "a11y.js": "4a1cbd2585f1911bb782e9379ac1914f",
@@ -17,7 +17,7 @@
     "chess-solo.js": "8cd39567c3de0af7e25401f6351e7026",
     "chess.js": "147a33e1297c269b9514d4ed0996eedb",
     "doudizhu-core.js": "c6074c92f5b90db4ebfd1d40e9e97f51",
-    "doudizhu.js": "86f5f91017842cb1d6d87f8897f0f753",
+    "doudizhu.js": "ad50a5cf0fa0ffda4fda667f691a90a0",
     "draw-board.js": "880c9fb4aa596f032144eab356f97bbb",
     "draw.js": "4ae087adbde19ea4061f7188da882b0a",
     "feed.js": "5b8b96fb520965bd7bcbaba62c681e8d",
@@ -46,20 +46,20 @@
     "odds.js": "cbe91ed3797ae59454bb99eae9a03aee",
     "prefs.js": "bf5dbb77212b3d9b5b262fb715479c34",
     "profile.js": "d339b3c74a5a0b2050e78ccd3aac77fe",
-    "replay.js": "2d1cc2a79f8bf5d2bc9d490ec6ad401b",
+    "replay.js": "c2a2d9332093bbc3cd37d6521f537747",
     "review.js": "4ce695b905e284a3897fc8b86f393cb0",
     "room-ui.js": "1f8bf003154989ab764462c493f435ee",
     "scoreboard.js": "51fe851d2e9a7cd179851e24845f92c5",
     "seasons.js": "db705f91c5aaf9f2f25012f37a272b94",
     "settings.js": "31ae31bd25cecc8525f09b041250b54a",
-    "snake-core.js": "f9464a49f8c31a16c2af46eb7dcb211a",
-    "snake.js": "f3a6afff239fce09c709aa62df3d2eff",
-    "sound-files.js": "59cd4531578493cf9c93d02f68327ac5",
+    "snake-core.js": "e227088a5c53a2871cc78fbc516e5ab3",
+    "snake.js": "49009f305903daa7a795c67f0a9dadca",
+    "sound-files.js": "9b68962719a5d44f562bf836780341cb",
     "sound-synth.js": "d2253de2f2835ec27917a38bf09a13d3",
     "sound.js": "7ac0dbcacd72e28a77416c9cbb2e1203",
-    "style.css": "c591222abcd188c45b842ced61357e90",
+    "style.css": "d130aac868f8fa5ce4b590c8c2f8b559",
     "tetris-core.js": "a7b308568df73efd0f926718d196b2d9",
-    "tetris.js": "d36000ad3219d9b8683e0a35817a0173",
+    "tetris.js": "6b08c3ca7d74d72d7444a9762783f0b0",
     "uno.js": "640c43f1c1aae971d0093803d5560f9e"
   }
 }

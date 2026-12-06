@@ -21,8 +21,8 @@
 
 export const COLS = 64;
 export const ROWS = 40;
-export const TICK_MS = 100;                 // 10Hz
-export const MAX_CATCHUP = 5;               // 最多补算 5 帧
+export const TICK_MS = 66;                  // 15Hz（层 2 实测中，达标才保留）
+export const MAX_CATCHUP = 8;               // 最多补算 8 帧（66ms tick 下保持约 530ms 的总容忍）
 export const MATCH_MS = 5 * 60 * 1000;
 export const FOOD_TARGET = 40;              // 常驻食物数
 export const GOLD_EVERY_MS = 30 * 1000;     // 每 30 秒刷 1 个金色食物

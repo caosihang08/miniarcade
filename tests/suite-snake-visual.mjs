@@ -1,0 +1,72 @@
+// 贪吃蛇视觉与流畅度升级（层 1）的静态守卫
+// 纯读文件，不依赖服务器。这些断言测的不是「好不好看」，而是「该有的行为有没有、该守的底线破没破」。
+import fs from "node:fs";
+import path from "node:path";
+import { check } from "./lib.mjs";
+import { md5 } from "../tools/bump-version.mjs";
+
+const read = (p) => fs.readFileSync(p, "utf8");
+
+export default async function run() {
+  console.log("\n[贪吃蛇 · 视觉与流畅度]");
+
+  const src = read("web/snake.js");
+
+  // 1) 蛇身不许退回逐段方块
+  check("蛇身不再逐段 fillRect（防退回方块画法）",
+    !/fillRect\(\s*[a-z]\w*\s*\*\s*cell/.test(src),
+    (src.match(/fillRect\([^)]*\)/g) || []).join(" | ").slice(0, 160));
+
+  // 2) 圆角接头
+  check("蛇身用圆角接头（lineJoin / lineCap 都是 round）",
+    /lineJoin\s*=\s*"round"/.test(src) && /lineCap\s*=\s*"round"/.test(src));
+
+  // 3) 平滑函数存在且被 draw 调用链引用
+  check("存在 chaikin 平滑并被 draw 调用链引用",
+    /function chaikin/.test(src) && /function smoothBody\(/.test(src)
+    && /function draw\(\)/.test(src) && /smoothBody\(sn, pts, n\)/.test(src));
+
+  // 4) 全身插值：帧更新时保存 prevBody，且新旧数组不是同一个（踩坑点）
+  check("帧更新时保存 prevBody（全身插值的前提），且不是同一个数组",
+    /sn\.prevBody\s*=\s*prev/.test(src) && /const next = new Array\(prev\.length \+ 1\)/.test(src)
+    && !/sn\.prevBody\s*=\s*sn\.body;\s*\r?\n\s*sn\.body\.unshift/.test(src));
+
+  // 5) sizeCanvas 尺寸未变提前返回
+  check("sizeCanvas 尺寸未变时提前返回（不每帧重设 canvas.width）",
+    /if \(canvasMeta && canvasMeta\.pxW === pxW && canvasMeta\.pxH === pxH\)/.test(src));
+
+  // 6) 规则引擎双份同源（层 2/3 改过也必须相等）
+  check("web/snake-core.js 与 worker/snake-rules.js 逐字节一致",
+    md5(path.join("web", "snake-core.js")) === md5(path.join("worker", "snake-rules.js")),
+    "MD5 不一致：改了规则引擎必须同步另一份");
+
+  // 7) 皮肤表 ≥ 12 且主色两两不同
+  const skins = [...src.matchAll(/\{\s*main:\s*"(#[0-9a-fA-F]{6})",\s*dark:\s*"(#[0-9a-fA-F]{6})",\s*light:\s*"(#[0-9a-fA-F]{6})"\s*\}/g)]
+    .map((m) => m[1]);
+  check("皮肤表 ≥ 12 款且主色两两不重复",
+    skins.length >= 12 && new Set(skins).size === skins.length,
+    `n=${skins.length} uniq=${new Set(skins).size}`);
+
+  // ===== 追加的硬约束守卫（任务书第 9 节 + 第 6 节性能雷区）=====
+  check("不用 shadowBlur 做发光", !/shadowBlur/.test(src));
+  check("光晕 / 噪点 / 背景渐变都是缓存的（不每帧重建）",
+    /haloCache/.test(src) && /noisePattern/.test(src) && /bgGradient/.test(src)
+    && /if \(!noisePattern\) noisePattern = buildNoisePattern/.test(src));
+  check("getContext 只取一次并缓存",
+    /if \(!ctx2d\) ctx2d = boardCanvas\.getContext\("2d"\)/.test(src));
+  check("本地预测只动自己的头，且有 80ms 与 0.35 格上限",
+    /sn\.id === myPlayer && sn\.predictedAt/.test(src) && /e >= 80/.test(src) && /0\.35 \* w/.test(src));
+  check("服务端判定死亡时立刻放弃预测", /sn\.predictedAt = 0;/.test(src));
+  check("观战者按 3 倍 tick 间隔插值", /myPlayer === 0 \? 3 : 1/.test(src));
+  check("插值有 clamp 且允许最多 1.25 的轻微超调",
+    /Math\.min\(1\.25,/.test(src) && /Math\.max\(0, Math\.min\(1\.25/.test(src));
+  check("死亡粒子有 200 上限", /while \(particles\.length > 200\)/.test(src));
+  check("长蛇（>120 段）只平滑前 80 段", /n <= 120/.test(src) && /chaikinOnce\(sn, pts, 81\)/.test(src));
+  check("画布 touch-action: none", /boardCanvas\.style\.touchAction = "none"/.test(src));
+  check("蛇身线宽在手机上不低于 4px", /Math\.max\(cell \* 0\.68, 4\)/.test(src));
+  check("自己那条蛇有白色外描边", /strokeStyle = "#ffffff"/.test(src) && /opts\.mine/.test(src));
+  check("加速时沿路径画虚线高光", /setLineDash\(\[cell \* 0\.6, cell \* 0\.6\]\)/.test(src));
+  check("死亡后 200ms 淡出残影（不瞬间消失）", /age >= 200/.test(src) && /sn\.ghost/.test(src));
+  check("背景不再是每格一条网格线", !/for \(let c = 1; c < S\.COLS; c\+\+\)/.test(src));
+  check("没有外部图片素材与外链", !/https?:\/\//.test(src) && !/\.(png|jpe?g|gif|webp|svg)"/i.test(src));
+}
