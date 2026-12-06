@@ -54,19 +54,40 @@ export default async function run() {
     && /if \(!noisePattern\) noisePattern = buildNoisePattern/.test(src));
   check("getContext 只取一次并缓存",
     /if \(!ctx2d\) ctx2d = boardCanvas\.getContext\("2d"\)/.test(src));
-  check("本地预测只动自己的头，且有 80ms 与 0.35 格上限",
-    /sn\.id === myPlayer && sn\.predictedAt/.test(src) && /e >= 80/.test(src) && /0\.35 \* w/.test(src));
+  check("本地预测只动自己的头，且有 120ms 与 0.5 格上限",
+    /mine && sn\.predictedAt/.test(src) && /e >= 120/.test(src) && /0\.5 \* w/.test(src));
   check("服务端判定死亡时立刻放弃预测", /sn\.predictedAt = 0;/.test(src));
   check("观战者按 3 倍 tick 间隔插值", /myPlayer === 0 \? 3 : 1/.test(src));
-  check("插值有 clamp 且允许最多 1.25 的轻微超调",
-    /Math\.min\(1\.25,/.test(src) && /Math\.max\(0, Math\.min\(1\.25/.test(src));
+  check("用最近 3 帧身体做缓冲插值（不再靠 1.25 超调硬撑）",
+    /sn\.hist/.test(src) && /function sampleBody/.test(src)
+    && /while \(sn\.hist\.length > 3\)/.test(src) && !/Math\.min\(1\.25,/.test(src));
+  check("背景整张预渲染到离屏 canvas（不每帧重画渐变/噪点/参考线）",
+    /let bgCanvas = null/.test(src) && /ctx\.drawImage\(bgCanvas/.test(src));
+  check("画布尺寸用脏标记 + ResizeObserver，不每帧读 clientWidth",
+    /let sizeDirty = true/.test(src) && /new ResizeObserver/.test(src) && /if \(!sizeDirty && canvasMeta/.test(src));
   check("死亡粒子有 200 上限", /while \(particles\.length > 200\)/.test(src));
   check("长蛇（>120 段）只平滑前 80 段", /n <= 120/.test(src) && /chaikinOnce\(sn, pts, 81\)/.test(src));
   check("画布 touch-action: none", /boardCanvas\.style\.touchAction = "none"/.test(src));
   check("蛇身线宽在手机上不低于 4px", /Math\.max\(cell \* 0\.68, 4\)/.test(src));
   check("自己那条蛇有白色外描边", /strokeStyle = "#ffffff"/.test(src) && /opts\.mine/.test(src));
+  check("自己的蛇有脉冲光圈 + 头顶「你」标签", /function drawMineMarker/.test(src) && /const label = "你"/.test(src));
+  check("自己的蛇最后画（不会被别人盖住）", /最后画自己/.test(src) && /if \(me\) drawOneSnake/.test(src));
+  check("开局准备期有倒计时提示条", /function drawPrepBadge/.test(src) && /prepLeftMs/.test(src));
+  check("准备期把别人的蛇压暗", /prep && !mine/.test(src));
   check("加速时沿路径画虚线高光", /setLineDash\(\[cell \* 0\.6, cell \* 0\.6\]\)/.test(src));
   check("死亡后 200ms 淡出残影（不瞬间消失）", /age >= 200/.test(src) && /sn\.ghost/.test(src));
   check("背景不再是每格一条网格线", !/for \(let c = 1; c < S\.COLS; c\+\+\)/.test(src));
   check("没有外部图片素材与外链", !/https?:\/\//.test(src) && !/\.(png|jpe?g|gif|webp|svg)"/i.test(src));
+
+  // ===== 房间侧：再来一局 / 开局准备期 =====
+  const roomSrc = read("worker/snake-room.js");
+  const rulesSrc = read("worker/snake-rules.js");
+  check("再来一局不再依赖「结算时已被销毁」的电脑座位",
+    /othersAllBots\(state, a\.player\)/.test(roomSrc)
+    && !/const botSeat = firstBotSeat\(state, a\.player\);\s*\r?\n\s*if \(botSeat\) await this\.queueTimer\("rematch"/.test(roomSrc));
+  check("再来一局：观战者不能代玩家同意 / 拒绝",
+    /观战者不能代玩家同意/.test(roomSrc) && /观战者不能代玩家拒绝/.test(roomSrc));
+  check("开局准备期：规则有 PREP_MS，房间快照下发 prepLeftMs",
+    /export const PREP_MS = 2500/.test(rulesSrc) && /prepLeftMs:/.test(roomSrc));
+  check("新一局先下发全量蛇身（准备期就能看到自己的蛇）", /broadcastFull\(state\)/.test(roomSrc));
 }

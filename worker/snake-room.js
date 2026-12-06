@@ -14,7 +14,8 @@ import {
 } from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import {
-  isBotPid, botLevelAt, BotScheduler, firstBotSeat, botGreeting, botFinishLine, botRematchLine
+  isBotPid, botLevelAt, BotScheduler, firstBotSeat, othersAllBots,
+  botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
 import * as S from "./snake-rules.js";
 
@@ -54,7 +55,7 @@ export class SnakeRoom extends RoomCore {
       game: null,          // 规则引擎状态（snakes / food / tick …）
       lastTickAt: 0,
       droppedTicks: 0,
-      startedAt: 0, matchAt: 0, finishedAt: 0,
+      startedAt: 0, playAt: 0, matchAt: 0, finishedAt: 0,
       winner: 0, reason: "", settledAt: 0, rematchBy: 0,
       practice: false,     // 1 人练习局：不写战绩、不计 Elo、不记周赛
       maxLen: {}, kills: {}, gold: {}, frames: {},
@@ -194,6 +195,8 @@ export class SnakeRoom extends RoomCore {
     await this.markLive(state);
     await this.broadcastState(state);
     this.broadcast({ type: "started" });
+    // 准备期里客户端就要把蛇摆出来：先发一次全量身体（之后只发头部增量）
+    this.broadcastFull(state);
     this.broadcast({ type: "system", text: "对局开始：吃到食物变长，把对手挤死，最后存活者获胜" });
     botGreeting(this, state);
     this.kickBotIfTurn(state);
@@ -202,8 +205,11 @@ export class SnakeRoom extends RoomCore {
   async beginGame(state) {
     this.beginEventStream(state);
     state.phase = PHASE.PLAYING;
-    state.startedAt = Date.now();
-    state.matchAt = state.startedAt + S.MATCH_MS;
+    const now = Date.now();
+    state.startedAt = now;
+    // 准备期：蛇已经摆好，但 tick 从 playAt 才开始。让玩家先看清自己的蛇再动。
+    state.playAt = now + S.PREP_MS;
+    state.matchAt = state.playAt + S.MATCH_MS;
     state.finishedAt = 0;
     state.winner = 0;
     state.reason = "";
@@ -213,8 +219,8 @@ export class SnakeRoom extends RoomCore {
     const seated = this.seatedSeats(state);
     state.practice = seated.filter((n) => !this.isBotSeat(state, n)).length < 2;
     state.game = S.newState();
-    S.initMatch(state.game, seated, state.startedAt);
-    state.lastTickAt = state.startedAt;
+    S.initMatch(state.game, seated, state.playAt);
+    state.lastTickAt = state.playAt;
     state.maxLen = {};
     state.kills = {};
     state.gold = {};
@@ -229,7 +235,7 @@ export class SnakeRoom extends RoomCore {
     this.emitGameEvent(state, "start", 0, { seats: seated, practice: state.practice });
     // **必须 await**：queueTimer 是「读列表 → 写列表」，两个定时器并发会互相覆盖，
     // tick 被 match 挤掉就整局不推进（本地实测过这个坑）
-    await this.queueTimer("tick", state.startedAt + S.TICK_MS);
+    await this.queueTimer("tick", state.playAt + S.TICK_MS);
     await this.queueTimer("match", state.matchAt);
   }
 
@@ -299,6 +305,21 @@ export class SnakeRoom extends RoomCore {
   }
 
   // ===== 广播一帧 =====
+  // 全量身体：开始新一局 / 重连时用。之后每帧只发头部增量，身体由客户端自己还原。
+  broadcastFull(state) {
+    if (!state.game) return;
+    const full = S.snapshot(state.game, { food: true });
+    const bodies = {};
+    for (const id of Object.keys(state.game.snakes)) {
+      const sn = state.game.snakes[id];
+      if (sn) bodies[id] = sn.body;
+    }
+    const data = JSON.stringify({ type: "snake_full", t: state.game.tick, s: full.s, f: full.f, bodies });
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.send(data); } catch (e) { /* 已断 */ }
+    }
+  }
+
   broadcastFrame(state) {
     const g = state.game;
     if (!g) return;
@@ -394,7 +415,10 @@ export class SnakeRoom extends RoomCore {
       if (changed) this.broadcastFrame(state);
       this.kickBotIfTurn(state);
       await this.cancelTimer("tick");
-      await this.queueTimer("tick", Date.now() + S.TICK_MS);
+      // 按 lastTickAt 的固定节拍续排，而不是「从当前时刻再等 66ms」：
+      // 否则每次都把 alarm 的延迟累积进去，实际 tick 会越来越慢（对局计时也会漂）
+      const nextAt = (state.lastTickAt || Date.now()) + S.TICK_MS;
+      await this.queueTimer("tick", Math.max(nextAt, Date.now() + 1));
     } else {
       await this.setState(state);
       await this.broadcastState(state);
@@ -480,23 +504,38 @@ export class SnakeRoom extends RoomCore {
   async handleRematch(ws, a, state) {
     if (a.player === 0) return this.err(ws, "只有对局玩家可以发起再来一局");
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "这一局还没结束");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
+    if (state.rematchBy === a.player) return this.err(ws, "已经发出邀请了，等对方回应");
     if (state.rematchBy) return this.err(ws, "已经有人发起了，等对方回应");
+    // 上一局的电脑在结算时已被销毁（destroyBotsAfterSettle）。
+    // 这时看 seats 里有没有电脑一定是「没有」，1 人 + 电脑的房间请求重开后
+    // 就永远等不到自动同意 —— 必须看房间偏好里留着的电脑位（othersAllBots），
+    // 真正把电脑补回来是在 applyRestart 里。
+    const botWillAgree = othersAllBots(state, a.player);
+    if (this.seatedSeats(state).length < 2 && !botWillAgree) {
+      return this.err(ws, "没有其他玩家，无法再来一局");
+    }
     state.rematchBy = a.player;
     await this.setState(state);
-    this.broadcast({ type: "rematchRequest", by: a.player, name: a.name });
+    this.broadcast({ type: "rematchRequest", by: a.player, name: a.name, bot: botWillAgree });
     this.broadcast({ type: "system", text: `${a.name} 想再来一局` });
-    const botSeat = firstBotSeat(state, a.player);
-    if (botSeat) await this.queueTimer("rematch", Date.now() + 750, { a: { player: a.player, pid: a.pid } });
+    if (botWillAgree) {
+      await this.queueTimer("rematch", Date.now() + 750, { a: { player: a.player, pid: a.pid } });
+    }
   }
 
   async handleRematchAccept(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "观战者不能代玩家同意");
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "这一局还没结束");
     if (!state.rematchBy || state.rematchBy === a.player) return this.err(ws, "没有需要你回应的邀请");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
+    await this.cancelTimer("rematch");
     if (!(await this.applyRestart(state))) return;
     this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
   }
 
   async handleRematchDecline(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "观战者不能代玩家拒绝");
     if (!state.rematchBy || state.rematchBy === a.player) return this.err(ws, "没有需要你回应的邀请");
     state.rematchBy = 0;
     await this.cancelTimer("rematch");
@@ -518,6 +557,7 @@ export class SnakeRoom extends RoomCore {
     await this.markLive(state);
     await this.broadcastState(state);
     this.broadcast({ type: "started" });
+    this.broadcastFull(state);
     botGreeting(this, state);
     this.kickBotIfTurn(state);
     return true;
@@ -527,7 +567,13 @@ export class SnakeRoom extends RoomCore {
     if (!p || !p.a) return;
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.rematchBy !== p.a.player) return;
-    if (!this.isSeatOwner(st, p.a.player, p.a.pid)) return;
+    if (!this.isSeatOwner(st, p.a.player, p.a.pid)) {
+      // 发起者已经离席：清掉邀请，别让其他人一直看到「有人想再来一局」
+      st.rematchBy = 0;
+      await this.setState(st);
+      this.broadcast({ type: "rematchDeclined", by: p.a.player });
+      return;
+    }
     if (!(await this.applyRestart(st))) return;
     const botSeat = firstBotSeat(st, p.a.player);
     if (botSeat) botRematchLine(this, st, botSeat);
@@ -773,6 +819,7 @@ export class SnakeRoom extends RoomCore {
       phase: state.phase,
       seat: me,
       startedAt: state.startedAt || 0,
+      prepLeftMs: state.playAt ? Math.max(0, state.playAt - Date.now()) : 0,
       finishedAt: state.finishedAt || 0,
       tick: state.game ? state.game.tick : 0,
       matchLeftMs: state.matchAt ? Math.max(0, state.matchAt - Date.now()) : 0,

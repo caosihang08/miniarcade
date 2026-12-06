@@ -127,6 +127,7 @@ const snakes = new Map();
 let food = new Map();          // "x,y" -> kind
 let lastTick = 0;
 let lastTickAt = 0;
+let lastLeftSec = -1;
 
 // ===== 渲染状态（全部缓存，绝不每帧重建）=====
 const particles = [];          // 死亡粒子 { x, y, vx, vy, born, color }，上限 200
@@ -135,8 +136,18 @@ let ctx2d = null;              // getContext("2d") 只取一次
 let bgGradient = null;         // 背景对角渐变（尺寸变了才重建）
 let noisePattern = null;       // 预渲染噪点 pattern（只在 resize 时生成一次）
 let haloCache = null;          // 食物光晕 radialGradient（按 kind 缓存 2 个）
+// 画布尺寸只在容器变化时重算：每帧读 clientWidth 会强制同步布局，是掉帧的常见来源
+let sizeDirty = true;
+let bgCanvas = null;
 // 画布上禁止浏览器手势：滑动转向时页面不要跟着滚
 boardCanvas.style.touchAction = "none";
+// 容器尺寸变化才重算画布（窗口旋转 / 面板收起 / 房间从隐藏变为显示都会触发）
+let boardRO = null;
+if (typeof ResizeObserver === "function") {
+  boardRO = new ResizeObserver(() => { sizeDirty = true; });
+  boardRO.observe(boardCanvas.parentElement);
+}
+window.addEventListener("resize", () => { sizeDirty = true; });
 
 let currentRoom = "";
 let currentName = "";
@@ -148,6 +159,9 @@ let manualLeave = false;
 let wasKicked = false;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
+// 开局准备期（服务端下发的是「还剩多少毫秒」，不是绝对时间：避免客户端时钟偏差）
+let prepLeftMs = 0;
+let prepAt = 0;
 
 function send(msg) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -171,6 +185,7 @@ function connect(roomId, name, mode) {
     reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
+    sizeDirty = true;               // 房间从隐藏变显示，容器宽度变了
     roomLabel.textContent = roomId;
     statusEl.textContent = "已连接";
     if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("snakeRoom", { delay: 1000 });
@@ -249,6 +264,9 @@ function handleMessage(data) {
       snakes.clear();
       food = new Map();
       lastTick = 0;
+      rematchBy = 0;
+      particles.length = 0;
+      lastLeftSec = -1;
       if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       if (feed) {
         feed.clear();
@@ -274,11 +292,13 @@ function handleMessage(data) {
       rematchBy = data.by;
       showNotice(`${data.name || "有人"} 想再来一局`, "info");
       updateRequestUI();
+      updateControlsUI();
       break;
     case "rematchDeclined":
       rematchBy = 0;
       showNotice("对方拒绝了再来一局", "info");
       updateRequestUI();
+      updateControlsUI();
       break;
     case "presence":
       if (data.name && data.name !== currentName) {
@@ -341,6 +361,8 @@ function applySnapshot(data) {
   phase = data.phase || phase;
   matchLeftMs = Number(data.matchLeftMs) || 0;
   matchLeftAt = Date.now();
+  prepLeftMs = Number(data.prepLeftMs) || 0;
+  prepAt = Date.now();
   rematchBy = Number(data.rematchBy) || 0;
   winner = Number(data.winner) || 0;
   practice = !!data.practice;
@@ -374,8 +396,17 @@ function makeSnake(id, body, len, alive, boost) {
     ghost: null,                  // 死亡后淡出用的残影
     ptsBuf: null, ptsLen: 0,      // 插值结果缓冲（复用，避免每帧新建数组）
     smBuf: null, smLen: 0,        // 平滑结果缓冲
-    smBuf2: null                  // 长蛇（>120 段）拼接缓冲
+    smBuf2: null,                 // 长蛇（>120 段）拼接缓冲
+    // 最近 3 帧的身体快照。缓冲插值的时间轴用「到达时间」：
+    // 网络抖动只会让某一段走得快/慢一点，不会出现「冲过头再弹回来」的抖动。
+    hist: []
   };
+}
+
+function pushHist(sn, at) {
+  if (!sn.hist) sn.hist = [];
+  sn.hist.push({ at, body: sn.body });
+  while (sn.hist.length > 3) sn.hist.shift();
 }
 
 // 完整快照（重连用）：全量食物 + 每条蛇的完整身体
@@ -390,6 +421,7 @@ function applyFull(data) {
   }
   lastTick = Number(data.t) || 0;
   lastTickAt = Date.now();
+  for (const sn of snakes.values()) pushHist(sn, lastTickAt);
 }
 
 // 一帧：头部坐标 + 长度 + 状态；食物只发增删；死亡蛇带完整身体
@@ -397,6 +429,7 @@ function applyFrame(data) {
   if (data.t <= lastTick) return;      // 丢弃旧帧
   lastTick = data.t;
   lastTickAt = Date.now();
+  const now = lastTickAt;
   for (const row of data.s || []) {
     const [id, x, y, len, alive, boost] = row;
     let sn = snakes.get(Number(id));
@@ -420,6 +453,7 @@ function applyFrame(data) {
     for (let i = 1; i < next.length; i++) next[i] = prev[i - 1] || prev[prev.length - 1] || [x, y];
     while (next.length > Math.max(1, len)) next.pop();
     sn.body = next;
+    pushHist(sn, now);
     // 头部朝向：身体相邻两格之差（长度 1 时沿用上一次的方向）
     if (next.length >= 2) {
       const dx = next[0][0] - next[1][0];
@@ -494,6 +528,9 @@ function seatName(seat) {
 // 坐标约定：规则里 (x, y) 是格子左上角；画的时候统一 +0.5 换成格子中心，
 // 否则整条蛇会偏半格、与食物对不齐。
 function sizeCanvas() {
+  // 尺寸没变就直接复用上次的结果。每帧读 clientWidth 会强制同步布局：
+  // 上面刚更新过计时文字，再读布局就会把主线程卡在 style/layout 上（手机上尤其明显）。
+  if (!sizeDirty && canvasMeta && canvasMeta.view) return canvasMeta.view;
   const wrap = boardCanvas.parentElement;
   const cols = S ? S.COLS : 64;
   const rows = S ? S.ROWS : 40;
@@ -516,7 +553,9 @@ function sizeCanvas() {
   const pxH = Math.round(cssH * dpr);
   // 尺寸没变就复用：给 canvas 赋 width/height 会清空画布并重置上下文状态
   if (canvasMeta && canvasMeta.pxW === pxW && canvasMeta.pxH === pxH) {
-    return { ctx: ctx2d, cell, cssW, cssH };
+    canvasMeta.view = { ctx: ctx2d, cell, cssW, cssH };
+    sizeDirty = false;
+    return canvasMeta.view;
   }
   boardCanvas.style.width = cssW + "px";
   boardCanvas.style.height = cssH + "px";
@@ -524,11 +563,13 @@ function sizeCanvas() {
   boardCanvas.height = pxH;
   if (!ctx2d) ctx2d = boardCanvas.getContext("2d");
   ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-  canvasMeta = { pxW, pxH, dpr };
+  canvasMeta = { pxW, pxH, dpr, view: { ctx: ctx2d, cell, cssW, cssH } };
   bgGradient = null;        // 尺寸变了才重建这些缓存
   noisePattern = null;
+  bgCanvas = null;
   haloCache = null;
-  return { ctx: ctx2d, cell, cssW, cssH };
+  sizeDirty = false;
+  return canvasMeta.view;
 }
 
 // 64×64 离屏噪点：只在 resize 时生成一次（每帧重新生成是最常见的性能自杀）
@@ -542,24 +583,34 @@ function buildNoisePattern(ctx) {
   return ctx.createPattern(c, "repeat");
 }
 
-// 背景：对角渐变 + 预渲染噪点；参考线改成每 4 格一条极淡的（每格一条正是「像素感」的来源）
+// 背景：对角渐变 + 预渲染噪点；参考线改成每 4 格一条极淡的（每格一条正是「像素感」的来源）。
+// 整张背景只在 resize 时画一次到离屏 canvas，之后每帧只 drawImage —— 省掉每帧的渐变/噪点/线条绘制。
 function drawBackground(ctx, cssW, cssH, cell) {
-  if (!bgGradient) {
-    bgGradient = ctx.createLinearGradient(0, 0, cssW, cssH);
-    bgGradient.addColorStop(0, "#0a0f1c");
-    bgGradient.addColorStop(1, "#111a2e");
+  if (!bgCanvas) {
+    const dpr = canvasMeta ? canvasMeta.dpr : 1;
+    bgCanvas = document.createElement("canvas");
+    bgCanvas.width = Math.max(1, Math.round(cssW * dpr));
+    bgCanvas.height = Math.max(1, Math.round(cssH * dpr));
+    const g = bgCanvas.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!bgGradient) {
+      bgGradient = g.createLinearGradient(0, 0, cssW, cssH);
+      bgGradient.addColorStop(0, "#0a0f1c");
+      bgGradient.addColorStop(1, "#111a2e");
+    }
+    g.fillStyle = bgGradient;
+    g.fillRect(0, 0, cssW, cssH);
+    if (!noisePattern) noisePattern = buildNoisePattern(g);
+    g.fillStyle = noisePattern;
+    g.fillRect(0, 0, cssW, cssH);
+    g.strokeStyle = "rgba(255,255,255,.03)";
+    g.lineWidth = 1;
+    g.beginPath();
+    for (let c = 4; c < S.COLS; c += 4) { g.moveTo(c * cell, 0); g.lineTo(c * cell, cssH); }
+    for (let r = 4; r < S.ROWS; r += 4) { g.moveTo(0, r * cell); g.lineTo(cssW, r * cell); }
+    g.stroke();
   }
-  ctx.fillStyle = bgGradient;
-  ctx.fillRect(0, 0, cssW, cssH);
-  if (!noisePattern) noisePattern = buildNoisePattern(ctx);
-  ctx.fillStyle = noisePattern;
-  ctx.fillRect(0, 0, cssW, cssH);
-  ctx.strokeStyle = "rgba(255,255,255,.03)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let c = 4; c < S.COLS; c += 4) { ctx.moveTo(c * cell, 0); ctx.lineTo(c * cell, cssH); }
-  for (let r = 4; r < S.ROWS; r += 4) { ctx.moveTo(0, r * cell); ctx.lineTo(cssW, r * cell); }
-  ctx.stroke();
+  ctx.drawImage(bgCanvas, 0, 0, cssW, cssH);
 }
 
 // 食物：普通 / 金色（金色带呼吸缩放）；光晕用按 kind 缓存的 radialGradient（只建 2 个，绝不每帧建）
@@ -599,16 +650,35 @@ function drawFood(ctx, cell, now) {
 }
 
 // 全身插值：同索引 lerp，长度不一致时短的一侧用边界值兜底。
+// 缓冲插值采样：target = now - 延迟。在最近 3 帧里找夹住 target 的一对快照，
+// 按「到达时间」做线性插值 —— 网络抖动只让某一段走得快/慢一点，不会冲过头再弹回来。
+function sampleBody(sn, target) {
+  const h = sn.hist || [];
+  const n = h.length;
+  if (!n) return { a: sn.body, b: sn.body, t: 1 };
+  if (n === 1 || target <= h[0].at) return { a: h[0].body, b: h[0].body, t: 1 };
+  const last = h[n - 1];
+  if (target >= last.at) return { a: last.body, b: last.body, t: 1 };
+  for (let i = n - 1; i >= 1; i--) {
+    const a = h[i - 1];
+    const b = h[i];
+    if (target >= a.at && target <= b.at) {
+      const span = b.at - a.at;
+      return { a: a.body, b: b.body, t: span > 0 ? (target - a.at) / span : 1 };
+    }
+  }
+  return { a: last.body, b: last.body, t: 1 };
+}
+
+// 两帧身体之间按索引插值（长度变化时用边界点兜底）。
 // 结果写进 sn.ptsBuf（复用），点数记在 sn.ptsLen —— 避免每帧新建几百个小数组。
-function lerpBody(sn, t) {
-  const cur = sn.body;
-  const prev = sn.prevBody || sn.body;
-  const n = cur.length;
+function lerpBody(sn, A, B, t) {
+  const n = Math.max(B.length, A.length);
   let out = sn.ptsBuf;
   if (!out || out.length < n) out = sn.ptsBuf = new Array(Math.max(n, 64));
   for (let i = 0; i < n; i++) {
-    const a = prev[i] || prev[prev.length - 1] || cur[i];
-    const b = cur[i];
+    const a = A[i] || A[A.length - 1] || B[i];
+    const b = B[i] || B[B.length - 1] || A[i];
     let p = out[i];
     if (!p) p = out[i] = [0, 0];
     p[0] = a[0] + (b[0] - a[0]) * t;
@@ -684,9 +754,14 @@ function drawSnake(ctx, cell, pts, n, skin, opts) {
   const bodyW = Math.max(cell * 0.68, 4);          // 手机上 cell 只有 6–8px，线宽不能低于 4px
   const edgeW = Math.max(cell * 0.86, bodyW + 2);
   if (opts.mine) {
-    ctx.lineWidth = Math.max(cell * 0.94, edgeW + 2);   // 自己的蛇：最底层一圈白色外描边
+    // 自己的蛇：白色外描边 + 缓慢呼吸，保证在 12 条蛇里一眼能认出来
+    const pulse = 0.55 + 0.3 * Math.sin((opts.now || 0) / 240);
+    const alpha = ctx.globalAlpha;
+    ctx.globalAlpha = alpha * pulse;
+    ctx.lineWidth = Math.max(cell * 0.98, edgeW + 3);   // 最底层一圈白色外描边
     ctx.strokeStyle = "#ffffff";
     ctx.stroke(path);
+    ctx.globalAlpha = alpha;
   }
   ctx.lineWidth = edgeW;
   ctx.strokeStyle = skin.dark;
@@ -809,48 +884,149 @@ function drawParticles(ctx, cell, now) {
   ctx.globalAlpha = 1;
 }
 
+// 圆角矩形路径（不依赖 ctx.roundRect，老内核也能画）
+function roundRectPath(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y); ctx.arcTo(x + w, y, x + w, y + rr, rr);
+  ctx.lineTo(x + w, y + h - rr); ctx.arcTo(x + w, y + h, x + w - rr, y + h, rr);
+  ctx.lineTo(x + rr, y + h); ctx.arcTo(x, y + h, x, y + h - rr, rr);
+  ctx.lineTo(x, y + rr); ctx.arcTo(x, y, x + rr, y, rr);
+  ctx.closePath();
+}
+
+// 自己的蛇：头部脉冲光圈 + 头顶倒三角 + 「你」标签（全部用普通描边/填充，不依赖滤镜）
+function drawMineMarker(ctx, cell, hx, hy, now, cssW, cssH) {
+  const cx = (hx + 0.5) * cell;
+  const cy = (hy + 0.5) * cell;
+  const pulse = 0.5 + 0.5 * Math.sin(now / 230);
+  ctx.save();
+  ctx.strokeStyle = `rgba(255,255,255,${(0.45 + 0.4 * pulse).toFixed(3)})`;
+  ctx.lineWidth = Math.max(2, cell * 0.16);
+  ctx.beginPath();
+  ctx.arc(cx, cy, cell * (0.8 + 0.12 * pulse), 0, Math.PI * 2);
+  ctx.stroke();
+  const above = cy > cell * 1.8;
+  const dir = above ? 1 : -1;
+  const ty = cy + (above ? -1 : 1) * cell * (0.95 + 0.12 * pulse);
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(cx, ty + dir * cell * 0.34);
+  ctx.lineTo(cx - cell * 0.27, ty);
+  ctx.lineTo(cx + cell * 0.27, ty);
+  ctx.closePath();
+  ctx.fill();
+  const fs = Math.max(10, Math.min(15, cell * 0.62));
+  ctx.font = `700 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const label = "你";
+  const tw = ctx.measureText(label).width + fs * 1.1;
+  const th = fs * 1.55;
+  const lx = Math.max(tw / 2 + 2, Math.min(cssW - tw / 2 - 2, cx));
+  let ly = ty + (above ? -1 : 1) * (th * 0.85);
+  ly = Math.max(th / 2 + 2, Math.min(cssH - th / 2 - 2, ly));
+  ctx.fillStyle = "rgba(8,13,26,.88)";
+  roundRectPath(ctx, lx - tw / 2, ly - th / 2, tw, th, th / 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.9)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(label, lx, ly + 0.5);
+  ctx.restore();
+}
+
+// 开局准备期的小提示条（不铺满全屏，避免挡住蛇）
+function drawPrepBadge(ctx, cssW, cssH, left) {
+  const sec = Math.max(1, Math.ceil(left / 1000));
+  const text = myPlayer > 0 ? `${sec} 秒后开始 · 光圈处是你的蛇` : `${sec} 秒后开始`;
+  const fs = Math.max(12, Math.min(17, cssW / 26));
+  ctx.save();
+  ctx.font = `700 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const w = ctx.measureText(text).width + fs * 1.8;
+  const h = fs * 2.1;
+  const x = (cssW - w) / 2;
+  const y = Math.max(8, cssH * 0.04);
+  ctx.fillStyle = "rgba(8,13,26,.86)";
+  roundRectPath(ctx, x, y, w, h, h / 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.28)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(text, cssW / 2, y + h / 2 + 0.5);
+  ctx.restore();
+}
+
+function drawOneSnake(ctx, sn, cell, now, target, prep, cssW, cssH) {
+  if (sn.ghost) drawGhost(ctx, cell, sn, now);
+  if (!sn.alive || !sn.body.length) return;
+  const mine = myPlayer > 0 && sn.id === myPlayer;
+  const sample = sampleBody(sn, target);
+  const pts = lerpBody(sn, sample.a, sample.b, sample.t);
+  const n = sn.ptsLen;
+  // 本地预测：只动自己的头，偏移最多 0.5 格，120ms 内回落到 0。
+  // 缓冲插值会晚 1.3 个 tick 显示，这点预测用来补回「按键到看见转向」的延迟。
+  if (mine && sn.predictedAt) {
+    const e = now - sn.predictedAt;
+    if (e >= 120) sn.predictedAt = 0;
+    else {
+      const w = e < 20 ? e / 20 : 1 - (e - 20) / 100;
+      const d = sn.predictedDir;
+      pts[0][0] += (d === 1 ? 1 : d === 3 ? -1 : 0) * 0.5 * w;
+      pts[0][1] += (d === 2 ? 1 : d === 0 ? -1 : 0) * 0.5 * w;
+    }
+  }
+  const maxX = S.COLS - 1;
+  const maxY = S.ROWS - 1;
+  for (let i = 0; i < n; i++) {                   // clamp 坐标：插值/预测不能把蛇画出棋盘
+    const p = pts[i];
+    if (p[0] < 0) p[0] = 0; else if (p[0] > maxX) p[0] = maxX;
+    if (p[1] < 0) p[1] = 0; else if (p[1] > maxY) p[1] = maxY;
+  }
+  const smooth = smoothBody(sn, pts, n);
+  const skin = skinOf(sn.id);
+  // 准备期把别人的蛇压暗，自己的全亮：一眼就能找到自己
+  const alpha = ctx.globalAlpha;
+  if (prep && !mine) ctx.globalAlpha = alpha * 0.35;
+  drawSnake(ctx, cell, smooth, sn.smLen, skin, { mine, boost: sn.boost, now });
+  drawHead(ctx, cell, smooth[0][0], smooth[0][1], sn.dirX, sn.dirY, skin, true);
+  ctx.globalAlpha = alpha;
+  if (mine) drawMineMarker(ctx, cell, smooth[0][0], smooth[0][1], now, cssW, cssH);
+}
+
 function draw() {
   if (!S) { requestAnimationFrame(draw); return; }
   const { ctx, cell, cssW, cssH } = sizeCanvas();
   const now = Date.now();
   drawBackground(ctx, cssW, cssH, cell);
   drawFood(ctx, cell, now);
-  // 观战者每 3 帧才收一次：插值周期要跟着变，否则看起来慢 3 倍
-  const interval = (S.TICK_MS || 100) * (myPlayer === 0 ? 3 : 1);
-  const maxX = S.COLS - 1;
-  const maxY = S.ROWS - 1;
+  // 缓冲插值：画面比最新帧晚 1.35 个 tick 重放，网络抖动被这点缓冲吸收；
+  // 观战者每 3 帧才收一次，延迟跟着放大到 3 倍。
+  const delay = (S.TICK_MS || 66) * (myPlayer === 0 ? 3 : 1) * 1.35;
+  const target = now - delay;
+  const prepLeft = phase === "playing" && prepLeftMs > 0 ? prepLeftMs - (now - prepAt) : 0;
+  const prep = prepLeft > 0;
+  // 先画别人、最后画自己：自己的蛇永远在最上层，不会被别人盖住
   for (const sn of snakes.values()) {
-    if (sn.ghost) drawGhost(ctx, cell, sn, now);
-    if (!sn.alive || !sn.body.length) continue;
-    // 轻微超调（最多 1.25）：网络慢于 tick 时不会「每 tick 末尾停顿一下」
-    const t = Math.max(0, Math.min(1.25, (now - sn.lastAt) / interval));
-    const pts = lerpBody(sn, t);
-    const n = sn.ptsLen;
-    // 本地预测：只动自己的头，偏移最多 0.35 格，80ms 内线性回落到 0
-    if (sn.id === myPlayer && sn.predictedAt) {
-      const e = now - sn.predictedAt;
-      if (e >= 80) sn.predictedAt = 0;
-      else {
-        const w = e < 16 ? e / 16 : 1 - (e - 16) / 64;
-        const d = sn.predictedDir;
-        pts[0][0] += (d === 1 ? 1 : d === 3 ? -1 : 0) * 0.35 * w;
-        pts[0][1] += (d === 2 ? 1 : d === 0 ? -1 : 0) * 0.35 * w;
-      }
-    }
-    for (let i = 0; i < n; i++) {                   // clamp 坐标：超调不能把蛇画出棋盘
-      const p = pts[i];
-      if (p[0] < 0) p[0] = 0; else if (p[0] > maxX) p[0] = maxX;
-      if (p[1] < 0) p[1] = 0; else if (p[1] > maxY) p[1] = maxY;
-    }
-    const smooth = smoothBody(sn, pts, n);
-    const skin = skinOf(sn.id);
-    drawSnake(ctx, cell, smooth, sn.smLen, skin, { mine: sn.id === myPlayer, boost: sn.boost });
-    drawHead(ctx, cell, smooth[0][0], smooth[0][1], sn.dirX, sn.dirY, skin, true);
+    if (myPlayer > 0 && sn.id === myPlayer) continue;
+    drawOneSnake(ctx, sn, cell, now, target, prep, cssW, cssH);
   }
+  const me = myPlayer > 0 ? snakes.get(myPlayer) : null;
+  if (me) drawOneSnake(ctx, me, cell, now, target, prep, cssW, cssH);
   drawParticles(ctx, cell, now);
+  if (prep) drawPrepBadge(ctx, cssW, cssH, prepLeft);
   const left = Math.max(0, matchLeftMs - (now - matchLeftAt));
   const sec = Math.ceil(left / 1000);
-  if (matchLeftEl) matchLeftEl.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  // 只有显示内容真的变了才写 DOM（每帧写 textContent 会持续触发布局）
+  if (matchLeftEl && sec !== lastLeftSec) {
+    lastLeftSec = sec;
+    matchLeftEl.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  }
   requestAnimationFrame(draw);
 }
 
@@ -911,7 +1087,15 @@ function isHost() {
 function updateControlsUI() {
   const seated = playersList.filter((p) => Number(p.player) > 0).length;
   if (startBtn) startBtn.classList.toggle("hidden", !(phase === "waiting" && isHost() && seated >= 2));
-  if (restartBtn) restartBtn.classList.toggle("hidden", !(phase === "finished" && myPlayer > 0));
+  if (restartBtn) {
+    const show = phase === "finished" && myPlayer > 0;
+    restartBtn.classList.toggle("hidden", !show);
+    if (show) {
+      const waiting = rematchBy === myPlayer;
+      restartBtn.textContent = waiting ? "等待对方回应…" : "请求再来一局";
+      restartBtn.disabled = waiting;
+    }
+  }
   if (boostBtn) boostBtn.disabled = !(phase === "playing" && myPlayer > 0);
 }
 
@@ -1082,6 +1266,9 @@ if (startBtn) startBtn.addEventListener("click", () => send({ type: "start" }));
 restartBtn.addEventListener("click", () => {
   if (rematchBy) return;
   send({ type: "rematch" });
+  // 先本地置位，按钮立刻变成「等待对方回应…」，连点不会重复发请求
+  rematchBy = myPlayer;
+  updateControlsUI();
   showNotice("已发出邀请，等对方同意", "info");
 });
 acceptRequestBtn.addEventListener("click", () => send({ type: "rematchAccept" }));
@@ -1320,7 +1507,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    S = await import("/snake-core.js?v=20261206k");
+    S = await import("/snake-core.js?v=20261207a");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;
@@ -1334,7 +1521,6 @@ const inviteRoom = params.get("room");
   } else if (window.MiniArcadeGuide) {
     MiniArcadeGuide.maybeTour("snakeLobby", { delay: 700 });
   }
-  window.addEventListener("resize", () => { /* 下一帧自动重算尺寸 */ });
   requestAnimationFrame(draw);
   window.__pageReady = "snake";
 })();

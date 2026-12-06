@@ -200,10 +200,13 @@ export default async function run() {
     const lastFrame = f[f.length - 1];
     if (lastFrame && lastFrame.t > (seenTick || -1)) {
       const now = Date.now();
-      const gap = now - lastFrameAt;
-      gapSum += gap;
-      gapN += 1;
-      if (gap > maxGap) maxGap = gap;
+      // 第一帧之前有 2.5 秒开局准备期，不能把「等第一帧」算成 alarm 延迟
+      if (seenTick >= 0) {
+        const gap = now - lastFrameAt;
+        gapSum += gap;
+        gapN += 1;
+        if (gap > maxGap) maxGap = gap;
+      }
       lastFrameAt = now;
       seenTick = lastFrame.t;
       // 每帧先更新头部轨迹与实际方向；每 2 帧决策一次（转向最快下一帧、最慢两帧生效，
@@ -237,7 +240,7 @@ export default async function run() {
   check("12 客户端跑满 300 帧无异常、无卡死", maxFrames >= 300, `frames=${maxFrames}`);
   check("每人收到的帧号单调递增", mono, "");
   check("单帧序列化 ≤ 2KB（12 人满房）", maxBytes > 0 && maxBytes <= 2048, `maxBytes=${maxBytes}`);
-  check("alarm 延迟实测在 200ms 内（10Hz 可行）", avgGap > 0 && avgGap < 200 && maxGap < 400,
+  check("alarm 延迟实测在 200ms 内（15Hz 可行）", avgGap > 0 && avgGap < 200 && maxGap < 400,
     `avg=${avgGap}ms max=${maxGap}ms`);
 
   const specFrames = frames(spec);
@@ -318,6 +321,54 @@ export default async function run() {
     check("练习局：1 人 + 电脑可以开局", !!started, curState(w)?.phase);
     check("练习局：服务端标记 practice=true（不计积分、不写战绩、不记周赛）",
       !!started && started.practice === true, JSON.stringify(started && started.practice));
+    closeAll([w]);
+    await wait(200);
+  }
+
+  // ===== 再来一局：1 人 + 电脑 =====
+  // 回归：结算时电脑会被销毁，旧实现用 firstBotSeat 找「自动同意的电脑」会得到 0，
+  // 1 人 + 电脑的房间点「请求再来一局」就永远卡住。这里打到终局后必须能自动开新局。
+  {
+    const R = await register(unique("snkRe"), "重开蛇");
+    const created = await post("/api/room/new?game=snake&private=1", {}, { cookie: R.cookie });
+    const w = await connect(R.cookie, created.data.room);
+    await wait(300);
+    send(w, { type: "addBot", seat: 2, level: "easy" });
+    await waitFor(() => (curState(w)?.seats || {})["2"], 8000, 100);
+    send(w, { type: "start" });
+    await waitFor(() => curState(w)?.phase === "playing", 10000, 100);
+
+    // 一直朝最近的墙开：真人先出局，只剩电脑时服务端立刻终局
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline && !last(w, "over")) {
+      const f = last(w, "snake");
+      const me = f && (f.s || []).find((v) => v[0] === 1);
+      if (me && me[4]) {
+        const x = me[1], y = me[2];
+        const dist = [y, S.COLS - 1 - x, S.ROWS - 1 - y, x];
+        const d = dist.indexOf(Math.min(...dist));
+        send(w, { type: "dir", d, seq: f.t });
+      }
+      await wait(80);
+    }
+    check("再来一局前置：练习局能正常终局", !!last(w, "over"), curState(w)?.phase);
+
+    await wait(800);                       // 等结算把本局电脑销毁
+    const settled = curState(w) || {};
+    check("再来一局前置：结算后电脑已从座位销毁", !(settled.seats || {})["2"],
+      JSON.stringify((settled.seats || {})["2"] || null));
+
+    send(w, { type: "rematch" });
+    const req = await waitFor(() => last(w, "rematchRequest") || null, 5000, 50);
+    check("再来一局：请求被广播（by=发起者座位）", !!req && Number(req.by) === 1, JSON.stringify(req || {}));
+    const restarted = await waitFor(() => {
+      const s = curState(w);
+      return s && s.phase === "playing" && Number(s.rematchBy) === 0 ? s : null;
+    }, 8000, 100);
+    check("再来一局：1 人 + 电脑的房间能自动同意并开新局", !!restarted, curState(w)?.phase);
+    check("再来一局：新一局的电脑已补回 2 号位",
+      !!(restarted && restarted.seats && restarted.seats["2"] && restarted.seats["2"].bot),
+      JSON.stringify((restarted && restarted.seats && restarted.seats["2"]) || null));
     closeAll([w]);
     await wait(200);
   }
