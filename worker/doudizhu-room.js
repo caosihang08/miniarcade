@@ -416,7 +416,12 @@ export class DoudizhuRoom extends RoomCore {
     state.passCount += 1;
     state.actSeq += 1;
     state.plays.push({ seat, cards: [], type: "pass" });
+    // 步号必须等于 state.plays 的条数：复盘按 plays 逐条编号（ply = i + 1），胜率也按步号落库。
+    // 「不出」如果不算一步，复盘的 totalPlies 会永远大于 game_odds 的最大 ply，
+    // 报告就永远达不到「胜率已写全」，game_reviews 永远不会落缓存（每次打开复盘都重算一遍）。
+    state.ply = state.plays.length;
     this.broadcast({ type: "pass", seat, remain: (state.hands[String(seat)] || []).length });
+    this.noteOdds(state, state.ply, this.oddsSnapshot(state));
     // 连续两人不出 → 上一手出牌者获得自由出牌权
     if (state.passCount >= 2) {
       state.freePlay = true;

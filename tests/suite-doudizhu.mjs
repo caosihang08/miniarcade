@@ -250,6 +250,20 @@ export default async function run() {
         && !String(rv.data.reason || "").includes("不在复盘教练的范围内"),
         `status=${rv.status} review=${rv.data.status} reason=${rv.data.reason || ""}`);
 
+      // 复盘必须能落缓存（game_reviews 有一行）：胜率按步号写全后，后续请求应命中缓存。
+      // 曾经的坑：「不出」不计入步号 → 复盘的 totalPlies 永远大于 game_odds 的最大 ply
+      // → oddsComplete 永远为 false → 报告永远不落缓存，每次打开复盘都重算一遍。
+      let rv2 = null;
+      for (let i = 0; i < 12; i++) {
+        rv2 = await get("/api/review?game_id=" + encodeURIComponent(game.game_id), { cookie: A.cookie });
+        if (rv2.status === 200 && rv2.data && rv2.data.cached === true) break;
+        await wait(400);
+      }
+      check("T3：复盘报告落缓存（game_reviews 有 doudizhu 一行，后续请求命中缓存）",
+        !!rv2 && rv2.status === 200 && rv2.data.cached === true && rv2.data.oddsComplete === true
+        && ["ok", "empty"].includes(rv2.data.status),
+        `status=${rv2 && rv2.status} cached=${rv2 && rv2.data && rv2.data.cached} oddsComplete=${rv2 && rv2.data && rv2.data.oddsComplete} review=${rv2 && rv2.data && rv2.data.status}`);
+
       const prof = await get("/api/profile", { cookie: A.cookie });
       const byGame = (prof.data.profile && prof.data.profile.byGame) || {};
       check("积分：game_stats.doudizhu 落库", !!byGame.doudizhu && Number(byGame.doudizhu.wins) + Number(byGame.doudizhu.losses) >= 1,
