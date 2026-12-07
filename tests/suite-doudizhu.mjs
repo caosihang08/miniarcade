@@ -336,6 +336,87 @@ export default async function run() {
     await wait(200);
   }
 
+  // ===== 春天（端到端）：地主出完、两个农民全程只 pass =====
+  // 回归：applyPass 会把 pass 记进 state.plays，旧判定把它当成"出过牌"，
+  // 导致农民一张没出也永远不是春天。这里用真实 WS 三个客户端复现。
+  {
+    const A2 = await register(unique("ddzSA"), "春天地主");
+    const B2 = await register(unique("ddzSB"), "春天农民乙");
+    const C2 = await register(unique("ddzSC"), "春天农民丙");
+    const room2 = (await post("/api/room/new?game=doudizhu&private=1", {}, { cookie: A2.cookie })).data.room;
+    const a2 = await connect(A2.cookie, room2);
+    await wait(200);
+    const b2 = await connect(B2.cookie, room2);
+    await wait(200);
+    const c2 = await connect(C2.cookie, room2);
+    const ws2 = { 1: a2, 2: b2, 3: c2 };
+    await waitFor(() => {
+      const s = curState(a2);
+      return s && s.seats && s.seats["1"] && s.seats["2"] && s.seats["3"] ? s : null;
+    }, 10000, 100);
+    send(a2, { type: "start" });
+    const bidding2 = await waitFor(() => {
+      const s = curState(a2);
+      return s && s.phase === "bidding" ? s : null;
+    }, 10000, 100);
+    check("春天局：进入叫分阶段", !!bidding2, curState(a2)?.phase);
+    const first2 = bidding2 && bidding2.bid ? Number(bidding2.bid.turn) : 1;
+    sendSeq(ws2[first2], { type: "bid", score: 3 });
+    const playing2 = await waitFor(() => {
+      const s = curState(a2);
+      return s && s.phase === "playing" && s.landlord ? s : null;
+    }, 10000, 100);
+    const landlord2 = Number(playing2 && playing2.landlord);
+
+    let springResult = null;
+    const tSpring = Date.now();
+    let acts = 0;
+    while (Date.now() - tSpring < 240000 && !springResult && acts < 400) {
+      springResult = last(a2, "result") || null;
+      if (springResult) break;
+      const s = curState(a2);
+      if (!s || s.phase !== "playing") { await wait(100); continue; }
+      const turn = Number(s.turn);
+      const ws = ws2[turn];
+      if (!ws) { await wait(100); continue; }
+      if (turn !== landlord2) {
+        await sendSeq(ws, { type: "pass" });        // 农民一张都不出
+      } else {
+        const hand = currentHand(ws, turn);
+        if (!hand.length) { await wait(100); continue; }
+        const prev = s.freePlay ? null : (s.lastPlay ? mkFromIds(s.lastPlay) : null);
+        const options = D.legalPlays(hand, prev);
+        const pick = s.freePlay
+          ? options.slice().sort((x, y) => (x.cards.length - y.cards.length) || (x.info.rank - y.info.rank))[0]
+          : options.slice().sort((x, y) => x.info.rank - y.info.rank)[0];
+        if (pick) await sendSeq(ws, { type: "play", cards: pick.cards.map((x) => x.id) });
+        else await sendSeq(ws, { type: "pass" });
+      }
+      acts++;
+      await wait(80);
+    }
+    springResult = springResult || last(a2, "result") || null;
+    check("春天端到端：地主出完、两农民全程 pass → 结算 spring=true",
+      !!springResult && springResult.spring === true && Number(springResult.landlord) === landlord2,
+      `acts=${acts} ${JSON.stringify(springResult || {})}`);
+
+    if (springResult) {
+      await wait(1500);
+      const recent2 = await get("/api/games/recent", { cookie: A2.cookie });
+      const game2 = (recent2.data || []).find((x) => x.game === "doudizhu");
+      const ev2 = game2
+        ? await get("/api/game-events?game_id=" + encodeURIComponent(game2.game_id), { cookie: A2.cookie })
+        : { data: {} };
+      const types2 = new Set(((ev2.data && ev2.data.events) || []).map((e) => e.event_type));
+      check("春天端到端：game_events 里有 doudizhu_spring",
+        types2.has("doudizhu_spring"), [...types2].join(","));
+      // games.score_json 只存座位/名字/积分（不含 extra 成就标记），
+      // 春天标记落在 game_events 与结算快照里，因此这里不再断言 score_json。
+    }
+    closeAll([a2, b2, c2]);
+    await wait(200);
+  }
+
   closeAll([a, b, c, sp]);
   await wait(200);
 }

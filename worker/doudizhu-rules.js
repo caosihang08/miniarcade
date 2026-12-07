@@ -565,13 +565,19 @@ export function settleScores(landlordSeat, landlordWon) {
 }
 
 // 春天：地主出完时两个农民一张牌都没出过
+// 春天判定只认「真的出了牌」：state.plays 里还会记 pass（不出），
+// 但 pass 的 cards 是空数组，不能算作"这个座位出过牌"。
+function playedOnly(plays) {
+  return (plays || []).filter((p) => Array.isArray(p && p.cards) && p.cards.length > 0);
+}
+
 export function isSpring(plays, landlordSeat, landlordWon) {
   if (!landlordWon) return false;
-  return !(plays || []).some((p) => Number(p.seat) !== Number(landlordSeat));
+  return !playedOnly(plays).some((p) => Number(p.seat) !== Number(landlordSeat));
 }
 
 // 反春天：农民出完时地主一张牌都没出过（只做事件与成就，不做倍数）
 export function isAntiSpring(plays, landlordSeat, landlordWon) {
   if (landlordWon) return false;
-  return !(plays || []).some((p) => Number(p.seat) === Number(landlordSeat));
+  return !playedOnly(plays).some((p) => Number(p.seat) === Number(landlordSeat));
 }

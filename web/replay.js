@@ -975,7 +975,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.ops || !replay.bags) { showError("这局没有可回放的操作流"); return; }
     try {
-      tetrisRules = await import("/tetris-core.js?v=20261207b");
+      tetrisRules = await import("/tetris-core.js?v=20261207d");
     } catch (e) {
       showError("规则引擎加载失败，无法回放俄罗斯方块");
       return;
@@ -1011,7 +1011,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.hands || !Array.isArray(replay.plays)) { showError("这局没有可回放的发牌与出牌记录"); return; }
     try {
-      window.__ddzRules = await import("/doudizhu-core.js?v=20261207b");
+      window.__ddzRules = await import("/doudizhu-core.js?v=20261207d");
     } catch (e) {
       showError("规则引擎加载失败，无法回放斗地主");
       return;

@@ -82,6 +82,60 @@ export default async function run() {
       JSON.stringify(r.deaths.map((d) => d.id)));
   }
 
+  // ===== 5b. 加速头对头：一帧走 2 格，两格都要参与判定（与身体碰撞口径一致）=====
+  {
+    // A 加速向右：第一格 (11,10)、第二格 (12,10)；B 向上，新头正好是 (11,10)
+    const st = blank();
+    const a = mkSnake(st, 1, [10, 10], 1, 6);
+    a.boost = true;
+    const b = mkSnake(st, 2, [11, 11], 0, 3);
+    const r = S.step(st, 0);
+    check("加速头对头：A 加速第一格撞上 B 的头 → 两条同归于尽",
+      a.alive === false && b.alive === false && r.deaths.length === 2,
+      JSON.stringify(r.deaths.map((d) => d.id)));
+  }
+  {
+    // 反向：B 加速向下，第一格 (10,14) 正好是 A 的新头
+    const st = blank();
+    const a = mkSnake(st, 1, [10, 15], 0, 3);   // 向上，新头 (10,14)
+    const b = mkSnake(st, 2, [10, 13], 2, 6);   // 向下加速：(10,14)、(10,15)
+    b.boost = true;
+    const r = S.step(st, 0);
+    check("加速头对头：B 加速第一格撞上 A 的头 → 两条同归于尽",
+      a.alive === false && b.alive === false && r.deaths.length === 2,
+      JSON.stringify(r.deaths.map((d) => d.id)));
+  }
+  {
+    // 两条加速蛇擦肩而过：所有新头格子都不重合 → 不能误判
+    const st = blank();
+    const a = mkSnake(st, 1, [10, 10], 1, 6);   // (11,10)、(12,10)
+    a.boost = true;
+    const b = mkSnake(st, 2, [13, 12], 0, 6);   // (13,11)、(13,10)
+    b.boost = true;
+    const r = S.step(st, 0);
+    check("加速交叉不误判：两蛇头部格子都不同 → 都不死",
+      a.alive === true && b.alive === true && r.deaths.length === 0,
+      JSON.stringify(r.deaths.map((d) => d.id)));
+  }
+  {
+    // 同一格分别属于「身体」与「新头」：两种口径都必须判 A 死
+    const s1 = blank();
+    const a1 = mkSnake(s1, 1, [10, 10], 1, 6);
+    a1.boost = true;
+    mkSnake(s1, 2, [12, 10], 1, 3);             // B 的身体占着 (11,10)
+    const r1 = S.step(s1, 0);
+
+    const s2 = blank();
+    const a2 = mkSnake(s2, 1, [10, 10], 1, 6);
+    a2.boost = true;
+    const b2 = mkSnake(s2, 2, [11, 11], 0, 3);  // 同一格 (11,10) 是 B 的新头
+    const r2 = S.step(s2, 0);
+    check("判定一致性：加速第一格撞身体 vs 撞头，都判 A 死",
+      a1.alive === false && r1.deaths.length === 1
+      && a2.alive === false && b2.alive === false && r2.deaths.length === 2,
+      `body=${r1.deaths.map((d) => d.id)} head=${r2.deaths.map((d) => d.id)}`);
+  }
+
   // ===== 6. 一帧内两蛇交叉 → 不算撞（只判新头格子）=====
   {
     const st = blank();

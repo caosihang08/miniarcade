@@ -235,6 +235,18 @@ export default async function run() {
     check("反春天：农民赢且地主没出过牌",
       isAntiSpring([{ seat: 2, cards: mk([3]) }], 1, false) === true
       && isAntiSpring([{ seat: 1, cards: mk([3]) }], 1, false) === false, "");
+    check("春天：农民只 pass 没出牌 → 仍是春天",
+      isSpring([{ seat: 2, cards: [], type: "pass" }, { seat: 1, cards: mk([3]) }], 1, true) === true, "");
+    check("春天：两个农民都只 pass → 仍是春天",
+      isSpring([
+        { seat: 2, cards: [], type: "pass" },
+        { seat: 3, cards: [], type: "pass" },
+        { seat: 1, cards: mk([3]) }
+      ], 1, true) === true, "");
+    check("反春天：地主只 pass → 仍是反春天",
+      isAntiSpring([{ seat: 1, cards: [], type: "pass" }, { seat: 2, cards: mk([3]) }], 1, false) === true, "");
+    check("春天：农民真的出过牌（带 cards）→ 不是春天",
+      isSpring([{ seat: 2, cards: mk([3]), type: "single" }, { seat: 1, cards: mk([4]) }], 1, true) === false, "");
   }
 
   // ===== 11. 出牌校验 / 候选枚举 / AI =====

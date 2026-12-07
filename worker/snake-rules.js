@@ -232,14 +232,17 @@ export function step(state, now = Date.now(), rnd) {
   }
 
   // 3) 两个及以上蛇的新头落在同一格 → 这几条同归于尽
+  // 加速时一条蛇一帧走 2 格，每一格都要参与判定（与第 2 步的身体碰撞口径一致）：
+  // 只取最后一格会让「加速第一格撞上对手头」漏判 —— 撞身体死、撞头不死。
   const headCell = new Map();
   for (const s of alive) {
     if (dead.has(s.id)) continue;
-    const h = heads.get(s.id);
-    const last = h[h.length - 1];
-    const key = `${last[0]},${last[1]}`;
-    if (!headCell.has(key)) headCell.set(key, []);
-    headCell.get(key).push(s.id);
+    for (const [x, y] of heads.get(s.id)) {
+      const key = `${x},${y}`;
+      if (!headCell.has(key)) headCell.set(key, []);
+      const list = headCell.get(key);
+      if (!list.includes(s.id)) list.push(s.id);   // 同一条蛇的多格不能算「两条蛇」
+    }
   }
   for (const list of headCell.values()) {
     if (list.length >= 2) for (const id of list) dead.set(id, list.find((o) => o !== id) || id);
