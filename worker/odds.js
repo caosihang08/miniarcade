@@ -684,7 +684,7 @@ async function readD1Cache(db, hash, seats) {
     }
     for (const rows of groups.values()) {
       const method = String(rows[0].method || "");
-      if (!method) continue;
+      if (!method || DEGRADED_METHODS.has(method)) continue;
       const map = new Map(rows.map((r) => [Number(r.seat), r]));
       if (!seats.every((s) => map.has(s))) continue;
       return {
@@ -697,6 +697,22 @@ async function readD1Cache(db, hash, seats) {
     console.error("[odds] D1 缓存读取失败", (e && e.message) || e);
   }
   return null;
+}
+
+// 悔棋时清理被撤回步号之后的残留胜率行，避免终局步数变短时留下孤儿高 ply 行污染曲线与复盘
+export async function pruneOddsAfter(env, gameId, maxPly) {
+  const db = env && env.DB;
+  if (!db || !gameId) return 0;
+  const ply = Math.max(0, Math.trunc(Number(maxPly) || 0));
+  try {
+    const res = await db.prepare(
+      "DELETE FROM game_odds WHERE game_id = ? AND ply > ?"
+    ).bind(String(gameId), ply).run();
+    return Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
+  } catch (e) {
+    console.error("[odds] 悔棋清理失败", gameId, ply, (e && e.message) || e);
+    return 0;
+  }
 }
 
 // 一次完整的胜率任务：算（或取缓存）→ 读上一步 → 写时序 → 返回可广播的结果
@@ -729,7 +745,7 @@ export async function computeAndStoreOdds(env, job) {
       seats: computed.seats
     };
   }
-  cacheSet(cacheKey, core);
+  if (!DEGRADED_METHODS.has(core.method)) cacheSet(cacheKey, core);
 
   // delta：相对上一步（ply-1）同一座位的变化；开局（ply=0）记 0
   let prevMap = new Map();

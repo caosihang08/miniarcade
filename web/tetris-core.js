@@ -318,12 +318,12 @@ export function fillQueue(queue, bags, shuffleFn = shuffle) {
 }
 
 // ===== 盘面度量（胜率与 AI 用）=====
-// 每列高度（从可见区底往上数），只统计可见区
+// 每列高度（从可见区顶往下找到最高方块，再算到可见区底的高度），只统计可见区
 export function columnHeights(board) {
   const h = new Array(COLS).fill(0);
   for (let c = 0; c < COLS; c++) {
     let n = 0;
-    for (let r = ROWS - 1; r >= HIDDEN_ROWS; r--) {
+    for (let r = HIDDEN_ROWS; r < ROWS; r++) {
       if (board[r][c] !== 0) { n = ROWS - r; break; }
     }
     h[c] = n;

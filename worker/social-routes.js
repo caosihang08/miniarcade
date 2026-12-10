@@ -13,7 +13,8 @@ const BOARD_PAGE = 50;
 const LIVE_TTL_MS = 2 * 60 * 60 * 1000;
 
 function uidFromPath(pathname, prefix) {
-  const raw = decodeURIComponent(pathname.slice(prefix.length));
+  let raw = "";
+  try { raw = decodeURIComponent(pathname.slice(prefix.length)); } catch (e) { return ""; }
   return /^\d{6,12}$/.test(raw) ? raw : "";
 }
 

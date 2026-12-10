@@ -55,7 +55,10 @@ export async function liveRoomOf(env, userId, ttlMs = 2 * 60 * 60 * 1000) {
   if (!db || !userId) return null;
   try {
     const { results } = await db.prepare(
-      "SELECT game, active_room, active_at FROM game_stats WHERE user_id = ? AND active_room != ''"
+      `SELECT gs.game, gs.active_room, gs.active_at
+         FROM game_stats gs
+        WHERE gs.user_id = ? AND gs.active_room != ''
+          AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id = gs.active_room)`
     ).bind(userId).all();
     const now = Date.now();
     let best = null;

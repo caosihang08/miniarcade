@@ -46,6 +46,7 @@ const aliveCountEl = el("aliveCount");
 const matchLeftEl = el("matchLeft");
 const boostBtn = el("boostBtn");
 const startBtn = el("startBtn");
+const resignBtn = el("resignBtn");
 const restartBtn = el("restart");
 const requestBar = el("requestBar");
 const requestText = el("requestText");
@@ -173,7 +174,10 @@ function send(msg) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
+let joinedRoomId = "";
+
 function connect(roomId, name, mode) {
+  if (currentRoom !== roomId) joinedRoomId = "";
   currentRoom = roomId;
   currentName = name;
   manualLeave = false;
@@ -183,11 +187,12 @@ function connect(roomId, name, mode) {
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
-  ws = new WebSocket(url);
-  let openedOnce = false;
+  const sock = new WebSocket(url);
+  ws = sock;
 
-  ws.onopen = () => {
-    openedOnce = true;
+  sock.onopen = () => {
+    if (sock !== ws) return;
+    joinedRoomId = roomId;
     reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
@@ -197,15 +202,17 @@ function connect(roomId, name, mode) {
     if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("snakeRoom", { delay: 1000 });
   };
 
-  ws.onmessage = (event) => {
+  sock.onmessage = (event) => {
+    if (sock !== ws) return;
     let data;
     try { data = JSON.parse(event.data); } catch (e) { return; }
     handleMessage(data);
   };
 
-  ws.onclose = () => {
+  sock.onclose = () => {
+    if (sock !== ws) return;
     if (manualLeave || wasKicked || pendingLeave) return;
-    if (!openedOnce) {
+    if (joinedRoomId !== roomId) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "进入房间失败：房间可能已被回收（空房间约 1 分钟后释放），请重新建房或让房主重发邀请链接";
@@ -216,7 +223,8 @@ function connect(roomId, name, mode) {
     scheduleReconnect();
   };
 
-  ws.onerror = () => {
+  sock.onerror = () => {
+    if (sock !== ws) return;
     if (!gameRoom.classList.contains("hidden")) return;
     lobbyMsg.textContent = "连接失败，请重试";
   };
@@ -333,6 +341,7 @@ function handleMessage(data) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "已离开房间";
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       break;
     case "kicked":
       wasKicked = true;
@@ -358,6 +367,11 @@ function handleMessage(data) {
       showNotice(data.text, "info");
       break;
     case "error":
+      if (optimisticRematch && rematchBy === myPlayer) {
+        optimisticRematch = false;
+        rematchBy = 0;
+        updateControlsUI();
+      }
       showNotice(data.text, "error");
       break;
   }
@@ -370,6 +384,8 @@ function applySnapshot(data) {
   prepLeftMs = Number(data.prepLeftMs) || 0;
   prepAt = Date.now();
   rematchBy = Number(data.rematchBy) || 0;
+  optimisticRematch = false;
+  if (phase !== "playing") localBoost = false;
   winner = Number(data.winner) || 0;
   practice = !!data.practice;
   reason = data.reason || "";
@@ -431,6 +447,16 @@ function applyFull(data) {
   frameDelayMs = 99;
   frameAtPrev = 0;
   for (const sn of snakes.values()) pushHist(sn, lastTickAt);
+  updateMyHud();
+  updateControlsUI();
+}
+
+function updateMyHud() {
+  let alive = 0;
+  for (const sn of snakes.values()) if (sn.alive) alive++;
+  if (aliveCountEl) aliveCountEl.textContent = String(alive);
+  const me = snakes.get(Number(myPlayer));
+  if (myLenEl) myLenEl.textContent = String(me ? me.len : 0);
 }
 
 // 一帧：头部坐标 + 长度 + 状态；食物只发增删；死亡蛇带完整身体
@@ -447,7 +473,7 @@ function applyFrame(data) {
     if (frameGapHist.length > 24) frameGapHist.shift();
     const sorted = frameGapHist.slice().sort((a, b) => a - b);
     const p90 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))];
-    frameDelayMs = Math.max(66 * 1.35, Math.min(420, p90 * 1.45));
+    frameDelayMs = Math.max(66 * 1.35, Math.min(220, p90 * 1.45));
   }
   for (const row of data.s || []) {
     const [id, x, y, len, alive, boost] = row;
@@ -470,6 +496,14 @@ function applyFrame(data) {
     const next = new Array(prev.length + 1);
     next[0] = [x, y];
     for (let i = 1; i < next.length; i++) next[i] = prev[i - 1] || prev[prev.length - 1] || [x, y];
+    // 加速帧单步跨 2 格：补上中间格，避免蛇身链出现 1 格断层
+    if (prev.length > 0) {
+      const dx2 = x - prev[0][0];
+      const dy2 = y - prev[0][1];
+      if ((Math.abs(dx2) === 2 && dy2 === 0) || (Math.abs(dy2) === 2 && dx2 === 0)) {
+        next.splice(1, 0, [prev[0][0] + dx2 / 2, prev[0][1] + dy2 / 2]);
+      }
+    }
     while (next.length > Math.max(1, len)) next.pop();
     sn.body = next;
     pushHist(sn, now);
@@ -480,8 +514,14 @@ function applyFrame(data) {
       if (dx || dy) { sn.dirX = dx; sn.dirY = dy; }
     }
   }
-  for (const f of data.fa || []) food.set(`${f[0]},${f[1]}`, f[2] || 0);
-  for (const f of data.fr || []) food.delete(`${f[0]},${f[1]}`);
+  if (Array.isArray(data.f)) {
+    // 观战降频帧直接下发全量食物，避免跳过帧导致幽灵食物残留
+    food = new Map();
+    for (const f of data.f) food.set(`${f[0]},${f[1]}`, f[2] || 0);
+  } else {
+    for (const f of data.fa || []) food.set(`${f[0]},${f[1]}`, f[2] || 0);
+    for (const f of data.fr || []) food.delete(`${f[0]},${f[1]}`);
+  }
   // 死亡的蛇：身体转食物（客户端画成食物）+ 留一份残影做 200ms 淡出
   for (const d of data.d || []) {
     const [id, body] = d;
@@ -494,6 +534,8 @@ function applyFrame(data) {
       sn.body = [];
     }
   }
+  updateMyHud();
+  updateControlsUI();
 }
 
 function onDead(data) {
@@ -506,10 +548,13 @@ function onDead(data) {
   if (sn) spawnParticles(sn.head[0], sn.head[1], COLORS[(sn.id - 1) % COLORS.length]);
   if (Number(data.id) === Number(myPlayer)) {
     MiniArcadeSound.lose();
+    localBoost = false;
     showNotice("你已出局，转为观战", "info");
+    updateControlsUI();
   } else {
     MiniArcadeSound.capture();
   }
+  updateMyHud();
 }
 
 // 粒子坐标用「格」，速度用「格/帧」（任务书：初速 cell*0.08）；绘制时按已过帧数外推
@@ -1127,7 +1172,17 @@ function isHost() {
 
 function updateControlsUI() {
   const seated = playersList.filter((p) => Number(p.player) > 0).length;
+  const me = myPlayer > 0 ? snakes.get(Number(myPlayer)) : null;
+  const aliveMe = phase === "playing" && myPlayer > 0 && (!me || me.alive);
   if (startBtn) startBtn.classList.toggle("hidden", !(phase === "waiting" && isHost() && seated >= 2));
+  if (resignBtn) {
+    resignBtn.classList.toggle("hidden", !aliveMe);
+    if (!aliveMe && resignArmed) {
+      resignArmed = false;
+      clearTimeout(resignTimer);
+      resignBtn.textContent = "退出本局";
+    }
+  }
   if (restartBtn) {
     const show = phase === "finished" && myPlayer > 0;
     restartBtn.classList.toggle("hidden", !show);
@@ -1137,7 +1192,7 @@ function updateControlsUI() {
       restartBtn.disabled = waiting;
     }
   }
-  if (boostBtn) boostBtn.disabled = !(phase === "playing" && myPlayer > 0);
+  if (boostBtn) boostBtn.disabled = !aliveMe;
 }
 
 function updateSpectatorUI() {
@@ -1188,14 +1243,23 @@ function predictDir(d) {
   me.predictedAt = Date.now();
 }
 
+let localBoost = false;
+function setLocalBoost(on) {
+  const next = !!on;
+  if (localBoost === next) return;
+  localBoost = next;
+  send({ type: "boost", on: next });
+}
+
 document.addEventListener("keydown", (e) => {
   if (phase !== "playing" || myPlayer === 0) return;
   if (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.key === " ") {
     e.preventDefault();
-    send({ type: "boost", on: true });
+    if (!e.repeat) setLocalBoost(true);
     return;
   }
+  if (e.repeat) return;
   const d = KEY_DIR[e.key];
   if (d === undefined) return;
   e.preventDefault();
@@ -1203,22 +1267,45 @@ document.addEventListener("keydown", (e) => {
   send({ type: "dir", d, seq: lastTick });
 });
 document.addEventListener("keyup", (e) => {
-  if (e.key === " ") send({ type: "boost", on: false });
+  if (e.key === " ") setLocalBoost(false);
 });
 
 if (touchBar) {
   touchBar.querySelectorAll(".snake-btn[data-dir]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
+    btn.addEventListener("pointerdown", (e) => {
       e.preventDefault();
-      predictDir(Number(btn.dataset.dir));
-      send({ type: "dir", d: Number(btn.dataset.dir), seq: lastTick });
+      if (phase !== "playing" || myPlayer === 0) return;
+      const d = Number(btn.dataset.dir);
+      predictDir(d);
+      send({ type: "dir", d, seq: lastTick });
     });
   });
 }
+if (boardCanvas) {
+  let swipeStart = null;
+  boardCanvas.addEventListener("pointerdown", (e) => {
+    if (phase !== "playing" || myPlayer === 0) return;
+    swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  boardCanvas.addEventListener("pointermove", (e) => {
+    if (!swipeStart || swipeStart.id !== e.pointerId) return;
+    const dx = e.clientX - swipeStart.x;
+    const dy = e.clientY - swipeStart.y;
+    if (Math.abs(dx) < 24 && Math.abs(dy) < 24) return;
+    const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+    swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    predictDir(d);
+    send({ type: "dir", d, seq: lastTick });
+  });
+  const clearSwipe = () => { swipeStart = null; };
+  boardCanvas.addEventListener("pointerup", clearSwipe);
+  boardCanvas.addEventListener("pointercancel", clearSwipe);
+}
 if (boostBtn) {
-  boostBtn.addEventListener("pointerdown", () => send({ type: "boost", on: true }));
-  boostBtn.addEventListener("pointerup", () => send({ type: "boost", on: false }));
-  boostBtn.addEventListener("pointerleave", () => send({ type: "boost", on: false }));
+  boostBtn.addEventListener("pointerdown", () => setLocalBoost(true));
+  boostBtn.addEventListener("pointerup", () => setLocalBoost(false));
+  boostBtn.addEventListener("pointercancel", () => setLocalBoost(false));
+  boostBtn.addEventListener("pointerleave", () => setLocalBoost(false));
 }
 
 // ===== 提示条 =====
@@ -1303,11 +1390,34 @@ copyLinkBtn.addEventListener("click", async () => {
   }
 });
 
+let optimisticRematch = false;
+let resignArmed = false;
+let resignTimer = null;
 if (startBtn) startBtn.addEventListener("click", () => send({ type: "start" }));
+if (resignBtn) {
+  resignBtn.addEventListener("click", () => {
+    if (phase !== "playing" || myPlayer === 0) return;
+    if (!resignArmed) {
+      resignArmed = true;
+      resignBtn.textContent = "再点一次确认退出";
+      clearTimeout(resignTimer);
+      resignTimer = setTimeout(() => {
+        resignArmed = false;
+        resignBtn.textContent = "退出本局";
+      }, 3000);
+      return;
+    }
+    resignArmed = false;
+    clearTimeout(resignTimer);
+    resignBtn.textContent = "退出本局";
+    send({ type: "resign" });
+  });
+}
 restartBtn.addEventListener("click", () => {
   if (rematchBy) return;
   send({ type: "rematch" });
-  // 先本地置位，按钮立刻变成「等待对方回应…」，连点不会重复发请求
+  // 先本地置位，按钮立刻变成「等待对方回应…」，连点不会重复发请求；若服务端报错会在 error 里复位
+  optimisticRematch = true;
   rematchBy = myPlayer;
   updateControlsUI();
   showNotice("已发出邀请，等对方同意", "info");
@@ -1548,7 +1658,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    S = await import("/snake-core.js?v=20261207d");
+    S = await import("/snake-core.js?v=20261210d");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

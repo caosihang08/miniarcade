@@ -285,6 +285,7 @@ function flyTruck(from, to, faction, effect, pieceIdx) {
 
 // ===== 连接与消息 =====
 function connect(roomId, mode) {
+  if (connect._joinedRoom !== roomId) connect._joinedRoom = "";
   manualLeave = false;
   wasKicked = false;
   pendingLeave = false;
@@ -294,21 +295,24 @@ function connect(roomId, mode) {
   currentRoom = roomId;
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
-  ws = new WebSocket(url);
-  let openedOnce = false;
-  ws.onopen = () => {
-    openedOnce = true;
+  const sock = new WebSocket(url);
+  ws = sock;
+  sock.onopen = () => {
+    if (sock !== ws) return;
+    connect._joinedRoom = roomId;
     reconnectAttempts = 0;
     statusEl.textContent = "已连接";
   };
-  ws.onmessage = (ev) => {
+  sock.onmessage = (ev) => {
+    if (sock !== ws) return;
     let data;
     try { data = JSON.parse(ev.data); } catch (e) { return; }
     handleMessage(data);
   };
-  ws.onclose = () => {
+  sock.onclose = () => {
+    if (sock !== ws) return;
     if (manualLeave || wasKicked || pendingLeave) return;
-    if (!openedOnce) {
+    if (connect._joinedRoom !== roomId) {
       // 握手就失败：房间号不存在或已回收，继续重连没有意义
       statusEl.textContent = "进入房间失败";
       if (new URLSearchParams(location.search).get("room")) {
@@ -330,7 +334,7 @@ function connect(roomId, mode) {
     reconnectAttempts += 1;
     reconnectTimer = setTimeout(() => connect(currentRoom, intentMode), delay);
   };
-  ws.onerror = () => { /* close 统一处理 */ };
+  sock.onerror = () => { /* close 统一处理 */ };
 }
 
 function send(data) {
@@ -444,6 +448,8 @@ function handleMessage(data) {
       if (rematchHint) rematchHint.textContent = "";
       if (rematchBtn) rematchBtn.disabled = false;
       if (rematchBtn2) { rematchBtn2.disabled = false; rematchBtn2.classList.add("hidden"); }
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       // 中途加入时可能迟到收到 started，此时战报已有内容，不能清空重来
       // 服务端保证 started 在"新一局的 state"之后到达，这里无条件清空并写开局
       if (feed) {
@@ -502,6 +508,8 @@ function handleMessage(data) {
       lobby.classList.remove("hidden");
       scorePanel.classList.add("hidden");
       lobbyMsg.textContent = "已离开房间";
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       break;
     case "kicked":
       wasKicked = true;
@@ -930,11 +938,15 @@ if (window.MiniArcadeSettings && publicRoom) {
 el("joinBtn").addEventListener("click", async () => {
   const room = roomInput.value.trim();
   if (!/^\d{6}$/.test(room)) { lobbyMsg.textContent = "请输入 6 位房间号"; return; }
-  const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
-  const data = await res.json();
-  if (!data.exists || data.game !== "ludo") { lobbyMsg.textContent = "房间不存在或不是老北京飞行棋"; return; }
-  lobbyMsg.textContent = "";
-  connect(room, intentMode);
+  try {
+    const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
+    const data = await res.json();
+    if (!data.exists || data.game !== "ludo") { lobbyMsg.textContent = "房间不存在或不是老北京飞行棋"; return; }
+    lobbyMsg.textContent = "";
+    connect(room, intentMode);
+  } catch (e) {
+    lobbyMsg.textContent = "检查房间失败：" + e.message;
+  }
 });
 
 (async () => {

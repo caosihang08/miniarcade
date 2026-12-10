@@ -10,7 +10,7 @@
 import { RoomCore } from "./room-core.js";
 import {
   snakeDeltas, gamesPlayed, clampRating, BASE_RATING,
-  botVirtualRating, BOT_VIRTUAL_GAMES, dayKey, weekStartKey, capBotGain
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, dayKey, weekStartKey, capBotGain
 } from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import {
@@ -38,15 +38,7 @@ export class SnakeRoom extends RoomCore {
     return { game: "snake", seats: SEATS, maxPlayers: MAX_PLAYERS, graceMs: GRACE_MS };
   }
 
-  // ===== 串行链：alarm 与 WS 消息共用 =====
-  runExclusive(fn) {
-    const prev = this._snakeChain || Promise.resolve();
-    const next = prev.then(() => fn()).catch((e) => {
-      console.error("[snake] 串行任务失败", (e && e.message) || e);
-    });
-    this._snakeChain = next;
-    return next;
-  }
+  // 复用 RoomCore.runExclusive，所有入口共享同一条房间串行链
 
   defaultState() {
     return {
@@ -70,6 +62,13 @@ export class SnakeRoom extends RoomCore {
   // 存储读写就会把 tick 拖慢 —— 玩家看到的就是「人多就卡」。
   // 读：开局后走内存，不再每次读存储；写：最多 5 次/秒。
   // DO 若被回收，最多回放 3 帧（200ms），下一次 advanceTo 会按墙钟追平。
+  clearCache() {
+    this._snakeState = null;
+    this._persistAt = 0;
+    this._pendingFoodAdded = null;
+    this._pendingFoodRemoved = null;
+  }
+
   async getState() {
     if (this._snakeState) return this._snakeState;
     const st = await super.getState();
@@ -185,6 +184,7 @@ export class SnakeRoom extends RoomCore {
       case "start": await this.handleStart(ws, a, state); break;
       case "dir": await this.handleDir(ws, a, state, data); break;
       case "boost": await this.handleBoost(ws, a, state, data); break;
+      case "resign": await this.handleResign(ws, a, state); break;
       case "rematch": await this.handleRematch(ws, a, state); break;
       case "rematchAccept": await this.handleRematchAccept(ws, a, state); break;
       case "rematchDecline": await this.handleRematchDecline(ws, a, state); break;
@@ -226,7 +226,7 @@ export class SnakeRoom extends RoomCore {
     this.broadcastFull(state);
     this.broadcast({ type: "system", text: "对局开始：吃到食物变长，把对手挤死，最后存活者获胜" });
     botGreeting(this, state);
-    this.kickBotIfTurn(state);
+    await this.kickBotIfTurn(state);
   }
 
   async beginGame(state) {
@@ -244,6 +244,13 @@ export class SnakeRoom extends RoomCore {
     state.rematchBy = 0;
     state.droppedTicks = 0;
     const seated = this.seatedSeats(state);
+    state.roster = {};
+    for (const n of seated) {
+      const s = state.seats[String(n)];
+      state.roster[String(n)] = s ? { pid: s.pid, uid: s.uid || "", name: s.name || "玩家", isBot: this.isBotSeat(state, n), botLevel: botLevelAt(state, n) || "" } : null;
+    }
+    this._pendingFoodAdded = new Map();
+    this._pendingFoodRemoved = new Set();
     state.practice = seated.filter((n) => !this.isBotSeat(state, n)).length < 2;
     state.game = S.newState();
     S.initMatch(state.game, seated, state.playAt);
@@ -281,7 +288,7 @@ export class SnakeRoom extends RoomCore {
     let changed = false;
     for (let i = 0; i < steps; i++) {
       state.lastTickAt += S.TICK_MS;
-      const before = new Set(state.game.food.map((f) => `${f.x},${f.y}`));
+      const before = new Map(state.game.food.map((f) => [`${f.x},${f.y}`, f.kind || 0]));
       const r = S.step(state.game, state.lastTickAt);
       if (!r.changed) break;
       changed = true;
@@ -302,9 +309,8 @@ export class SnakeRoom extends RoomCore {
         state.gold[String(seat)] = (state.gold[String(seat)] || 0) + 1;
         this.emitGameEvent(state, "snake_gold", seat, { seat, len: sn.len, ply: g.tick });
         if (state.gold[String(seat)] >= 5) this.unlockForSeat(state, seat, ["snake_gold5"]);
-      } else {
-        this.emitGameEvent(state, "snake_eat", seat, { seat, len: sn.len, ply: g.tick });
       }
+      // 普通食物不再逐颗写 D1 game_events（单局 300-600 次写放大且无下游消费），仅统计长度与金果成就
       if (sn.len > (state.maxLen[String(seat)] || 0)) state.maxLen[String(seat)] = sn.len;
       if (sn.len >= 20) this.unlockForSeat(state, seat, ["snake_len20"]);
     }
@@ -320,11 +326,22 @@ export class SnakeRoom extends RoomCore {
       });
       this.broadcast({ type: "dead", id: d.id, killer: d.killer });
     }
-    // 食物增删（客户端按坐标维护）
-    const after = new Set(g.food.map((f) => `${f.x},${f.y}`));
-    const added = [...after].filter((k) => !foodBefore.has(k));
-    const removed = [...foodBefore].filter((k) => !after.has(k));
-    this.lastFoodDelta = { added, removed };
+    // 食物增删（保留 kind，并累积到下一次广播，避免多步追帧或 bot 推进丢失食物变更）
+    const after = new Map(g.food.map((f) => [`${f.x},${f.y}`, f.kind || 0]));
+    if (!this._pendingFoodAdded) this._pendingFoodAdded = new Map();
+    if (!this._pendingFoodRemoved) this._pendingFoodRemoved = new Set();
+    for (const [k, kind] of after.entries()) {
+      if (!foodBefore.has(k) || foodBefore.get(k) !== kind) {
+        this._pendingFoodAdded.set(k, kind);
+        this._pendingFoodRemoved.delete(k);
+      }
+    }
+    for (const k of foodBefore.keys()) {
+      if (!after.has(k)) {
+        this._pendingFoodAdded.delete(k);
+        this._pendingFoodRemoved.add(k);
+      }
+    }
     if (g.over) {
       state.winner = (g.ranking[0] && g.ranking[0].id) || 0;
       state.reason = "last";
@@ -344,6 +361,8 @@ export class SnakeRoom extends RoomCore {
     }
     const data = JSON.stringify({ type: "snake_full", t: state.game.tick, s: full.s, f: full.f, bodies });
     state.frameSentTick = state.game.tick;
+    this._pendingFoodAdded = new Map();
+    this._pendingFoodRemoved = new Set();
     for (const ws of this.ctx.getWebSockets()) {
       try { ws.send(data); } catch (e) { /* 已断 */ }
     }
@@ -357,7 +376,8 @@ export class SnakeRoom extends RoomCore {
     // 但服务端要为 12 个连接各序列化发送一遍 —— 人越多越亏。
     if (state.frameSentTick === g.tick) return;
     state.frameSentTick = g.tick;
-    const delta = this.lastFoodDelta || { added: [], removed: [] };
+    const addedMap = this._pendingFoodAdded || new Map();
+    const removedSet = this._pendingFoodRemoved || new Set();
     const deaths = [];
     for (const id of Object.keys(g.snakes)) {
       const sn = g.snakes[id];
@@ -369,15 +389,31 @@ export class SnakeRoom extends RoomCore {
     }
     const snap = S.snapshot(g, { deaths });
     const msg = { type: "snake", t: snap.t, s: snap.s };
-    if (delta.added.length) msg.fa = delta.added.map((k) => k.split(",").map(Number));
-    if (delta.removed.length) msg.fr = delta.removed.map((k) => k.split(",").map(Number));
+    if (addedMap.size) msg.fa = [...addedMap.entries()].map(([k, kind]) => {
+      const [x, y] = k.split(",").map(Number);
+      return [x, y, kind];
+    });
+    if (removedSet.size) msg.fr = [...removedSet].map((k) => k.split(",").map(Number));
     if (snap.d) msg.d = snap.d;
+    this._pendingFoodAdded = new Map();
+    this._pendingFoodRemoved = new Set();
     const data = JSON.stringify(msg);
     const spectatorOk = g.tick % SPECTATE_EVERY === 0;
+    let spectatorData = null;
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
       if (!a) continue;
-      if (a.player === 0 && !spectatorOk) continue;      // 观战者降频
+      if (a.player === 0) {
+        if (!spectatorOk) continue;      // 观战者降频
+        // 观战者每 SPECTATE_EVERY 帧收一次：下发当前全量食物，避免跳过帧导致幽灵食物残留
+        if (!spectatorData) {
+          const specMsg = { type: "snake", t: snap.t, s: snap.s, f: S.snapshot(g, { food: true }).f };
+          if (snap.d) specMsg.d = snap.d;
+          spectatorData = JSON.stringify(specMsg);
+        }
+        try { ws.send(spectatorData); } catch (e) { /* 已断 */ }
+        continue;
+      }
       try { ws.send(data); } catch (e) { /* 已断 */ }
     }
     if (g.tick % RANK_EVERY_TICKS === 0) {
@@ -406,14 +442,58 @@ export class SnakeRoom extends RoomCore {
     const seat = a.player;
     if (!seat) return this.err(ws, "只有对局玩家可以加速");
     if (this.isBotSeat(state, seat)) return this.err(ws, "电脑的回合由服务端处理");
-    if (!this.takeBoostQuota(a, ws)) return;
+    const on = !!(data && data.on);
+    // 松开加速（on=false）豁免限频，避免连按/键盘重复触发限频后卡死在加速状态
+    if (on && !this.takeBoostQuota(a, ws)) return;
     const now = Date.now();
     this.advanceTo(state, now);
     const sn = state.game && state.game.snakes[String(seat)];
     if (!sn || !sn.alive) return;
-    const ok = S.setBoost(sn, !!(data && data.on));
-    if (!ok && data && data.on) return this.err(ws, "长度太短，不能加速");
+    const ok = S.setBoost(sn, on);
+    if (!ok && on) return this.err(ws, "长度太短，不能加速");
     await this.afterAction(state);
+  }
+
+  // ===== 退出本局（自杀出局，留在房内观战；若仅剩 <=1 人存活则直接终局）=====
+  async handleResign(ws, a, state) {
+    if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
+    const seat = a.player;
+    if (!seat) return this.err(ws, "观战者不能退出本局");
+    if (this.isBotSeat(state, seat)) return this.err(ws, "电脑的回合由服务端处理");
+    const now = Date.now();
+    this.advanceTo(state, now);
+    if (state.phase !== PHASE.PLAYING || !state.game) return;
+    const sn = state.game.snakes[String(seat)];
+    if (!sn || !sn.alive) return this.err(ws, "你已经出局了");
+    sn.alive = false;
+    sn.boost = false;
+    sn.queue = [];
+    if (!this._pendingFoodAdded) this._pendingFoodAdded = new Map();
+    for (const [x, y] of sn.body || []) {
+      if (S.inBounds(x, y)) {
+        state.game.food.push({ x, y, kind: 0, bornAt: now });
+        this._pendingFoodAdded.set(`${x},${y}`, 0);
+      }
+    }
+    state.maxLen[String(seat)] = Math.max(state.maxLen[String(seat)] || 0, sn.maxLen || sn.len);
+    state.frames[String(seat)] = sn.frames || 0;
+    this.emitGameEvent(state, "snake_dead", seat, { seat, killer: 0, resign: true, ply: state.game.tick });
+    this.broadcast({ type: "dead", id: seat, killer: 0 });
+    const aliveList = Object.values(state.game.snakes).filter((s) => s && s.alive);
+    if (aliveList.length <= 1) {
+      state.game.over = true;
+      state.game.ranking = S.rankOf(state.game, aliveList.length === 1 ? aliveList[0].id : 0);
+      state.winner = (state.game.ranking[0] && state.game.ranking[0].id) || 0;
+      state.reason = "last";
+      this.finishSync(state, state.winner, "last");
+      await this.setState(state);
+      await this.broadcastState(state);
+      return;
+    }
+    // 强制允许这一 tick 补发死亡食物帧
+    state.frameSentTick = -1;
+    await this.persistSoon(state);
+    this.broadcastFrame(state);
   }
 
   // dir 每帧最多 2 条
@@ -447,7 +527,7 @@ export class SnakeRoom extends RoomCore {
     if (state.phase === PHASE.PLAYING) {
       await this.persistSoon(state);
       if (changed) this.broadcastFrame(state);
-      this.kickBotIfTurn(state);
+      await this.kickBotIfTurn(state);
       await this.cancelTimer("tick");
       // 按 lastTickAt 的固定节拍续排，而不是「从当前时刻再等 66ms」：
       // 否则每次都把 alarm 的延迟累积进去，实际 tick 会越来越慢（对局计时也会漂）
@@ -466,11 +546,12 @@ export class SnakeRoom extends RoomCore {
     state.winner = (state.game.ranking[0] && state.game.ranking[0].id) || 0;
     state.reason = "time";
     this.finishSync(state, state.winner, "time");
-    await this.afterAction(state);
+    await this.setState(state);
+    await this.broadcastState(state);
   }
 
   // ===== 电脑 =====
-  kickBotIfTurn(state) {
+  async kickBotIfTurn(state) {
     if (state.phase !== PHASE.PLAYING || !state.game) return;
     let any = false;
     for (const n of this.seatedSeats(state)) {
@@ -478,14 +559,21 @@ export class SnakeRoom extends RoomCore {
       const sn = state.game.snakes[String(n)];
       if (sn && sn.alive) { any = true; break; }
     }
-    if (any) this.bot.schedule(120);
+    if (any) {
+      const delay = Math.max(120, (state.playAt || 0) - Date.now());
+      await this.bot.schedule(delay);
+    }
   }
 
   async runBotTurn() {
     const state = await this.getState();
     if (state.phase !== PHASE.PLAYING || !state.game) return;
     const now = Date.now();
-    this.advanceTo(state, now);
+    if (now < (state.playAt || 0)) {
+      await this.kickBotIfTurn(state);
+      return;
+    }
+    const changed = this.advanceTo(state, now);
     if (state.phase !== PHASE.PLAYING) { await this.setState(state); await this.broadcastState(state); return; }
     let any = false;
     const blocked = S.buildBlocked(state.game);   // 本回合所有电脑共用一份障碍集合
@@ -498,8 +586,9 @@ export class SnakeRoom extends RoomCore {
       if (d !== sn.dir) S.queueTurn(sn, d);
       any = true;
     }
-    await this.setState(state);
-    if (any) this.kickBotIfTurn(state);
+    await this.persistSoon(state);
+    if (changed) this.broadcastFrame(state);
+    if (any) await this.kickBotIfTurn(state);
   }
 
   // ===== 有人离席 =====
@@ -515,7 +604,20 @@ export class SnakeRoom extends RoomCore {
     if (state.phase !== PHASE.PLAYING) return false;
     if (a.player && state.game && state.game.snakes[String(a.player)]) {
       const sn = state.game.snakes[String(a.player)];
-      sn.alive = false;                     // 离席即出局
+      if (sn.alive) {
+        sn.alive = false;                     // 离席即出局，身体转为食物
+        sn.boost = false;
+        sn.queue = [];
+        const now = Date.now();
+        if (!this._pendingFoodAdded) this._pendingFoodAdded = new Map();
+        for (const [x, y] of sn.body || []) {
+          if (S.inBounds(x, y)) {
+            state.game.food.push({ x, y, kind: 0, bornAt: now });
+            this._pendingFoodAdded.set(`${x},${y}`, 0);
+          }
+        }
+        this.broadcast({ type: "dead", id: a.player, killer: 0 });
+      }
       state.maxLen[String(a.player)] = Math.max(state.maxLen[String(a.player)] || 0, sn.maxLen || sn.len);
       state.frames[String(a.player)] = sn.frames || 0;
       this.emitGameEvent(state, "snake_dead", a.player, { seat: a.player, killer: 0, leave: true, ply: state.game.tick });
@@ -594,7 +696,7 @@ export class SnakeRoom extends RoomCore {
     this.broadcast({ type: "started" });
     this.broadcastFull(state);
     botGreeting(this, state);
-    this.kickBotIfTurn(state);
+    await this.kickBotIfTurn(state);
     return true;
   }
 
@@ -621,7 +723,7 @@ export class SnakeRoom extends RoomCore {
     state.winner = winner;
     state.reason = reason;
     state.finishedAt = Date.now();
-    this.ctx.waitUntil(this.afterFinish(state));
+    this.ctx.waitUntil(this.runExclusive(() => this.afterFinish(state)));
   }
 
   async afterFinish(state) {
@@ -646,14 +748,18 @@ export class SnakeRoom extends RoomCore {
     } catch (e) {
       console.error("[snake] 结算失败，排重试", (e && e.message) || e);
       await this.queueTimer("settle", Date.now() + 3000);
+      return;
     }
-    await this.broadcastState(state);
+    const fresh = await this.getState();
+    const cur = fresh.phase === PHASE.FINISHED ? fresh : state;
+    await this.broadcastState(cur);
     this.broadcast({
       type: "over",
-      ranking: state.game ? S.rankOf(state.game, 0) : [],
-      winner: state.winner, reason: state.reason, practice: !!state.practice
+      gameId: cur.eventGameId || "",
+      ranking: cur.game ? S.rankOf(cur.game, 0) : [],
+      winner: cur.winner, reason: cur.reason, practice: !!cur.practice
     });
-    await this.destroyBotsAfterSettle(state);
+    await this.destroyBotsAfterSettle(cur);
   }
 
   async retrySettle() {
@@ -676,163 +782,168 @@ export class SnakeRoom extends RoomCore {
       this.emitGameEvent(state, "snake_win", winner, { winner, ranking: ranking.slice(0, 3), reason: state.reason });
       this.emitGameEvent(state, "win", winner, { winner, reason: state.reason });
     }
-    // T2 周赛：单局最长长度（练习局不计）
+
+    const seatOf = (n) => state.seats[String(n)] || (state.roster && state.roster[String(n)]) || null;
+    const db = this.env.DB;
+    if (db) {
+      const now = Date.now();
+      const humans = SEATS.map((n) => seatOf(n))
+        .filter((s) => s && s.pid && !isBotPid(s.pid));
+      if (humans.length) {
+        await this.clearLive(state);
+        // 1 人练习局：不写战绩、不计 Elo、不记周赛（防一个人刷分）
+        if (state.practice) {
+          this.broadcast({ type: "system", text: "练习局：不计积分、不写战绩" });
+        } else {
+          const rows = {};
+          try {
+            const ids = humans.map((s) => s.pid);
+            const ph = ids.map(() => "?").join(",");
+            const { results } = await db.prepare(
+              `SELECT user_id, rating, wins, losses, draws, bot_day, bot_gain FROM game_stats
+                WHERE game = 'snake' AND user_id IN (${ph})`
+            ).bind(...ids).all();
+            for (const r of results || []) rows[r.user_id] = r;
+          } catch (e) { /* 读失败按初始分算 */ }
+
+          const side = ranking.map((r) => {
+            const s = seatOf(r.id);
+            const bot = !!(s && (s.isBot || (s.pid && isBotPid(s.pid))));
+            const row = (!bot && s && rows[s.pid]) || null;
+            return {
+              num: r.id, s, bot, rank: r.rank,
+              rating: bot ? botVirtualRating(s?.botLevel || botLevelAt(state, r.id)) : (row ? (row.rating ?? BASE_RATING) : BASE_RATING),
+              games: bot ? BOT_VIRTUAL_GAMES : (row ? gamesPlayed(row) : 0),
+              botDay: row ? (row.bot_day || "") : "",
+              botGain: row ? (row.bot_gain || 0) : 0
+            };
+          });
+          const rawDeltas = aborted ? side.map(() => 0) : snakeDeltas({ ranks: side.map((p) => p.rank) });
+          const settled = aborted
+            ? rawDeltas
+            : settleWithBots(rawDeltas, side.map((p) => p.bot), humans.length, side.length).applied;
+          const applied = {};
+          side.forEach((p, i) => { applied[p.num] = settled[i] || 0; });
+
+          const hasBot = side.some((p) => p.bot);
+          if (hasBot) {
+            const weeklyGain = new Map();
+            try {
+              const ids = humans.map((s) => s.pid);
+              const ph = ids.map(() => "?").join(",");
+              const { results } = await db.prepare(
+                `SELECT user_id, SUM(gain) AS gain FROM bot_daily_gain
+                  WHERE game = 'snake' AND day >= ? AND user_id IN (${ph}) GROUP BY user_id`
+              ).bind(weekStartKey(now), ...ids).all();
+              for (const r of results || []) weeklyGain.set(r.user_id, Number(r.gain) || 0);
+            } catch (e) { /* 读失败按 0 算 */ }
+            const today = dayKey(now);
+            for (const p of side) {
+              if (p.bot || !p.s || !p.s.pid) continue;
+              const c = capBotGain(applied[p.num] || 0, today, p.botDay, p.botGain, weeklyGain.get(p.s.pid) || 0);
+              applied[p.num] = c.delta;
+              p.botDay = c.day;
+              p.botGain = c.gain;
+            }
+          }
+
+          const statements = [];
+          for (const p of side) {
+            if (p.bot || !p.s || !p.s.pid) continue;
+            const d = applied[p.num] || 0;
+            const win = !aborted && p.rank === 1 ? 1 : 0;
+            const loss = aborted ? 0 : (win ? 0 : 1);
+            statements.push(
+              db.prepare(
+                `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
+                 VALUES (?, 'snake', ?, ?, ?, 0, ?, ?, ?, ?)
+                 ON CONFLICT(user_id, game) DO UPDATE SET
+                   name = excluded.name,
+                   wins = wins + excluded.wins,
+                   losses = losses + excluded.losses,
+                   rating = MAX(100, rating + ?),
+                   bot_day = excluded.bot_day,
+                   bot_gain = excluded.bot_gain,
+                   updated_at = excluded.updated_at`
+              ).bind(p.s.pid, p.s.name, win, loss, clampRating(BASE_RATING + d),
+                p.botDay || "", p.botGain || 0, now, d)
+            );
+            if (hasBot && d > 0) {
+              statements.push(
+                db.prepare(
+                  `INSERT INTO bot_daily_gain (user_id, game, day, gain, updated_at)
+                   VALUES (?, 'snake', ?, ?, ?)
+                   ON CONFLICT(user_id, game, day) DO UPDATE SET gain = gain + excluded.gain, updated_at = excluded.updated_at`
+                ).bind(p.s.pid, dayKey(now), d, now)
+              );
+            }
+          }
+
+          // 对局记录：只存结算面板数据，不做逐帧回放（12 人 × 3000 帧不值得）
+          const participants = side.map((p) => (p.s && p.s.pid && !isBotPid(p.s.pid) ? p.s.pid : null)).filter(Boolean);
+          const scoreboard = side.map((p) => ({
+            seat: p.num, name: (p.s && p.s.name) || "玩家", uid: p.bot ? "" : ((p.s && p.s.uid) || ""),
+            isBot: p.bot, rank: p.rank, isWinner: !aborted && p.rank === 1,
+            maxLen: state.maxLen[String(p.num)] || 0, kills: state.kills[String(p.num)] || 0,
+            delta: p.bot ? 0 : (applied[p.num] || 0)
+          }));
+          const replay = {
+            ranking, maxLen: state.maxLen, kills: state.kills, frames: state.frames,
+            durationMs: Math.max(0, (state.finishedAt || now) - (state.startedAt || now)),
+            droppedTicks: state.droppedTicks || 0, practice: !!state.practice
+          };
+          statements.push(
+            db.prepare(
+              `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+                                  black_name, white_name, winner, reason,
+                                  move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
+               VALUES (?, ?, 'snake', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            ).bind(
+              state.eventGameId || `${state.roomId}-${now}`,
+              state.roomId,
+              participants[0] || null,
+              participants[1] || null,
+              (side[0] && side[0].s && side[0].s.name) || "",
+              (side[1] && side[1].s && side[1].s.name) || "",
+              winner,
+              state.reason || "last",
+              state.game ? state.game.tick : 0,
+              Math.max(0, (state.finishedAt || now) - (state.startedAt || now)),
+              JSON.stringify([]),
+              JSON.stringify(participants),
+              JSON.stringify(scoreboard),
+              JSON.stringify(replay),
+              now
+            )
+          );
+
+          try {
+            await db.batch(statements);
+          } catch (e) {
+            this.broadcast({ type: "leaderboardStale" });
+            throw e;
+          }
+          this.broadcast({ type: "leaderboardUpdated" });
+        }
+      }
+    }
+
+    // T2 周赛 / T1 成就：在 db.batch 落库之后执行
     if (!aborted && !state.practice) {
       for (const r of ranking) {
         const len = Math.max(state.maxLen[String(r.id)] || 0, r.maxLen || 0);
         if (len > 0) this.noteSeasonScore(state, "maxLen", r.id, len);
       }
     }
-    // T1 结算点：只有真人才进表；1 人练习局只记长度类成就
     this.judgeSettle(state, ranking.map((r) => ({
       seat: r.id,
       won: !aborted && r.id === winner,
       quickMs: -1,
       deficit: 0,
       extra: [
-        ...(!aborted && r.id === winner && this.seatedSeats(state).length >= 12 ? ["snake_last"] : [])
+        ...(!aborted && r.id === winner && ranking.length >= 12 ? ["snake_last"] : [])
       ]
     })));
-
-    const db = this.env.DB;
-    if (!db) return;
-    const now = Date.now();
-    const humans = SEATS.map((n) => state.seats[String(n)])
-      .filter((s) => s && s.pid && !isBotPid(s.pid));
-    if (!humans.length) return;
-    await this.clearLive(state);
-    // 1 人练习局：不写战绩、不计 Elo、不记周赛（防一个人刷分）
-    if (state.practice) {
-      this.broadcast({ type: "system", text: "练习局：不计积分、不写战绩" });
-      return;
-    }
-
-    const rows = {};
-    try {
-      const ids = humans.map((s) => s.pid);
-      const ph = ids.map(() => "?").join(",");
-      const { results } = await db.prepare(
-        `SELECT user_id, rating, wins, losses, draws, bot_day, bot_gain FROM game_stats
-          WHERE game = 'snake' AND user_id IN (${ph})`
-      ).bind(...ids).all();
-      for (const r of results || []) rows[r.user_id] = r;
-    } catch (e) { /* 读失败按初始分算 */ }
-
-    const side = ranking.map((r) => {
-      const s = state.seats[String(r.id)];
-      const bot = !!(s && s.pid && isBotPid(s.pid));
-      const row = (!bot && s && rows[s.pid]) || null;
-      return {
-        num: r.id, s, bot, rank: r.rank,
-        rating: bot ? botVirtualRating(botLevelAt(state, r.id)) : (row ? (row.rating ?? BASE_RATING) : BASE_RATING),
-        games: bot ? BOT_VIRTUAL_GAMES : (row ? gamesPlayed(row) : 0),
-        botDay: row ? (row.bot_day || "") : "",
-        botGain: row ? (row.bot_gain || 0) : 0
-      };
-    });
-    const deltas = snakeDeltas({ ranks: side.map((p) => p.rank) });
-    const applied = {};
-    side.forEach((p, i) => { applied[p.num] = deltas[i] || 0; });
-
-    const hasBot = side.some((p) => p.bot);
-    if (hasBot) {
-      const weeklyGain = new Map();
-      try {
-        const ids = humans.map((s) => s.pid);
-        const ph = ids.map(() => "?").join(",");
-        const { results } = await db.prepare(
-          `SELECT user_id, SUM(gain) AS gain FROM bot_daily_gain
-            WHERE game = 'snake' AND day >= ? AND user_id IN (${ph}) GROUP BY user_id`
-        ).bind(weekStartKey(now), ...ids).all();
-        for (const r of results || []) weeklyGain.set(r.user_id, Number(r.gain) || 0);
-      } catch (e) { /* 读失败按 0 算 */ }
-      const today = dayKey(now);
-      for (const p of side) {
-        if (p.bot || !p.s || !p.s.pid) continue;
-        const c = capBotGain(applied[p.num] || 0, today, p.botDay, p.botGain, weeklyGain.get(p.s.pid) || 0);
-        applied[p.num] = c.delta;
-        p.botDay = c.day;
-        p.botGain = c.gain;
-      }
-    }
-
-    const statements = [];
-    for (const p of side) {
-      if (p.bot || !p.s || !p.s.pid) continue;
-      const d = applied[p.num] || 0;
-      const win = !aborted && p.rank === 1 ? 1 : 0;
-      const loss = aborted ? 0 : (win ? 0 : 1);
-      statements.push(
-        db.prepare(
-          `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
-           VALUES (?, 'snake', ?, ?, ?, 0, ?, ?, ?, ?)
-           ON CONFLICT(user_id, game) DO UPDATE SET
-             name = excluded.name,
-             wins = wins + excluded.wins,
-             losses = losses + excluded.losses,
-             rating = MAX(100, rating + ?),
-             bot_day = excluded.bot_day,
-             bot_gain = excluded.bot_gain,
-             updated_at = excluded.updated_at`
-        ).bind(p.s.pid, p.s.name, win, loss, clampRating(BASE_RATING + d),
-          p.botDay || "", p.botGain || 0, now, d)
-      );
-      if (hasBot && d > 0) {
-        statements.push(
-          db.prepare(
-            `INSERT INTO bot_daily_gain (user_id, game, day, gain, updated_at)
-             VALUES (?, 'snake', ?, ?, ?)
-             ON CONFLICT(user_id, game, day) DO UPDATE SET gain = gain + excluded.gain, updated_at = excluded.updated_at`
-          ).bind(p.s.pid, dayKey(now), d, now)
-        );
-      }
-    }
-
-    // 对局记录：只存结算面板数据，不做逐帧回放（12 人 × 3000 帧不值得）
-    const participants = side.map((p) => (p.s && p.s.pid && !isBotPid(p.s.pid) ? p.s.pid : null)).filter(Boolean);
-    const scoreboard = side.map((p) => ({
-      seat: p.num, name: (p.s && p.s.name) || "玩家", uid: p.bot ? "" : ((p.s && p.s.uid) || ""),
-      isBot: p.bot, rank: p.rank, isWinner: !aborted && p.rank === 1,
-      maxLen: state.maxLen[String(p.num)] || 0, kills: state.kills[String(p.num)] || 0,
-      delta: p.bot ? 0 : (applied[p.num] || 0)
-    }));
-    const replay = {
-      ranking, maxLen: state.maxLen, kills: state.kills, frames: state.frames,
-      durationMs: Math.max(0, (state.finishedAt || now) - (state.startedAt || now)),
-      droppedTicks: state.droppedTicks || 0, practice: !!state.practice
-    };
-    statements.push(
-      db.prepare(
-        `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
-                            black_name, white_name, winner, reason,
-                            move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
-         VALUES (?, ?, 'snake', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        state.eventGameId || `${state.roomId}-${now}`,
-        state.roomId,
-        participants[0] || null,
-        participants[1] || null,
-        (side[0] && side[0].s && side[0].s.name) || "",
-        (side[1] && side[1].s && side[1].s.name) || "",
-        winner,
-        state.reason || "last",
-        state.game ? state.game.tick : 0,
-        Math.max(0, (state.finishedAt || now) - (state.startedAt || now)),
-        JSON.stringify([]),
-        JSON.stringify(participants),
-        JSON.stringify(scoreboard),
-        JSON.stringify(replay),
-        now
-      )
-    );
-
-    try {
-      await db.batch(statements);
-    } catch (e) {
-      this.broadcast({ type: "leaderboardStale" });
-      throw e;
-    }
-    this.broadcast({ type: "leaderboardUpdated" });
   }
 
   // ===== 快照 =====
@@ -853,6 +964,7 @@ export class SnakeRoom extends RoomCore {
       type: "state",
       phase: state.phase,
       seat: me,
+      gameId: state.eventGameId || "",
       startedAt: state.startedAt || 0,
       prepLeftMs: state.playAt ? Math.max(0, state.playAt - Date.now()) : 0,
       finishedAt: state.finishedAt || 0,
@@ -884,14 +996,15 @@ export class SnakeRoom extends RoomCore {
   }
 
   async afterAction(state) {
-    await this.persistSoon(state);
     if (state.phase === PHASE.FINISHED) {
+      await this.setState(state);
       await this.broadcastState(state);
       return;
     }
+    await this.persistSoon(state);
     if (state.phase === PHASE.PLAYING && state.game) {
       this.broadcastFrame(state);
-      this.kickBotIfTurn(state);
+      await this.kickBotIfTurn(state);
     }
   }
 }

@@ -22,6 +22,7 @@
 
   let current = null;      // 本周数据
   let viewing = null;      // 正在看的周（null = 本周）
+  let lastData = null;     // 最近渲染的榜单数据（设置变更时直接重绘，不发网络请求）
   let deadline = 0;        // 本地倒计时终点（performance.now 基准，只用于显示）
   let tickTimer = 0;
   let reqSeq = 0;
@@ -158,6 +159,7 @@
         if (!tickTimer) tickTimer = setInterval(renderCountdown, 30000);
       }
       renderHistory(current || data, viewing);
+      lastData = data;
       renderBoard(data);
       section.classList.remove("hidden");
     } catch (e) {
@@ -185,6 +187,12 @@
     backEl.addEventListener("click", () => {
       if (weekEl) weekEl.value = "";
       load(null);
+    });
+  }
+
+  if (window.MiniArcadeSettings && typeof MiniArcadeSettings.subscribe === "function") {
+    MiniArcadeSettings.subscribe((key) => {
+      if ((key === "showUid" || key === "*") && lastData) renderBoard(lastData);
     });
   }
 

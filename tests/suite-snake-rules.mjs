@@ -246,12 +246,48 @@ export default async function run() {
     const rank = S.rankOf(st4, 1);
     check("排名：存活的排第一，其余按长度", rank[0].id === 1 && rank[1].id === 2, JSON.stringify(rank));
 
-    // AI
+    // AI：食物不算障碍、支持直行吃前方食物、easy 档也要避开蛇身
     const st5 = blank();
     const sn = mkSnake(st5, 1, [10, 10], 1, 3);
     st5.food.push({ x: 10, y: 5, kind: 0, bornAt: 0 });
     const d = S.botDir(st5, sn, "normal");
-    check("AI：会朝最近的食物转向（不撞墙）", [0, 1, 2, 3].includes(d) && S.canTurn(sn.dir, d) || d === sn.dir, String(d));
+    check("AI：会朝最近的食物转向（不撞墙）", ([0, 1, 2, 3].includes(d) && S.canTurn(sn.dir, d)) || d === sn.dir, String(d));
+
+    const stStraight = blank();
+    const snS = mkSnake(stStraight, 1, [10, 10], 1, 3);
+    stStraight.food.push({ x: 11, y: 10, kind: 0, bornAt: 0 });
+    check("AI：食物就在正前方一格时保持直行去吃（食物不被当障碍）",
+      !S.buildBlocked(stStraight).has("11,10") && S.botDir(stStraight, snS, "normal") === 1,
+      `dir=${S.botDir(stStraight, snS, "normal")}`);
+
+    const stEasy = blank();
+    const snE = mkSnake(stEasy, 1, [10, 10], 1, 3);
+    mkSnake(stEasy, 2, [11, 10], 2, 4);   // 正前方 (11,10) 被 2 号蛇占着
+    stEasy.food.push({ x: 15, y: 10, kind: 0, bornAt: 0 });
+    check("AI：easy 档也会检查前方障碍，不直撞蛇身",
+      S.botDir(stEasy, snE, "easy") !== 1, `dir=${S.botDir(stEasy, snE, "easy")}`);
+
+    // 金色食物 +3 长度后继续行走并加速，body.length 不得脱节到空数组崩溃
+    const stGold = blank();
+    const snG = mkSnake(stGold, 1, [5, 10], 1, 3);
+    for (let k = 0; k < 4; k++) {
+      stGold.food = [{ x: snG.body[0][0] + 1, y: 10, kind: 1, bornAt: 0 }];
+      S.step(stGold, 0);
+      stGold.food = [];
+      S.step(stGold, 0);
+      S.step(stGold, 0);
+    }
+    S.setBoost(snG, true);
+    let crashed = false;
+    try {
+      for (let i = 0; i < 120 && snG.alive && snG.body[0][0] < S.COLS - 4; i++) {
+        stGold.food = [];
+        S.step(stGold, 0);
+      }
+    } catch (e) { crashed = true; }
+    check("金色食物 + 加速：蛇身长度与 len 保持同步，不会缩空崩溃",
+      !crashed && snG.body.length === snG.len && snG.body.length >= 1,
+      `crashed=${crashed} body=${snG.body.length} len=${snG.len}`);
 
     // 时间到
     const st6 = blank();

@@ -108,6 +108,7 @@ let landlordWon = false;
 let spring = false;
 let antiSpring = false;
 let resultReason = "";
+let eloDeltas = {};
 let rematchBy = 0;
 let gameId = "";
 let playersList = [];
@@ -138,7 +139,10 @@ function send(msg) {
 }
 
 // ===== 连接房间 =====
+let joinedRoomId = "";
+
 function connect(roomId, name, mode) {
+  if (currentRoom !== roomId) joinedRoomId = "";
   currentRoom = roomId;
   currentName = name;
   manualLeave = false;
@@ -148,11 +152,12 @@ function connect(roomId, name, mode) {
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
-  ws = new WebSocket(url);
-  let openedOnce = false;
+  const sock = new WebSocket(url);
+  ws = sock;
 
-  ws.onopen = () => {
-    openedOnce = true;
+  sock.onopen = () => {
+    if (sock !== ws) return;
+    joinedRoomId = roomId;
     reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
@@ -161,15 +166,17 @@ function connect(roomId, name, mode) {
     if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("doudizhuRoom", { delay: 1000 });
   };
 
-  ws.onmessage = (event) => {
+  sock.onmessage = (event) => {
+    if (sock !== ws) return;
     let data;
     try { data = JSON.parse(event.data); } catch (e) { return; }
     handleMessage(data);
   };
 
-  ws.onclose = () => {
+  sock.onclose = () => {
+    if (sock !== ws) return;
     if (manualLeave || wasKicked || pendingLeave) return;
-    if (!openedOnce) {
+    if (joinedRoomId !== roomId) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "进入房间失败：房间可能已被回收（空房间约 1 分钟后释放），请重新建房或让房主重发邀请链接";
@@ -180,7 +187,8 @@ function connect(roomId, name, mode) {
     scheduleReconnect();
   };
 
-  ws.onerror = () => {
+  sock.onerror = () => {
+    if (sock !== ws) return;
     if (!gameRoom.classList.contains("hidden")) return;
     lobbyMsg.textContent = "连接失败，请重试";
   };
@@ -241,6 +249,7 @@ function handleMessage(data) {
       myHand = [];
       selected.clear();
       lastPlays = { 1: null, 2: null, 3: null };
+      eloDeltas = {};
       if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
       if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       if (feed) {
@@ -269,6 +278,10 @@ function handleMessage(data) {
     case "turn":
       turn = Number(data.seat) || 0;
       freePlay = !!data.mustPlay;
+      if (freePlay) {
+        lastPlays = { 1: null, 2: null, 3: null };
+        renderTable();
+      }
       updateStatus();
       updateControlsUI();
       break;
@@ -312,6 +325,8 @@ function handleMessage(data) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "已离开房间";
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       break;
     case "kicked":
       wasKicked = true;
@@ -359,13 +374,18 @@ function applySnapshot(data) {
   bottom = data.bottom || [];
   remain = data.remain || { 1: 0, 2: 0, 3: 0 };
   bid = data.bid || null;
+  const prevFree = freePlay;
   lastPlay = data.lastPlay || null;
   freePlay = !!data.freePlay;
+  if ((freePlay && !prevFree) || (freePlay && !lastPlay)) {
+    lastPlays = { 1: null, 2: null, 3: null };
+  }
   winner = Number(data.winner) || 0;
   landlordWon = !!data.landlordWon;
   spring = !!data.spring;
   antiSpring = !!data.antiSpring;
   resultReason = data.reason || "";
+  if (data.eloDeltas && typeof data.eloDeltas === "object") eloDeltas = data.eloDeltas;
   rematchBy = Number(data.rematchBy) || 0;
   if (data.gameId) gameId = data.gameId;
   if (Array.isArray(data.players)) playersList = data.players;
@@ -475,12 +495,13 @@ function renderTable() {
   fill("left", left);
   fill("right", right);
 
+  const bottomSeat = myPlayer > 0 ? myPlayer : 3;
   const badgeMe = el("badgeMe");
   const nameMe = el("nameMe");
-  if (badgeMe) badgeMe.textContent = String(myPlayer || 1);
-  if (nameMe) nameMe.textContent = myPlayer ? seatName(myPlayer) + (myPlayer === landlord ? "（地主）" : "") : "观战";
+  if (badgeMe) badgeMe.textContent = String(bottomSeat);
+  if (nameMe) nameMe.textContent = seatName(bottomSeat) + (bottomSeat === landlord ? "（地主）" : "") + (myPlayer === 0 ? " · 观战视角" : "");
   const remMe = el("remainMe");
-  if (remMe) remMe.textContent = String(myPlayer ? (remain[String(myPlayer)] ?? 0) : 0);
+  if (remMe) remMe.textContent = String(remain[String(bottomSeat)] ?? 0);
 
   // 底牌：定地主前是牌背
   const bottomEl = el("bottomCards");
@@ -497,7 +518,7 @@ function renderTable() {
     }
   }
 
-  // 上一手
+  // 上一手（含牌面，保证重连 / 中途观战也能看到当前桌面牌）
   const lastEl = el("lastPlayCards");
   const lastType = el("lastPlayType");
   if (lastEl) {
@@ -507,6 +528,9 @@ function renderTable() {
       who.className = "ddz-lastplay-who";
       who.textContent = seatName(lastPlay.seat);
       lastEl.appendChild(who);
+      if (Array.isArray(lastPlay.cards) && lastPlay.cards.length) {
+        for (const c of lastPlay.cards) lastEl.appendChild(cardNode(c));
+      }
     }
   }
   if (lastType) {
@@ -580,7 +604,7 @@ function updateSpectatorUI() {
   const spectating = myPlayer === 0 && phase !== "waiting";
   spectatorBar.classList.toggle("hidden", !spectating);
   if (spectatorText) spectatorText.textContent = phase === "finished" ? "你正在观战" : "你正在观战（座位已满）";
-  if (takeSeatBtn) takeSeatBtn.classList.toggle("hidden", phase === "playing");
+  if (takeSeatBtn) takeSeatBtn.classList.toggle("hidden", phase === "bidding" || phase === "playing");
 }
 
 function updateRequestUI() {
@@ -603,9 +627,20 @@ function updateResultVisibility() {
     resultTitle.textContent = myPlayer === 0
       ? (landlordWon ? "地主获胜" : "农民获胜")
       : (iWon ? "你赢了" : "你输了");
-    resultSub.textContent = (landlordWon ? "地主先出完" : "农民先出完")
-      + (spring ? " · 春天" : "") + (antiSpring ? " · 反春天" : "")
-      + " · 积分 " + ((myPlayer === landlord) === landlordWon ? (myPlayer === landlord ? "+30" : "+15") : (myPlayer === landlord ? "-30" : "-15"));
+    const reasonText = resultReason === "resign"
+      ? "有人认输"
+      : (landlordWon ? "地主先出完" : "农民先出完");
+    let tail = "";
+    if (myPlayer > 0) {
+      const pts = ((myPlayer === landlord) === landlordWon)
+        ? (myPlayer === landlord ? "+30" : "+15")
+        : (myPlayer === landlord ? "-30" : "-15");
+      tail += ` · 牌局分 ${pts}`;
+      const ed = eloDeltas && eloDeltas[String(myPlayer)];
+      if (typeof ed === "number") tail += ` · 天梯 ${ed >= 0 ? "+" : ""}${ed}`;
+    }
+    resultSub.textContent = reasonText
+      + (spring ? " · 春天" : "") + (antiSpring ? " · 反春天" : "") + tail;
   }
   if (replayLink) {
     replayLink.classList.toggle("hidden", !gameId);
@@ -619,6 +654,7 @@ function applyResult(data) {
   spring = !!data.spring;
   antiSpring = !!data.antiSpring;
   resultReason = data.reason || "";
+  if (data.eloDeltas && typeof data.eloDeltas === "object") eloDeltas = data.eloDeltas;
   if (data.gameId) gameId = data.gameId;
   phase = "finished";
   if (resultReason === "abort") MiniArcadeSound.resign();
@@ -626,6 +662,7 @@ function applyResult(data) {
   else MiniArcadeSound.lose();
   if (feed) {
     if (resultReason === "abort") feed.push("draw", "有人离席，本局作废");
+    else if (resultReason === "resign") feed.push("resign", landlordWon ? "农民认输，地主获胜" : "地主认输，农民获胜");
     else {
       feed.push("doudizhu_win", landlordWon ? "地主先出完牌，地主获胜" : "农民先出完牌，农民获胜");
       if (spring) feed.push("doudizhu_spring", "春天：两个农民一张牌都没出过");
@@ -820,7 +857,7 @@ function renderSeatPanel() {
     locked: phase === "bidding" || phase === "playing",
     botLocked: phase === "finished",
     onSit: (seat) => { intentMode = "play"; send({ type: "sit", seat }); },
-    onSpectate: () => { if (phase !== "playing") { intentMode = "spectate"; send({ type: "stand" }); } },
+    onSpectate: () => { if (phase !== "bidding" && phase !== "playing") { intentMode = "spectate"; send({ type: "stand" }); } },
     onProfile: goProfile,
     onAddBot: (seat, level) => send({ type: "addBot", seat, level }),
     onRemoveBot: (seat) => send({ type: "removeBot", seat })
@@ -1027,7 +1064,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    D = await import("/doudizhu-core.js?v=20261207d");
+    D = await import("/doudizhu-core.js?v=20261210d");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

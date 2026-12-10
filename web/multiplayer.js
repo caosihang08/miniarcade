@@ -132,6 +132,7 @@ let reconnectAttempts = 0;
 // ===== 连接房间 =====
 function connect(roomId, name, mode) {
   currentRoom = roomId;
+  if (connect._joinedRoom !== roomId) connect._joinedRoom = "";
   currentName = name;
   manualLeave = false;
   wasKicked = false;
@@ -142,11 +143,12 @@ function connect(roomId, name, mode) {
   // 身份由 Cookie 携带，URL 只带房间号
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
 
-  ws = new WebSocket(url);
-  let openedOnce = false; // 区分"进不去"与"进去后掉线"
+  const sock = new WebSocket(url);
+  ws = sock;
 
-  ws.onopen = () => {
-    openedOnce = true;
+  sock.onopen = () => {
+    if (sock !== ws) return;
+    connect._joinedRoom = roomId;
     reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
@@ -159,15 +161,17 @@ function connect(roomId, name, mode) {
     }
   };
 
-  ws.onmessage = (event) => {
+  sock.onmessage = (event) => {
+    if (sock !== ws) return;
     let data;
     try { data = JSON.parse(event.data); } catch (e) { return; }
     handleMessage(data);
   };
 
-  ws.onclose = () => {
+  sock.onclose = () => {
+    if (sock !== ws) return;
     if (manualLeave || wasKicked || pendingLeave) return;
-    if (!openedOnce) {
+    if (connect._joinedRoom !== roomId) {
       // 握手就没成功：房间号不存在或已被回收，重连也没用
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
@@ -180,7 +184,8 @@ function connect(roomId, name, mode) {
     scheduleReconnect();
   };
 
-  ws.onerror = () => {
+  sock.onerror = () => {
+    if (sock !== ws) return;
     if (!gameRoom.classList.contains("hidden")) return; // 已在房间内，交给 onclose 重连
     lobbyMsg.textContent = "连接失败，请重试";
   };
@@ -235,6 +240,8 @@ function handleMessage(data) {
       break;
     case "started":
       MiniArcadeSound.start();
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       // 服务端保证 started 一定在"新一局的 state"之后到达，
       // 所以这里无条件清空战报并写开局（不能靠 feedSeeded 判断，否则会被上一条 state 吃掉）
       if (feed) {
@@ -271,6 +278,8 @@ function handleMessage(data) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "已离开房间";
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       break;
     case "undoDone":
       MiniArcadeSound.undo();
@@ -799,6 +808,7 @@ async function joinRoom(room) {
     const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
     const data = await res.json();
     if (!data.exists) { lobbyMsg.textContent = "房间不存在，请检查房间号或邀请链接"; return; }
+    if (data.game && data.game !== "gomoku") { lobbyMsg.textContent = "这个房间号不是五子棋房间"; return; }
     lobbyMsg.textContent = "";
     connect(room, name);
   } catch (e) {

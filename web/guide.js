@@ -385,24 +385,27 @@ const MiniArcadeGuide = (() => {
       for (const key of Object.keys(MANUAL)) {
         const guide = MANUAL[key];
         const matched = guide.sections.filter((s) => manualText(s).includes(q));
-        const limitHits = LIMITS.filter((r) => (r.label + r.value + r.note).toLowerCase().includes(q));
-        if (!matched.length && !limitHits.length) continue;
-        hits += matched.length + limitHits.length;
+        if (!matched.length) continue;
+        hits += matched.length;
         const wrap = h("div", "manual-search-group");
         wrap.appendChild(h("h3", "manual-search-title", guide.name));
         for (const s of matched) wrap.appendChild(renderSection(s));
-        if (limitHits.length) {
-          const mini = h("div", "manual-limits");
-          for (const r of limitHits) {
-            const item = h("div", "manual-limit");
-            const main = h("div", "manual-limit-main");
-            main.append(h("span", "manual-limit-label", r.label), h("span", "manual-limit-value", r.value));
-            item.append(main, h("span", "manual-limit-note", r.note));
-            mini.appendChild(item);
-          }
-          wrap.appendChild(h("h4", "manual-sub", "超时与限额"));
-          wrap.appendChild(mini);
+        manualBody.appendChild(wrap);
+      }
+      const limitHits = LIMITS.filter((r) => (r.label + r.value + r.note).toLowerCase().includes(q));
+      if (limitHits.length) {
+        hits += limitHits.length;
+        const wrap = h("div", "manual-search-group");
+        wrap.appendChild(h("h3", "manual-search-title", "超时与限额"));
+        const mini = h("div", "manual-limits");
+        for (const r of limitHits) {
+          const item = h("div", "manual-limit");
+          const main = h("div", "manual-limit-main");
+          main.append(h("span", "manual-limit-label", r.label), h("span", "manual-limit-value", r.value));
+          item.append(main, h("span", "manual-limit-note", r.note));
+          mini.appendChild(item);
         }
+        wrap.appendChild(mini);
         manualBody.appendChild(wrap);
       }
       if (!hits) {
@@ -469,6 +472,9 @@ const MiniArcadeGuide = (() => {
       ["ludo", "飞行棋"],
       ["chess", "中国象棋"],
       ["drawguess", "你画我猜"],
+      ["tetris", "俄罗斯方块"],
+      ["doudizhu", "斗地主"],
+      ["snake", "贪吃蛇"],
       ["limits", "超时"]
     ];
     for (const [key, name] of tabs) {
@@ -494,7 +500,7 @@ const MiniArcadeGuide = (() => {
     tourBtn.type = "button";
     tourBtn.addEventListener("click", () => {
       // 页签 → 路线：说明书页签名与 TOURS 的 key 不同名（uno→unoLobby 等）
-      const map = { site: "site", limits: "site", gomoku: "gomoku", go: "go", uno: "unoLobby", ludo: "ludoLobby", chess: "chess", drawguess: "drawLobby" };
+      const map = { site: "site", limits: "site", gomoku: "gomoku", go: "go", uno: "unoLobby", ludo: "ludoLobby", chess: "chess", drawguess: "drawLobby", tetris: "tetrisLobby", doudizhu: "doudizhuLobby", snake: "snakeLobby" };
       const key = map[activeTab] || "site";
       closeManual();
       setTimeout(() => startTour(key, { force: true }), 120);

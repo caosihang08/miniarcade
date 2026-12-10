@@ -15,7 +15,7 @@ import { isBotPid, scheduleBotReply, addBot, removeBot, destroyBots, reseatBots 
 import { initHost, pickEarliest, setHost, saveHost, hostInfo } from "./room-host.js";
 import { buildEventRow, writeGameEvent } from "./game-events.js";
 import { unlockAchievements, judgeSettle as judgeSettleAchievements, judgeCheer, cheerDailyAllowed } from "./achievements.js";
-import { computeAndStoreOdds } from "./odds.js";
+import { computeAndStoreOdds, pruneOddsAfter } from "./odds.js";
 import { addSeasonScore } from "./seasons.js";
 
 export class RoomCore extends DurableObject {
@@ -40,6 +40,14 @@ export class RoomCore extends DurableObject {
       hostName: "",
       hostSeen: false   // 房主是否真的连进来过（没连过就不因为"房主不在"而解散）
     };
+  }
+
+  // ===== 房间级串行链：全站 9 个 DO 共用，避免 WS 消息 / 断线 / 进房 / alarm 交错覆盖状态 =====
+  runExclusive(fn) {
+    const prev = this._roomChain || Promise.resolve();
+    const next = prev.catch(() => {}).then(() => fn());
+    this._roomChain = next.catch(() => {});
+    return next;
   }
 
   // ===== 状态存取 =====
@@ -113,6 +121,21 @@ export class RoomCore extends DurableObject {
     } catch (e) {
       console.error("[odds] 触发失败", (e && e.message) || e);
     }
+  }
+
+  // 悔棋时清理被撤回步号之后的胜率行（串行在 _oddsChain 上，保证在最新 noteOdds 之后执行）
+  pruneOdds(state, maxPly) {
+    try {
+      if (!this.env || !this.env.DB) return;
+      const gameId = String(state && state.eventGameId || "");
+      if (!gameId) return;
+      const prev = this._oddsChain || Promise.resolve();
+      const next = prev
+        .then(() => pruneOddsAfter(this.env, gameId, maxPly))
+        .catch((e) => { console.error("[odds] 悔棋清理失败", gameId, (e && e.message) || e); });
+      this._oddsChain = next;
+      this.ctx.waitUntil(next);
+    } catch (e) { /* 清理失败不影响悔棋 */ }
   }
 
   // 算完写库后广播一条轻量消息：对局页据此实时显示"本步胜率变化"，不需要刷新
@@ -283,9 +306,9 @@ export class RoomCore extends DurableObject {
     if (!windowStart || now - windowStart > 60000) { windowStart = now; count = 0; }
     if (count >= CHEER_MAX_PER_MIN) return this.err(ws, "应援太频繁，休息一下");
 
-    const state = await this.getState();
-    if (!state.eventGameId) return this.err(ws, "对局开始后才能应援");
-    const target = this.cheerTarget(state, data);
+    const state0 = await this.getState();
+    if (!state0.eventGameId) return this.err(ws, "对局开始后才能应援");
+    const target = this.cheerTarget(state0, data);
     // P9 防刷：每日应援计数上限（按北京时间自然日）。超限的应援不广播、不写 T0、不计入应援成就。
     const gate = await cheerDailyAllowed(this.env, {
       fromUserId: a && a.pid ? a.pid : "",
@@ -293,6 +316,9 @@ export class RoomCore extends DurableObject {
       now
     });
     if (!gate.allowed) return this.err(ws, "今天的应援次数已经用完了，明天再来");
+    // D1 await 之后重新读 state 再改 cheerSeq，避免把并发落子/结算回滚成旧状态
+    const state = await this.getState();
+    if (!state.eventGameId) return this.err(ws, "对局开始后才能应援");
     // 只增字段：同一回合里的多条相同应援靠它区分，不会被 T0 的 4 列唯一键吞掉
     state.cheerSeq = (Number(state.cheerSeq) || 0) + 1;
     await this.setState(state);
@@ -483,22 +509,24 @@ export class RoomCore extends DurableObject {
   kickBotIfTurn(state) { /* 子类按需覆盖 */ }
 
   // ===== 过期座位清理 =====
-  // 掉线超过宽限期：清座位。返回 { removed, aborted }，aborted 表示因此作废了一局。
+  // 掉线超过宽限期：清座位。返回 { removed, aborted, expiredPids }，aborted 表示因此作废了一局。
   expireSeats(state) {
     const grace = this.cfg().graceMs;
     const now = Date.now();
     let removed = false;
+    const expiredPids = [];
     for (const n of this.seatNumbers()) {
       const s = state.seats[String(n)];
       if (!s || this.isBotSeat(state, n) || s.connected || !s.disconnectedAt) continue;
       if (now - s.disconnectedAt > grace) {
+        if (s.pid) expiredPids.push(s.pid);
         state.seats[String(n)] = null;
         this.onSeatVacated(state, n);
         removed = true;
       }
     }
-    if (!removed) return { removed: false, aborted: false };
-    return { removed: true, aborted: !!this.onSeatsExpired(state) };
+    if (!removed) return { removed: false, aborted: false, expiredPids };
+    return { removed: true, aborted: !!this.onSeatsExpired(state), expiredPids };
   }
 
   // 钩子：有人永久离席后如何处理对局；返回 true 表示作废了一局
@@ -508,9 +536,10 @@ export class RoomCore extends DurableObject {
 
   // 过期清理 + 落盘 + 清在局标记 + 广播，供消息入口与 alarm 复用
   async settleExpiredSeats(state) {
-    const { removed, aborted } = this.expireSeats(state);
+    const { removed, aborted, expiredPids } = this.expireSeats(state);
     if (!removed) return { removed: false, aborted: false };
     await this.setState(state);
+    if (expiredPids.length) await clearLiveDb(this.env, this.cfg().game, expiredPids);
     if (aborted) await this.clearLive(state);
     await this.broadcastState(state);
     return { removed: true, aborted };
@@ -531,62 +560,67 @@ export class RoomCore extends DurableObject {
     const mode = new URL(request.url).searchParams.get("mode") || "auto";
     let hostName = "";
     try { hostName = decodeURIComponent(request.headers.get("X-Host-Name") || ""); } catch (e) { /* 忽略 */ }
-
-    const state = await this.getState();
-    state.roomId = roomId;
-    initHost(state, request.headers.get("X-Host-Id") || "", "", hostName);
-    if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; state.hostSeen = true; }
-
-    // 清掉超过宽限期的断线座位（电脑座位不会被清）
-    const expired = this.expireSeats(state);
-    if (expired.aborted) await this.clearLive(state);
-
-    // 有人进房：重排回收检查，而不是直接取消。
-    // 直接 deleteAlarm 会把别人掉线后的清理也一起取消，座位可能永久卡住。
-    await this.scheduleReclaim();
+    const hostId = request.headers.get("X-Host-Id") || "";
 
     if (roomId && this.env.DB) {
-      try {
-        await this.env.DB.prepare("UPDATE rooms SET last_active_at = ? WHERE room_id = ?")
-          .bind(Date.now(), roomId).run();
-      } catch (e) { /* 数据库暂不可用不影响进房 */ }
+      // 活跃时间更新不阻塞进房锁
+      this.ctx.waitUntil(
+        this.env.DB.prepare("UPDATE rooms SET last_active_at = ? WHERE room_id = ?")
+          .bind(Date.now(), roomId).run().catch(() => {})
+      );
     }
 
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair);
+    return this.runExclusive(async () => {
+      const state = await this.getState();
+      state.roomId = roomId;
+      initHost(state, hostId, "", hostName);
+      if (state.hostPid === pid) { state.hostUid = uid; state.hostName = name; state.hostSeen = true; }
 
-    // 同一账号在新窗口进入：先踢掉旧连接（后开的顶掉前一个）
-    // 打 kicked 标记，避免旧连接的关闭逻辑把新窗口座位误标为掉线
-    for (const old of this.ctx.getWebSockets()) {
-      const oa = old.deserializeAttachment();
-      if (oa && oa.pid === pid) {
-        old.serializeAttachment({ ...oa, kicked: true, silent });
-        try {
-          old.send(JSON.stringify({
-            type: "kicked",
-            text: "该账号已在其他窗口进入房间，本窗口已下线"
-          }));
-        } catch (e) { /* 连接可能已断 */ }
-        try { old.close(1000, "kicked"); } catch (e) { /* 已关闭 */ }
+      // 清掉超过宽限期的断线座位（电脑座位不会被清）
+      const expired = this.expireSeats(state);
+      if (expired.expiredPids.length) await clearLiveDb(this.env, this.cfg().game, expired.expiredPids);
+      if (expired.aborted) await this.clearLive(state);
+
+      // 有人进房：重排回收检查，而不是直接取消。
+      // 直接 deleteAlarm 会把别人掉线后的清理也一起取消，座位可能永久卡住。
+      await this.scheduleReclaim();
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+
+      // 同一账号在新窗口进入：先踢掉旧连接（后开的顶掉前一个）
+      // 打 kicked 标记，避免旧连接的关闭逻辑把新窗口座位误标为掉线
+      for (const old of this.ctx.getWebSockets()) {
+        const oa = old.deserializeAttachment();
+        if (oa && oa.pid === pid) {
+          old.serializeAttachment({ ...oa, kicked: true, silent });
+          try {
+            old.send(JSON.stringify({
+              type: "kicked",
+              text: "该账号已在其他窗口进入房间，本窗口已下线"
+            }));
+          } catch (e) { /* 连接可能已断 */ }
+          try { old.close(1000, "kicked"); } catch (e) { /* 已关闭 */ }
+        }
       }
-    }
 
-    this.ctx.acceptWebSocket(server); // 关键：用这个才能休眠省钱
-    const player = this.assignSeat(state, pid, name, uid, mode === "spectate");
-    server.serializeAttachment({ pid, name, uid, silent, player, joinedAt: Date.now() });
+      this.ctx.acceptWebSocket(server); // 关键：用这个才能休眠省钱
+      const player = this.assignSeat(state, pid, name, uid, mode === "spectate");
+      server.serializeAttachment({ pid, name, uid, silent, player, joinedAt: Date.now() });
 
-    // 兜底：老房间没有房主记录时，把第一个入座的玩家设为房主
-    if (!state.hostPid && player > 0) {
-      setHost(state, { pid, uid, name });
-      await saveHost(this.env, state.roomId, state);
-    }
-    this.afterSeatChange(state, { kind: "connect", player });
-    const justStarted = this.maybeStart(state);
-    await this.setState(state);
-    if (state.phase === "playing") await this.markLive(state);
-    this.kickBotIfTurn(state);
-    const dissolved = await this.hostVacancy(state);
-    return { client, server, state, pid, name, uid, player, roomId, justStarted, dissolved };
+      // 兜底：老房间没有房主记录时，把第一个入座的玩家设为房主
+      if (!state.hostPid && player > 0) {
+        setHost(state, { pid, uid, name });
+        await saveHost(this.env, state.roomId, state);
+      }
+      this.afterSeatChange(state, { kind: "connect", player });
+      const justStarted = this.maybeStart(state);
+      await this.setState(state);
+      if (state.phase === "playing") await this.markLive(state);
+      await this.kickBotIfTurn(state);
+      const dissolved = await this.hostVacancy(state);
+      return { client, server, state, pid, name, uid, player, roomId, justStarted, dissolved };
+    });
   }
 
   // 钩子：连接建立后的欢迎消息与进场广播
@@ -600,27 +634,30 @@ export class RoomCore extends DurableObject {
     // 被新窗口顶掉的旧连接：不动座位，新窗口已认领
     if (a && a.kicked) return;
 
-    const state = await this.getState();
-    if (!a || a.player === 0) {
-      this.broadcast({ type: "presence", action: "leave", player: 0, name: a ? a.name : "" }, ws);
-      if (await this.hostVacancy(state)) return;
+    await this.runExclusive(async () => {
+      if (this._dissolving) return;
+      const state = await this.getState();
+      if (!a || a.player === 0) {
+        this.broadcast({ type: "presence", action: "leave", player: 0, name: a ? a.name : "" }, ws);
+        if (await this.hostVacancy(state)) return;
+        await this.broadcastState(state);
+        if (this.seatedCount(state) === 0) await this.scheduleReclaim();
+        return;
+      }
+      const seat = state.seats[String(a.player)];
+      // 幂等：同一连接多次触发关闭事件时只处理第一次
+      const already = seat && seat.pid === a.pid && seat.connected === false;
+      if (seat && seat.pid === a.pid && !already) {
+        seat.connected = false;
+        seat.disconnectedAt = Date.now();
+        await this.setState(state);
+        this.broadcast({ type: "presence", action: "leave", player: a.player, name: a.name }, ws);
+        this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回到原座位` });
+      }
+      if (already) return;
       await this.broadcastState(state);
-      if (this.seatedCount(state) === 0) await this.scheduleReclaim();
-      return;
-    }
-    const seat = state.seats[String(a.player)];
-    // 幂等：同一连接多次触发关闭事件时只处理第一次
-    const already = seat && seat.pid === a.pid && seat.connected === false;
-    if (seat && seat.pid === a.pid && !already) {
-      seat.connected = false;
-      seat.disconnectedAt = Date.now();
-      await this.setState(state);
-      this.broadcast({ type: "presence", action: "leave", player: a.player, name: a.name }, ws);
-      this.broadcast({ type: "opponentLeft", text: `${a.name} 掉线了，60 秒内可重连回到原座位` });
-    }
-    if (already) return;
-    await this.broadcastState(state);
-    await this.scheduleReclaim();
+      await this.scheduleReclaim();
+    });
   }
 
   async webSocketError() {
@@ -655,6 +692,9 @@ export class RoomCore extends DurableObject {
     return true;
   }
 
+  // 钩子：清空存储后顺手清子类内存缓存（例如 SnakeRoom._snakeState）
+  clearCache() { /* 子类按需覆盖 */ }
+
   // 解散：清在局标记 → 通知所有人 → 关连接 → 删房间号 → 清 DO 存储
   async dissolveRoom(state, text) {
     this._dissolving = true;
@@ -670,6 +710,7 @@ export class RoomCore extends DurableObject {
       } catch (e) { /* 忽略 */ }
     }
     await this.ctx.storage.deleteAll();
+    this.clearCache();
     // 必须复位：房间号可能被重新分配，同一实例上的新房间不能继承"已解散"状态
     this._dissolving = false;
   }
@@ -695,7 +736,7 @@ export class RoomCore extends DurableObject {
     // D1 await 之后状态可能已被别的消息改过：重新读取再决定是否判负 / 作废，
     // 否则会和"对手刚好在这一刻落子成五"撞车，导致同一局结算两次。
     let cur = await this.getState();
-    if (a.player !== 0 && cur.phase === "playing") {
+    if (a.player !== 0 && (cur.phase === "playing" || (this.seatLocked(cur) && cur.phase !== "finished"))) {
       if (await this.leaveDuringPlay(ws, a, cur)) cur = await this.getState();
     }
 
@@ -821,37 +862,53 @@ export class RoomCore extends DurableObject {
     if (cur == null || t < cur) await this.ctx.storage.setAlarm(t);
   }
 
+  // 串行化对 storage["timers"] 的读改写，防止并发/未 await 的 queueTimer/cancelTimer 互相覆盖
+  _withTimersLock(fn) {
+    const prev = this._timerChain || Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    this._timerChain = next.catch(() => {});
+    return next;
+  }
+
   // ===== 持久化定时器（alarm 驱动）=====
   // setTimeout 在 DO 休眠后会被丢弃（四个 DO 都用了 hibernation WebSocket，
   // 玩家在线时也可能休眠），所以待触发的定时器放在 storage 里，由 alarm 统一触发。
   // 同类定时器只保留最早的一个：到点时子类重新读状态确认再动手，不会重复执行。
   async queueTimer(kind, at, payload = null) {
-    const list = (await this.ctx.storage.get("timers")) || [];
-    const cur = list.find((t) => t.kind === kind);
-    if (cur && cur.at <= at) return;
-    const kept = list.filter((t) => t.kind !== kind);
-    kept.push({ kind, at, payload });
-    await this.ctx.storage.put("timers", kept);
-    await this.armAlarmAt(Math.min(...kept.map((t) => t.at)));
+    return this._withTimersLock(async () => {
+      const list = (await this.ctx.storage.get("timers")) || [];
+      const cur = list.find((t) => t.kind === kind);
+      if (cur && cur.at <= at) return;
+      const kept = list.filter((t) => t.kind !== kind);
+      kept.push({ kind, at, payload });
+      await this.ctx.storage.put("timers", kept);
+      await this.armAlarmAt(Math.min(...kept.map((t) => t.at)));
+    });
   }
 
   async cancelTimer(kind) {
-    const list = (await this.ctx.storage.get("timers")) || [];
-    const kept = list.filter((t) => t.kind !== kind);
-    if (kept.length !== list.length) await this.ctx.storage.put("timers", kept);
+    return this._withTimersLock(async () => {
+      const list = (await this.ctx.storage.get("timers")) || [];
+      const kept = list.filter((t) => t.kind !== kind);
+      if (kept.length !== list.length) await this.ctx.storage.put("timers", kept);
+    });
   }
 
   async takeDueTimers(now = Date.now()) {
-    const list = (await this.ctx.storage.get("timers")) || [];
-    const due = list.filter((t) => t.at <= now);
-    if (!due.length) return [];
-    await this.ctx.storage.put("timers", list.filter((t) => t.at > now));
-    return due;
+    return this._withTimersLock(async () => {
+      const list = (await this.ctx.storage.get("timers")) || [];
+      const due = list.filter((t) => t.at <= now);
+      if (!due.length) return [];
+      await this.ctx.storage.put("timers", list.filter((t) => t.at > now));
+      return due;
+    });
   }
 
   async nextTimerAt() {
-    const list = (await this.ctx.storage.get("timers")) || [];
-    return list.length ? Math.min(...list.map((t) => t.at)) : null;
+    return this._withTimersLock(async () => {
+      const list = (await this.ctx.storage.get("timers")) || [];
+      return list.length ? Math.min(...list.map((t) => t.at)) : null;
+    });
   }
 
   // 子类按需覆盖：处理到点的定时器（人机落子、自动同意重开、结算重试）
@@ -873,39 +930,58 @@ export class RoomCore extends DurableObject {
 
   // 原 alarm 主体：清理过期座位 + 决定是否回收房间号
   async reclaim() {
-    const state = await this.getState();
+    return this.runExclusive(async () => {
+      const state = await this.getState();
 
-    // 关键：除了回收房间，还必须清理过期座位，
-    // 否则"对手掉线、自己留在房间"的人会永远卡在等待
-    const { removed, aborted } = this.expireSeats(state);
-    if (removed) {
-      await this.setState(state);
-      if (aborted) {
-        await this.clearLive(state);
-        this.broadcast({ type: "system", text: "有人离开，本局作废，等待新玩家加入" });
+      // 关键：除了回收房间，还必须清理过期座位，
+      // 否则"对手掉线、自己留在房间"的人会永远卡在等待
+      const { removed, aborted, expiredPids } = this.expireSeats(state);
+      if (removed) {
+        await this.setState(state);
+        if (expiredPids.length) await clearLiveDb(this.env, this.cfg().game, expiredPids);
+        if (aborted) {
+          await this.clearLive(state);
+          this.broadcast({ type: "system", text: "有人离开，本局作废，等待新玩家加入" });
+        }
+        await this.broadcastState(state);
       }
-      await this.broadcastState(state);
-    }
 
-    if (await this.hostVacancy(state)) return;
+      if (await this.hostVacancy(state)) return;
 
-    // 还有人连着：保留房间号，但继续排下一次检查，保证掉线座位最终会被清理
-    if (this.ctx.getWebSockets().length > 0) {
-      await this.scheduleReclaim();
-      return;
-    }
+      // 还有人连着：保留房间号，但继续排下一次检查，保证掉线座位最终会被清理
+      if (this.ctx.getWebSockets().length > 0) {
+        await this.scheduleReclaim();
+        return;
+      }
 
-    const roomId = state.roomId || "";
-    // 清掉在局标记，防止排行榜继续给出已回收房间的观战入口
-    await this.clearLive(state);
-    // 清空房间状态，避免号码被重新分配时残留旧棋局
-    await this.ctx.storage.deleteAll();
-    // 从 rooms 表删除号码，之后可重新分配
-    if (roomId && this.env.DB) {
-      try {
-        await this.env.DB.prepare("DELETE FROM rooms WHERE room_id = ?").bind(roomId).run();
-      } catch (e) { /* 数据库暂不可用不影响状态清理 */ }
-    }
+      // 还有真人座位在掉线重连宽限期内：绝不能提前回收房间，把 alarm 排到最早过期时刻
+      const grace = this.cfg().graceMs;
+      const now = Date.now();
+      let earliestExpire = Infinity;
+      for (const n of this.seatNumbers()) {
+        const s = state.seats[String(n)];
+        if (!s || this.isBotSeat(state, n) || !s.disconnectedAt) continue;
+        const exp = s.disconnectedAt + grace;
+        if (exp >= now && exp < earliestExpire) earliestExpire = exp;
+      }
+      if (earliestExpire < Infinity) {
+        await this.armAlarmAt(earliestExpire + 1000);
+        return;
+      }
+
+      const roomId = state.roomId || "";
+      // 清掉在局标记，防止排行榜继续给出已回收房间的观战入口
+      await this.clearLive(state);
+      // 清空房间状态，避免号码被重新分配时残留旧棋局
+      await this.ctx.storage.deleteAll();
+      this.clearCache();
+      // 从 rooms 表删除号码，之后可重新分配
+      if (roomId && this.env.DB) {
+        try {
+          await this.env.DB.prepare("DELETE FROM rooms WHERE room_id = ?").bind(roomId).run();
+        } catch (e) { /* 数据库暂不可用不影响状态清理 */ }
+      }
+    });
   }
 
   // ===== D1 投影 =====

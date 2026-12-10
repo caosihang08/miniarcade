@@ -70,6 +70,16 @@ function clone(v) {
   return JSON.parse(JSON.stringify(v));
 }
 
+function seededRand(seed) {
+  let s = (Number(seed) >>> 0) || 1;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function nowMs() {
   return (typeof performance !== "undefined" && performance && performance.now)
     ? performance.now()
@@ -613,7 +623,7 @@ function tetrisSteps(row, replay) {
       actualLabel: label,
       captured: Number(lk.cleared) || 0,
       evaluate() {
-        const pick = choosePlacement(before, piece.type, REVIEW_LEVELS.tetris, Math.random);
+        const pick = choosePlacement(before, piece.type, REVIEW_LEVELS.tetris, seededRand(seedOf(row.game_id, ply)));
         if (!pick) return null;
         const same = Number(pick.x) === Number(piece.x) && Number(pick.rot) === Number(piece.rot);
         return {
@@ -648,36 +658,71 @@ function doudizhuSteps(row, replay) {
       .map((id) => deckById.get(String(id))).filter(Boolean);
   }
   const landlord = Number(replay.result && replay.result.landlord) || 0;
+  // replay.hands 存的是发牌时 17 张，出牌阶段开始前地主拿走 3 张底牌（20 张）
+  if (landlord && hands[landlord] && Array.isArray(replay.bottom)) {
+    const bottomCards = replay.bottom.map((id) => deckById.get(String(id))).filter(Boolean);
+    hands[landlord] = Ddz.sortHand([...hands[landlord], ...bottomCards]);
+  }
   const steps = [];
   const movePlies = [];
+  let lastPlayInfo = null;
+  let lastPlaySeat = 0;
+  let passRun = 0;
   for (let i = 0; i < plays.length; i++) {
     const p = plays[i];
     const seat = Number(p.seat) || 0;
     if (!seat || !hands[seat]) continue;
     const cards = (p.cards || []).map((id) => deckById.get(String(id))).filter(Boolean);
     const before = hands[seat].slice();
-    hands[seat] = Ddz.removeCards(hands[seat], cards);
+    const prevInfoAtStep = lastPlayInfo;
+    const prevSeatAtStep = lastPlaySeat;
+    const remainAtStep = { 1: hands[1].length, 2: hands[2].length, 3: hands[3].length };
+    if (p.type === "pass" || !cards.length) {
+      passRun += 1;
+      if (passRun >= 2) {
+        lastPlayInfo = null;
+        lastPlaySeat = 0;
+        passRun = 0;
+      }
+    } else {
+      hands[seat] = Ddz.removeCards(hands[seat], cards);
+      lastPlayInfo = Ddz.analyze(cards);
+      lastPlaySeat = seat;
+      passRun = 0;
+    }
     const ply = i + 1;
     movePlies.push(ply);
     const label = p.type === "pass"
       ? "不出"
       : `${Ddz.TYPE_LABEL[p.type] || p.type}（${cards.map((c) => Ddz.cardLabel(c)).join(" ")}）`;
+    const oddsSeat = landlord ? (seat === landlord ? 1 : 2) : seat;
     steps.push({
       ply,
       seat,
+      oddsSeat,
       kind: p.type === "pass" ? "pass" : "play",
       actualLabel: label,
       captured: 0,
       evaluate() {
-        const prev = steps.length > 1 ? Ddz.analyze(steps[steps.length - 2]._cards || []) : null;
-        const pick = Ddz.choosePlay(before, p.type === "pass" ? prev : Ddz.analyze(cards), {
+        const pick = Ddz.choosePlay(before, prevInfoAtStep, {
           level: REVIEW_LEVELS.doudizhu, mySeat: seat, isLandlord: seat === landlord,
           teammateSeat: seat === landlord ? 0 : [1, 2, 3].find((n) => n !== landlord && n !== seat),
-          lastSeat: seat, remain: {}
+          lastSeat: prevSeatAtStep, remain: remainAtStep
         });
-        if (!pick) return null;
+        if (!pick) {
+          if (p.type === "pass") {
+            return {
+              aiLabel: "不出",
+              same: true,
+              aiSource: "worker/doudizhu-rules.js choosePlay（只读调用）",
+              aiLevel: REVIEW_LEVELS.doudizhu
+            };
+          }
+          return null;
+        }
+        const pickInfo = Ddz.analyze(pick);
         return {
-          aiLabel: `${Ddz.TYPE_LABEL[Ddz.analyze(pick).type] || "出牌"}（${pick.map((c) => Ddz.cardLabel(c)).join(" ")}）`,
+          aiLabel: `${(pickInfo && Ddz.TYPE_LABEL[pickInfo.type]) || "出牌"}（${pick.map((c) => Ddz.cardLabel(c)).join(" ")}）`,
           same: pick.length === cards.length && pick.every((c, k) => c.id === cards[k].id),
           aiSource: "worker/doudizhu-rules.js choosePlay（只读调用）",
           aiLevel: REVIEW_LEVELS.doudizhu
@@ -687,7 +732,12 @@ function doudizhuSteps(row, replay) {
     });
   }
   if (!steps.length) return { supported: false, reason: "回放数据不完整，无法重建牌局" };
-  return { supported: true, steps, movePlies, totalPlies: steps.length, names: {} };
+  const names = {};
+  const sc = parseJsonArray(row.score_json);
+  for (const r of sc) {
+    if (r && r.seat) names[String(r.seat)] = `${r.isLandlord ? "地主" : "农民"}（${r.name || ("座位 " + r.seat)}）`;
+  }
+  return { supported: true, steps, movePlies, totalPlies: steps.length, names, landlord };
 }
 
 // ===================================================================
@@ -719,6 +769,14 @@ export function alignEvents(t0Events, movePlies, steps) {
       }
       continue;
     }
+    // 新游戏（俄罗斯方块 / 斗地主）不发 "move"，直接带 payload.ply，按 ply 精确对齐
+    const explicitPly = e.payload && Number(e.payload.ply);
+    if (Number.isFinite(explicitPly) && explicitPly > 0 && seatByPly.has(explicitPly)) {
+      if (!byPly.has(explicitPly)) byPly.set(explicitPly, []);
+      byPly.get(explicitPly).push(e);
+      if (actor) lastPlyByActor.set(actor, explicitPly);
+      continue;
+    }
     const ply = lastPlyByActor.get(actor);
     if (ply === undefined) continue;
     if (!byPly.has(ply)) byPly.set(ply, []);
@@ -740,7 +798,8 @@ export function selectKeyMoves(steps, oddsRows, opts = {}) {
   for (const r of oddsRows || []) byKey.set(`${Number(r.ply) || 0}:${Number(r.seat) || 0}`, r);
   const cands = [];
   for (const s of steps || []) {
-    const row = byKey.get(`${s.ply}:${s.seat}`);
+    const oSeat = Number(s.oddsSeat || s.seat) || 0;
+    const row = byKey.get(`${s.ply}:${oSeat}`);
     const delta = row ? Math.abs(Number(row.delta) || 0) : 0;
     const bigs = (s.events || []).map((e) => String(e.event_type || ""))
       .filter((t) => REVIEW_BIG_EVENTS.has(t));
@@ -950,8 +1009,9 @@ export async function buildReview(db, row, opts = {}) {
       console.error(`[review] AI 预算用尽，提前收尾：${gameId} 已评估 ${keys.length} 个关键手`);
       break;
     }
-    const before = oddsByKey.get(`${step.ply - 1}:${step.seat}`) || null;
-    const after = oddsByKey.get(`${step.ply}:${step.seat}`) || null;
+    const oSeat = Number(step.oddsSeat || step.seat) || 0;
+    const before = oddsByKey.get(`${step.ply - 1}:${oSeat}`) || null;
+    const after = oddsByKey.get(`${step.ply}:${oSeat}`) || null;
     let ai = null;
     try {
       ai = step.evaluate();
@@ -988,7 +1048,11 @@ export async function buildReview(db, row, opts = {}) {
     }
   }
 
-  const ranges = advantageRanges(odds).map((r) => ({ ...r, name: nameOf(r.seat) }));
+  const rangeNameOf = (seat) => {
+    if (game === "doudizhu") return Number(seat) === 1 ? "地主方" : "农民方";
+    return nameOf(seat);
+  };
+  const ranges = advantageRanges(odds).map((r) => ({ ...r, name: rangeNameOf(r.seat) }));
   const maxPly = odds.length ? Math.max(...odds.map((r) => r.ply)) : 0;
   const oddsComplete = maxPly >= built.totalPlies;
   let winnerText = "";

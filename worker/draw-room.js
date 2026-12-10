@@ -163,15 +163,7 @@ export class DrawRoom extends RoomCore {
     }
   }
 
-  // 猜词 / 笔画都要「读状态 → 改状态 → 落盘」，串行化避免两条消息交错导致重复计分
-  runExclusive(fn) {
-    const prev = this._drawChain || Promise.resolve();
-    const next = prev.then(() => fn()).catch((e) => {
-      console.error("[draw] 通道异常", (e && e.message) || e);
-    });
-    this._drawChain = next;
-    return next;
-  }
+  // 复用 RoomCore.runExclusive，所有入口共享同一条房间串行链
 
   // ===== 房主开局：2–6 人到齐才允许，轮流当画者 =====
   async handleStart(ws, a, state) {
@@ -768,9 +760,6 @@ export class DrawRoom extends RoomCore {
     this.emitGameEvent(state, "win", winnerSeat, {
       winner: winnerSeat, top, rounds, n: this.nextEventN(state)
     });
-    this.judgeSettle(state, seated.map((n) => ({
-      seat: n, won: winners.includes(n), quickMs: -1, deficit: 0, extra: []
-    })));
     this.broadcast({
       type: "result",
       winner: winnerSeat,
@@ -852,6 +841,9 @@ export class DrawRoom extends RoomCore {
       return;
     }
     this.broadcast({ type: "leaderboardUpdated" });
+    this.judgeSettle(state, seated.map((n) => ({
+      seat: n, won: winners.includes(n), quickMs: -1, deficit: 0, extra: []
+    })));
   }
 
   // 回合回放：按回合归档的笔画事件（点数超上限则截断并标记，不做 AI 评价）

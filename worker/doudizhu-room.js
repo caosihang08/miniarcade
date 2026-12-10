@@ -10,11 +10,11 @@
 import { RoomCore } from "./room-core.js";
 import {
   doudizhuDeltas, gamesPlayed, clampRating, BASE_RATING,
-  botVirtualRating, BOT_VIRTUAL_GAMES, dayKey, weekStartKey, capBotGain
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, dayKey, weekStartKey, capBotGain
 } from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import {
-  isBotPid, botLevelAt, BotScheduler, firstBotSeat, botGreeting, botFinishLine, botRematchLine
+  isBotPid, botLevelAt, BotScheduler, firstBotSeat, othersAllBots, botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
 import * as D from "./doudizhu-rules.js";
 
@@ -37,15 +37,11 @@ export class DoudizhuRoom extends RoomCore {
     return { game: "doudizhu", seats: SEATS, maxPlayers: MAX_PLAYERS, graceMs: GRACE_MS };
   }
 
-  // ===== 串行链：alarm 与 WS 消息共用（避免「刚好出完」与「刚好超时」交错）=====
-  runExclusive(fn) {
-    const prev = this._ddzChain || Promise.resolve();
-    const next = prev.then(() => fn()).catch((e) => {
-      console.error("[doudizhu] 串行任务失败", (e && e.message) || e);
-    });
-    this._ddzChain = next;
-    return next;
+  seatLocked(state) {
+    return state.phase === PHASE.BIDDING || state.phase === PHASE.PLAYING;
   }
+
+  // 复用 RoomCore.runExclusive，所有入口共享同一条房间串行链
 
   defaultState() {
     return {
@@ -177,17 +173,18 @@ export class DoudizhuRoom extends RoomCore {
     if (state.phase !== PHASE.WAITING) return this.err(ws, "对局已经开始了");
     if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以开始游戏");
     if (this.seatedSeats(state).length < 3) return this.err(ws, "三人到齐（含电脑）才能开始");
-    await this.beginGame(state);
+    await this.beginGame(state, false);
     await this.setState(state);
     await this.markLive(state);
     await this.broadcastState(state);
     this.broadcast({ type: "started" });
+    this.broadcastHands(state);
     this.broadcast({ type: "system", text: "对局开始：叫分最高者成为地主" });
     botGreeting(this, state);
-    this.kickBotIfTurn(state);
+    await this.kickBotIfTurn(state);
   }
 
-  async beginGame(state) {
+  async beginGame(state, sendHands = true) {
     this.beginEventStream(state);
     state.phase = PHASE.BIDDING;
     state.startedAt = Date.now();
@@ -207,11 +204,11 @@ export class DoudizhuRoom extends RoomCore {
     state.freePlay = true;
     state.plays = [];
     state.bids = [];
-    await this.dealCards(state);
+    await this.dealCards(state, sendHands);
   }
 
   // 发牌 + 进入叫分（redeal 时只重发牌与叫分状态，不重置整局）
-  async dealCards(state) {
+  async dealCards(state, sendHands = true) {
     await this.cancelTimer("bid");           // 上一轮的叫分超时不能带到新一轮
     const d = D.deal();
     state.hands = { 1: d.hands[0], 2: d.hands[1], 3: d.hands[2] };
@@ -227,14 +224,18 @@ export class DoudizhuRoom extends RoomCore {
     state.turn = first;
     state.phase = PHASE.BIDDING;
     await this.queueTimer("bid", Date.now() + BID_MS);
+    if (sendHands) this.broadcastHands(state);
+    this.emitGameEvent(state, "start", 0, { first, redeals: state.redeals });
+    this.noteOdds(state, 0, this.oddsSnapshot(state));
+  }
+
+  broadcastHands(state) {
     // 手牌只单发给本人（底牌绝不下发）
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
       if (!a || a.player === 0) continue;
       this.sendHand(ws, state, a.player);
     }
-    this.emitGameEvent(state, "start", 0, { first, redeals: state.redeals });
-    this.noteOdds(state, 0, this.oddsSnapshot(state));
   }
 
   sendHand(ws, state, seat) {
@@ -274,8 +275,8 @@ export class DoudizhuRoom extends RoomCore {
       highestSeat: state.bid.highestSeat,
       seat, score: Number(score) || 0
     });
-    if (state.bid.done) return this.startPlaying(state);
-    if (state.bid.allPassed) return this.redealOrForce(state);
+    if (state.bid.done) return await this.startPlaying(state);
+    if (state.bid.allPassed) return await this.redealOrForce(state);
     await this.cancelTimer("bid");
     await this.queueTimer("bid", Date.now() + BID_MS);
     return null;
@@ -292,7 +293,7 @@ export class DoudizhuRoom extends RoomCore {
     }
     state.bid = r.state;
     this.broadcast({ type: "system", text: "重发次数用完：先叫者以 1 分成为地主" });
-    this.startPlaying(state);
+    await this.startPlaying(state);
   }
 
   async onBidTimeout() {
@@ -306,7 +307,7 @@ export class DoudizhuRoom extends RoomCore {
   }
 
   // ===== 定地主 → 进入出牌 =====
-  startPlaying(state) {
+  async startPlaying(state) {
     const landlord = state.bid.landlordSeat;
     state.landlord = landlord;
     state.phase = PHASE.PLAYING;
@@ -314,9 +315,16 @@ export class DoudizhuRoom extends RoomCore {
     state.freePlay = true;
     state.passCount = 0;
     state.lastPlay = null;
+    // 叫分阶段切入出牌阶段：清空每条连接的 1s 出牌冷却，避免地主刚叫完 3 分立刻出第一手被静默限频
+    for (const sock of this.ctx.getWebSockets()) {
+      const att = sock.deserializeAttachment();
+      if (att && att.lastPlayAt) {
+        try { sock.serializeAttachment({ ...att, lastPlayAt: 0 }); } catch (e) { /* 已断 */ }
+      }
+    }
     // 地主拿走 3 张底牌（20 张），底牌同时亮给所有人
     state.hands[String(landlord)] = D.sortHand([...(state.hands[String(landlord)] || []), ...state.bottom]);
-    this.cancelTimer("bid");
+    await this.cancelTimer("bid");
     this.emitGameEvent(state, "doudizhu_landlord", landlord, {
       seat: landlord, bottom: state.bottom.map((c) => c.id), score: state.bid.highest, forced: !!state.bid.forced
     });
@@ -325,12 +333,9 @@ export class DoudizhuRoom extends RoomCore {
       bottom: state.bottom.map((c) => ({ id: c.id, rank: c.rank, suit: c.suit })),
       score: state.bid.highest, forced: !!state.bid.forced
     });
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (!a || a.player === 0) continue;
-      this.sendHand(ws, state, a.player);
-    }
-    this.queueTimer("turn", Date.now() + PLAY_MS);
+    this.broadcastHands(state);
+    await this.cancelTimer("turn");
+    await this.queueTimer("turn", Date.now() + PLAY_MS);
     this.noteOdds(state, state.ply, this.oddsSnapshot(state));
   }
 
@@ -409,7 +414,7 @@ export class DoudizhuRoom extends RoomCore {
       this.finishSync(state, landlordWon ? state.landlord : seat, landlordWon ? "landlord" : "farmer");
       return;
     }
-    this.advanceTurn(state);
+    await this.advanceTurn(state);
   }
 
   async applyPass(state, seat) {
@@ -432,14 +437,14 @@ export class DoudizhuRoom extends RoomCore {
       await this.queueTimer("turn", Date.now() + PLAY_MS);
       return;
     }
-    this.advanceTurn(state);
+    await this.advanceTurn(state);
   }
 
-  advanceTurn(state) {
+  async advanceTurn(state) {
     state.turn = D.nextSeat(state.turn);
     this.broadcast({ type: "turn", seat: state.turn, mustPlay: state.freePlay });
-    this.cancelTimer("turn");
-    this.queueTimer("turn", Date.now() + PLAY_MS);
+    await this.cancelTimer("turn");
+    await this.queueTimer("turn", Date.now() + PLAY_MS);
   }
 
   async onTurnTimeout() {
@@ -462,12 +467,12 @@ export class DoudizhuRoom extends RoomCore {
   }
 
   // ===== 电脑 =====
-  kickBotIfTurn(state) {
+  async kickBotIfTurn(state) {
     if (state.phase !== PHASE.BIDDING && state.phase !== PHASE.PLAYING) return;
     const seat = state.phase === PHASE.BIDDING ? (state.bid && state.bid.turn) : state.turn;
     if (!seat || !this.isBotSeat(state, seat)) return;
     const level = botLevelAt(state, seat) || "normal";
-    this.bot.schedule(BOT_DELAY_MS[level] || BOT_DELAY_MS.normal);
+    await this.bot.schedule(BOT_DELAY_MS[level] || BOT_DELAY_MS.normal);
   }
 
   async runBotTurn() {
@@ -540,7 +545,7 @@ export class DoudizhuRoom extends RoomCore {
     }
     const landlordWon = a.player !== landlord;
     state.landlordWon = landlordWon;
-    this.finishSync(state, landlordWon ? landlord : D.nextSeat(a.player), landlordWon ? "landlord" : "farmer");
+    this.finishSync(state, landlordWon ? landlord : D.nextSeat(a.player), "resign");
     await this.afterAction(state);
   }
 
@@ -551,7 +556,7 @@ export class DoudizhuRoom extends RoomCore {
     state.winner = winnerSeat;
     state.reason = reason;
     state.finishedAt = Date.now();
-    this.ctx.waitUntil(this.afterFinish(state));
+    this.ctx.waitUntil(this.runExclusive(() => this.afterFinish(state)));
   }
 
   async afterFinish(state) {
@@ -589,23 +594,31 @@ export class DoudizhuRoom extends RoomCore {
   async handleRematch(ws, a, state) {
     if (a.player === 0) return this.err(ws, "只有对局三方可以发起再来一局");
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "这一局还没结束");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (state.rematchBy) return this.err(ws, "已经有人发起了，等对方回应");
+    const botWillAgree = othersAllBots(state, a.player);
+    if (this.seatedSeats(state).length < 2 && !botWillAgree) {
+      return this.err(ws, "没有其他玩家，无法再来一局");
+    }
     state.rematchBy = a.player;
     await this.setState(state);
-    this.broadcast({ type: "rematchRequest", by: a.player, name: a.name });
+    this.broadcast({ type: "rematchRequest", by: a.player, name: a.name, bot: botWillAgree });
     this.broadcast({ type: "system", text: `${a.name} 想再来一局` });
-    const botSeat = firstBotSeat(state, a.player);
-    if (botSeat) await this.queueTimer("rematch", Date.now() + 750, { a: { player: a.player, pid: a.pid } });
+    if (botWillAgree) await this.queueTimer("rematch", Date.now() + 750, { a: { player: a.player, pid: a.pid } });
   }
 
   async handleRematchAccept(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "观战者不能代玩家同意");
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "这一局还没结束");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (!state.rematchBy || state.rematchBy === a.player) return this.err(ws, "没有需要你回应的邀请");
     if (!(await this.applyRestart(state))) return;
     this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
   }
 
   async handleRematchDecline(ws, a, state) {
+    if (a.player === 0) return this.err(ws, "观战者不能代玩家拒绝");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (!state.rematchBy || state.rematchBy === a.player) return this.err(ws, "没有需要你回应的邀请");
     state.rematchBy = 0;
     await this.cancelTimer("rematch");
@@ -621,14 +634,15 @@ export class DoudizhuRoom extends RoomCore {
     this.reseatBotsForNewGame(state);
     if (this.seatedSeats(state).length < 3) return false;
     state.redeals = 0;
-    await this.beginGame(state);
+    await this.beginGame(state, false);
     this.emitGameEvent(state, "rematch", by, { by, prevGameId });
     await this.setState(state);
     await this.markLive(state);
     await this.broadcastState(state);
     this.broadcast({ type: "started" });
+    this.broadcastHands(state);
     botGreeting(this, state);
-    this.kickBotIfTurn(state);
+    await this.kickBotIfTurn(state);
     return true;
   }
 
@@ -652,15 +666,20 @@ export class DoudizhuRoom extends RoomCore {
     } catch (e) {
       console.error("[doudizhu] 结算失败，排重试", (e && e.message) || e);
       await this.queueTimer("settle", Date.now() + 3000);
+      return;
     }
-    await this.broadcastState(state);
+    const fresh = await this.getState();
+    const cur = fresh.phase === PHASE.FINISHED ? fresh : state;
+    await this.broadcastState(cur);
     this.broadcast({
       type: "result",
-      winner: state.winner, landlord: state.landlord, landlordWon: state.landlordWon,
-      spring: state.spring, antiSpring: state.antiSpring, reason: state.reason,
-      deltas: state.deltas || {}
+      gameId: cur.eventGameId || "",
+      winner: cur.winner, landlord: cur.landlord, landlordWon: cur.landlordWon,
+      spring: cur.spring, antiSpring: cur.antiSpring, reason: cur.reason,
+      deltas: cur.deltas || {},
+      eloDeltas: cur.eloDeltas || {}
     });
-    await this.destroyBotsAfterSettle(state);
+    await this.destroyBotsAfterSettle(cur);
   }
 
   async retrySettle() {
@@ -686,13 +705,190 @@ export class DoudizhuRoom extends RoomCore {
       this.emitGameEvent(state, "win", state.winner, { winner: state.winner, landlord, landlordWon });
       if (state.spring) this.emitGameEvent(state, "doudizhu_spring", landlord, { landlord, spring: true });
     }
-    // T2 周赛：每个获胜方各记 1 分（地主胜只有地主；农民胜两个农民都记）；作废局不计
+    // 固定积分（没有倍数）：地主胜 +30 / 农民各 −15；农民胜 地主 −30 / 农民各 +15
+    const fixed = aborted ? { 1: 0, 2: 0, 3: 0 } : D.settleScores(landlord, landlordWon);
+    state.deltas = fixed;
+    state.eloDeltas = {};
+    const db = this.env.DB;
+    if (db) {
+      const now = Date.now();
+      const humans = SEATS.map((n) => state.seats[String(n)])
+        .filter((s) => s && s.pid && !isBotPid(s.pid));
+      if (humans.length) {
+        await this.clearLive(state);
+        // 作废局不写战绩、不计积分、不进 games 表
+        if (aborted) return;
+
+        // 队伍 Elo：地主 1 人 vs 农民 2 人
+        const rows = {};
+        try {
+          const ids = humans.map((s) => s.pid);
+          const ph = ids.map(() => "?").join(",");
+          const { results } = await db.prepare(
+            `SELECT user_id, rating, wins, losses, draws, bot_day, bot_gain FROM game_stats
+              WHERE game = 'doudizhu' AND user_id IN (${ph})`
+          ).bind(...ids).all();
+          for (const r of results || []) rows[r.user_id] = r;
+        } catch (e) { /* 读失败按初始分算 */ }
+
+        const side = SEATS.map((n) => {
+          const s = state.seats[String(n)];
+          const bot = !!(s && s.pid && isBotPid(s.pid));
+          const row = (!bot && s && rows[s.pid]) || null;
+          return {
+            num: n, s, bot,
+            rating: bot ? botVirtualRating(botLevelAt(state, n)) : (row ? (row.rating ?? BASE_RATING) : BASE_RATING),
+            games: bot ? BOT_VIRTUAL_GAMES : (row ? gamesPlayed(row) : 0),
+            botDay: row ? (row.bot_day || "") : "",
+            botGain: row ? (row.bot_gain || 0) : 0
+          };
+        });
+        const landlordSide = side.find((p) => p.num === landlord);
+        const farmerSides = side.filter((p) => p.num !== landlord);
+        const elo = doudizhuDeltas({
+          landlordRating: landlordSide ? landlordSide.rating : BASE_RATING,
+          farmerRatings: farmerSides.map((p) => p.rating),
+          landlordGames: landlordSide ? landlordSide.games : 0,
+          farmerGames: farmerSides.map((p) => p.games),
+          landlordWon
+        });
+        const rawDeltas = side.map((p) => {
+          if (p.num === landlord) return elo.landlord;
+          const idx = farmerSides.findIndex((f) => f.num === p.num);
+          return idx >= 0 ? (elo.farmers[idx] ?? 0) : 0;
+        });
+        const settled = settleWithBots(rawDeltas, side.map((p) => p.bot), humans.length, SEATS.length).applied;
+        const applied = {};
+        side.forEach((p, i) => { applied[p.num] = settled[i] ?? 0; });
+
+        // 人机加分上限
+        const hasBot = side.some((p) => p.bot);
+        if (hasBot) {
+          const weeklyGain = new Map();
+          try {
+            const ids = humans.map((s) => s.pid);
+            const ph = ids.map(() => "?").join(",");
+            const { results } = await db.prepare(
+              `SELECT user_id, SUM(gain) AS gain FROM bot_daily_gain
+                WHERE game = 'doudizhu' AND day >= ? AND user_id IN (${ph}) GROUP BY user_id`
+            ).bind(weekStartKey(now), ...ids).all();
+            for (const r of results || []) weeklyGain.set(r.user_id, Number(r.gain) || 0);
+          } catch (e) { /* 读失败按 0 算 */ }
+          const today = dayKey(now);
+          for (const p of side) {
+            if (p.bot || !p.s || !p.s.pid) continue;
+            const c = capBotGain(applied[p.num] || 0, today, p.botDay, p.botGain, weeklyGain.get(p.s.pid) || 0);
+            applied[p.num] = c.delta;
+            p.botDay = c.day;
+            p.botGain = c.gain;
+          }
+        }
+        state.eloDeltas = {};
+        for (const p of side) {
+          state.eloDeltas[String(p.num)] = p.bot ? 0 : (applied[p.num] || 0);
+        }
+
+        const statements = [];
+        for (const p of side) {
+          if (p.bot || !p.s || !p.s.pid) continue;
+          const d = applied[p.num] || 0;
+          const win = ((p.num === landlord) === landlordWon) ? 1 : 0;
+          const loss = win ? 0 : 1;
+          statements.push(
+            db.prepare(
+              `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
+               VALUES (?, 'doudizhu', ?, ?, ?, 0, ?, ?, ?, ?)
+               ON CONFLICT(user_id, game) DO UPDATE SET
+                 name = excluded.name,
+                 wins = wins + excluded.wins,
+                 losses = losses + excluded.losses,
+                 rating = MAX(100, rating + ?),
+                 bot_day = excluded.bot_day,
+                 bot_gain = excluded.bot_gain,
+                 updated_at = excluded.updated_at`
+            ).bind(p.s.pid, p.s.name, win, loss, clampRating(BASE_RATING + d),
+              p.botDay || "", p.botGain || 0, now, d)
+          );
+          if (hasBot && d > 0) {
+            statements.push(
+              db.prepare(
+                `INSERT INTO bot_daily_gain (user_id, game, day, gain, updated_at)
+                 VALUES (?, 'doudizhu', ?, ?, ?)
+                 ON CONFLICT(user_id, game, day) DO UPDATE SET gain = gain + excluded.gain, updated_at = excluded.updated_at`
+              ).bind(p.s.pid, dayKey(now), d, now)
+            );
+          }
+        }
+
+        // 对局记录 + 复盘（发牌结果原样落库：shuffle 不可种子化）
+        const participants = SEATS.map((n) => state.seats[String(n)]?.pid)
+          .filter((pid) => pid && !isBotPid(pid));
+        const scoreboard = SEATS.map((n) => {
+          const s = state.seats[String(n)] || {};
+          const bot = !!(s.pid && isBotPid(s.pid));
+          return {
+            seat: n, name: s.name || "玩家", uid: bot ? "" : (s.uid || ""), isBot: bot,
+            isLandlord: n === landlord, isWinner: ((n === landlord) === landlordWon),
+            remain: (state.hands[String(n)] || []).length,
+            points: fixed[n] || 0, delta: bot ? 0 : (applied[n] || 0)
+          };
+        });
+        const replay = {
+          hands: state.dealt || {
+            1: (state.hands["1"] || []).map((c) => c.id),
+            2: (state.hands["2"] || []).map((c) => c.id),
+            3: (state.hands["3"] || []).map((c) => c.id)
+          },
+          bottom: (state.bottom || []).map((c) => c.id),
+          bids: state.bids || [],
+          plays: state.plays || [],
+          result: {
+            winner: state.winner, landlord, landlordWon, spring: state.spring, antiSpring: state.antiSpring,
+            reason: state.reason, points: fixed,
+            durationMs: Math.max(0, (state.finishedAt || now) - (state.startedAt || now))
+          }
+        };
+        statements.push(
+          db.prepare(
+            `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+                                black_name, white_name, winner, reason,
+                                move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
+             VALUES (?, ?, 'doudizhu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(
+            state.eventGameId || `${state.roomId}-${now}`,
+            state.roomId,
+            state.seats["1"]?.pid && !isBotPid(state.seats["1"].pid) ? state.seats["1"].pid : null,
+            state.seats["2"]?.pid && !isBotPid(state.seats["2"].pid) ? state.seats["2"].pid : null,
+            state.seats["1"]?.name || "",
+            state.seats["2"]?.name || "",
+            state.winner,
+            state.reason || "farmer",
+            (state.plays || []).length,
+            Math.max(0, (state.finishedAt || now) - (state.startedAt || now)),
+            JSON.stringify(state.plays || []),
+            JSON.stringify(participants),
+            JSON.stringify(scoreboard),
+            JSON.stringify(replay),
+            now
+          )
+        );
+
+        try {
+          await db.batch(statements);
+        } catch (e) {
+          this.broadcast({ type: "leaderboardStale" });
+          throw e;
+        }
+        this.broadcast({ type: "leaderboardUpdated" });
+      }
+    }
+
+    // T2 周赛 / T1 成就：在 db.batch 落库之后执行
     if (!aborted) {
       for (const n of SEATS) {
         if (((n === landlord) === landlordWon)) this.noteSeasonScore(state, "wins", n);
       }
     }
-    // T1 结算点
     const lastPlay = state.plays.length ? state.plays[state.plays.length - 1] : null;
     const bombWin = !aborted && lastPlay && (lastPlay.type === D.TYPE.BOMB || lastPlay.type === D.TYPE.ROCKET);
     this.judgeSettle(state, SEATS.map((n) => {
@@ -710,170 +906,6 @@ export class DoudizhuRoom extends RoomCore {
         ]
       };
     }));
-
-    const db = this.env.DB;
-    // 固定积分（没有倍数）：地主胜 +30 / 农民各 −15；农民胜 地主 −30 / 农民各 +15
-    const fixed = aborted ? { 1: 0, 2: 0, 3: 0 } : D.settleScores(landlord, landlordWon);
-    state.deltas = fixed;
-    if (!db) return;
-    const now = Date.now();
-    const humans = SEATS.map((n) => state.seats[String(n)])
-      .filter((s) => s && s.pid && !isBotPid(s.pid));
-    if (!humans.length) return;              // 全人机局：不计积分、不写战绩
-    await this.clearLive(state);
-
-    // 队伍 Elo：地主 1 人 vs 农民 2 人
-    const rows = {};
-    try {
-      const ids = humans.map((s) => s.pid);
-      const ph = ids.map(() => "?").join(",");
-      const { results } = await db.prepare(
-        `SELECT user_id, rating, wins, losses, draws, bot_day, bot_gain FROM game_stats
-          WHERE game = 'doudizhu' AND user_id IN (${ph})`
-      ).bind(...ids).all();
-      for (const r of results || []) rows[r.user_id] = r;
-    } catch (e) { /* 读失败按初始分算 */ }
-
-    const side = SEATS.map((n) => {
-      const s = state.seats[String(n)];
-      const bot = !!(s && s.pid && isBotPid(s.pid));
-      const row = (!bot && s && rows[s.pid]) || null;
-      return {
-        num: n, s, bot,
-        rating: bot ? botVirtualRating(botLevelAt(state, n)) : (row ? (row.rating ?? BASE_RATING) : BASE_RATING),
-        games: bot ? BOT_VIRTUAL_GAMES : (row ? gamesPlayed(row) : 0),
-        botDay: row ? (row.bot_day || "") : "",
-        botGain: row ? (row.bot_gain || 0) : 0
-      };
-    });
-    const landlordSide = side.find((p) => p.num === landlord);
-    const farmerSides = side.filter((p) => p.num !== landlord);
-    const elo = aborted ? { landlord: 0, farmers: [0, 0] } : doudizhuDeltas({
-      landlordRating: landlordSide ? landlordSide.rating : BASE_RATING,
-      farmerRatings: farmerSides.map((p) => p.rating),
-      landlordGames: landlordSide ? landlordSide.games : 0,
-      farmerGames: farmerSides.map((p) => p.games),
-      landlordWon
-    });
-    const applied = {};
-    if (landlordSide) applied[landlord] = elo.landlord;
-    farmerSides.forEach((p, i) => { applied[p.num] = elo.farmers[i] ?? 0; });
-
-    // 人机加分上限
-    const hasBot = side.some((p) => p.bot);
-    if (hasBot) {
-      const weeklyGain = new Map();
-      try {
-        const ids = humans.map((s) => s.pid);
-        const ph = ids.map(() => "?").join(",");
-        const { results } = await db.prepare(
-          `SELECT user_id, SUM(gain) AS gain FROM bot_daily_gain
-            WHERE game = 'doudizhu' AND day >= ? AND user_id IN (${ph}) GROUP BY user_id`
-        ).bind(weekStartKey(now), ...ids).all();
-        for (const r of results || []) weeklyGain.set(r.user_id, Number(r.gain) || 0);
-      } catch (e) { /* 读失败按 0 算 */ }
-      const today = dayKey(now);
-      for (const p of side) {
-        if (p.bot || !p.s || !p.s.pid) continue;
-        const c = capBotGain(applied[p.num] || 0, today, p.botDay, p.botGain, weeklyGain.get(p.s.pid) || 0);
-        applied[p.num] = c.delta;
-        p.botDay = c.day;
-        p.botGain = c.gain;
-      }
-    }
-
-    const statements = [];
-    for (const p of side) {
-      if (p.bot || !p.s || !p.s.pid) continue;
-      const d = applied[p.num] || 0;
-      const win = !aborted && ((p.num === landlord) === landlordWon) ? 1 : 0;
-      const loss = aborted ? 0 : (win ? 0 : 1);
-      statements.push(
-        db.prepare(
-          `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
-           VALUES (?, 'doudizhu', ?, ?, ?, 0, ?, ?, ?, ?)
-           ON CONFLICT(user_id, game) DO UPDATE SET
-             name = excluded.name,
-             wins = wins + excluded.wins,
-             losses = losses + excluded.losses,
-             rating = MAX(100, rating + ?),
-             bot_day = excluded.bot_day,
-             bot_gain = excluded.bot_gain,
-             updated_at = excluded.updated_at`
-        ).bind(p.s.pid, p.s.name, win, loss, clampRating(BASE_RATING + d),
-          p.botDay || "", p.botGain || 0, now, d)
-      );
-      if (hasBot && d > 0) {
-        statements.push(
-          db.prepare(
-            `INSERT INTO bot_daily_gain (user_id, game, day, gain, updated_at)
-             VALUES (?, 'doudizhu', ?, ?, ?)
-             ON CONFLICT(user_id, game, day) DO UPDATE SET gain = gain + excluded.gain, updated_at = excluded.updated_at`
-          ).bind(p.s.pid, dayKey(now), d, now)
-        );
-      }
-    }
-
-    // 对局记录 + 复盘（发牌结果原样落库：shuffle 不可种子化）
-    const participants = SEATS.map((n) => state.seats[String(n)]?.pid)
-      .filter((pid) => pid && !isBotPid(pid));
-    const scoreboard = SEATS.map((n) => {
-      const s = state.seats[String(n)] || {};
-      const bot = !!(s.pid && isBotPid(s.pid));
-      return {
-        seat: n, name: s.name || "玩家", uid: bot ? "" : (s.uid || ""), isBot: bot,
-        isLandlord: n === landlord, isWinner: !aborted && ((n === landlord) === landlordWon),
-        remain: (state.hands[String(n)] || []).length,
-        points: fixed[n] || 0, delta: bot ? 0 : (applied[n] || 0)
-      };
-    });
-    const replay = {
-      hands: state.dealt || {
-        1: (state.hands["1"] || []).map((c) => c.id),
-        2: (state.hands["2"] || []).map((c) => c.id),
-        3: (state.hands["3"] || []).map((c) => c.id)
-      },
-      bottom: (state.bottom || []).map((c) => c.id),
-      bids: state.bids || [],
-      plays: state.plays || [],
-      result: {
-        winner: state.winner, landlord, landlordWon, spring: state.spring, antiSpring: state.antiSpring,
-        reason: state.reason, points: fixed,
-        durationMs: Math.max(0, (state.finishedAt || now) - (state.startedAt || now))
-      }
-    };
-    statements.push(
-      db.prepare(
-        `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
-                            black_name, white_name, winner, reason,
-                            move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
-         VALUES (?, ?, 'doudizhu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        state.eventGameId || `${state.roomId}-${now}`,
-        state.roomId,
-        state.seats["1"]?.pid && !isBotPid(state.seats["1"].pid) ? state.seats["1"].pid : null,
-        state.seats["2"]?.pid && !isBotPid(state.seats["2"].pid) ? state.seats["2"].pid : null,
-        state.seats["1"]?.name || "",
-        state.seats["2"]?.name || "",
-        state.winner,
-        state.reason || "farmer",
-        (state.plays || []).length,
-        Math.max(0, (state.finishedAt || now) - (state.startedAt || now)),
-        JSON.stringify(state.plays || []),
-        JSON.stringify(participants),
-        JSON.stringify(scoreboard),
-        JSON.stringify(replay),
-        now
-      )
-    );
-
-    try {
-      await db.batch(statements);
-    } catch (e) {
-      this.broadcast({ type: "leaderboardStale" });
-      throw e;
-    }
-    this.broadcast({ type: "leaderboardUpdated" });
   }
 
   // ===== T6 胜率快照（地主方 vs 农民方两方；座位号 1 = 地主方、2 = 农民方）=====
@@ -917,6 +949,7 @@ export class DoudizhuRoom extends RoomCore {
       type: "state",
       phase: state.phase,
       seat: me,
+      gameId: state.eventGameId || "",
       startedAt: state.startedAt || 0,
       finishedAt: state.finishedAt || 0,
       actSeq: state.actSeq || 0,
@@ -929,7 +962,13 @@ export class DoudizhuRoom extends RoomCore {
       bids: state.bids || [],
       redeals: state.redeals || 0,
       lastPlay: state.lastPlay
-        ? { seat: state.lastPlay.seat, type: state.lastPlay.info.type, len: state.lastPlay.info.len, rank: state.lastPlay.info.rank }
+        ? {
+            seat: state.lastPlay.seat,
+            type: state.lastPlay.info.type,
+            len: state.lastPlay.info.len,
+            rank: state.lastPlay.info.rank,
+            cards: (state.lastPlay.cards || []).map((c) => ({ id: c.id, rank: c.rank, suit: c.suit }))
+          }
         : null,
       freePlay: !!state.freePlay,
       winner: state.winner || 0,
@@ -937,6 +976,7 @@ export class DoudizhuRoom extends RoomCore {
       spring: !!state.spring,
       antiSpring: !!state.antiSpring,
       reason: state.reason || "",
+      eloDeltas: state.phase === PHASE.FINISHED ? (state.eloDeltas || {}) : {},
       rematchBy: state.rematchBy || 0,
       seats: this.seatSnapshot(state),
       players: this.getPlayerList(state),
@@ -964,7 +1004,7 @@ export class DoudizhuRoom extends RoomCore {
       return;
     }
     await this.broadcastState(state);
-    this.kickBotIfTurn(state);
+    await this.kickBotIfTurn(state);
   }
 
   // 找到某个座位当前的连接（电脑没有连接）

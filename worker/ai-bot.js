@@ -224,12 +224,24 @@ export function botGreeting(room, state) {
 }
 
 // 终局礼貌语：赢的电脑说"承让"，输的电脑说"好局，佩服"
+// 结算后会立刻销毁临时电脑，所以必须先快照座位与名字，不能在回调里重查 state.seats/state.bots
 export function botFinishLine(room, state, winnerSeat) {
-  const seats = botSeats(state).filter((n) => state.seats[String(n)]);
-  if (!seats.length) return;
+  const speakers = botSeats(state)
+    .map((n) => ({ seat: n, name: state.seats[String(n)]?.name || "" }))
+    .filter((x) => !!x.name);
+  if (!speakers.length) return;
   setTimeout(() => {
-    for (const seat of seats) {
-      sayAsBot(room, state, seat, seat === winnerSeat ? "承让" : "好局，佩服");
+    for (const sp of speakers) {
+      room.broadcast({
+        type: "say",
+        player: sp.seat,
+        name: sp.name,
+        uid: "",
+        kind: "text",
+        text: sp.seat === winnerSeat ? "承让" : "好局，佩服",
+        emoji: "",
+        tone: "friendly"
+      });
     }
   }, 900);
 }

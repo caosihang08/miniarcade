@@ -7,11 +7,11 @@ window.MiniArcadeSoundFiles = (() => {
   // 放在 web/audio/ 下，同源加载，不需要改 CSP。
   // 想换成自己的录音：直接覆盖同名文件即可，不用改代码。
   const VOICE_FILES = {
-    didao: "audio/didao.wav?v=20261207d"
+    didao: "audio/didao.wav?v=20261210d"
   };
   // 背景音乐按顺序尝试：第一个能解码的才会用（mp3 兼容性最好，m4a 留给个别环境）
   const BGM_SOURCES = {
-    ludo: ["audio/ludo-bgm.mp3?v=20261207d", "audio/ludo-bgm.m4a?v=20261207d"]
+    ludo: ["audio/ludo-bgm.mp3?v=20261210d", "audio/ludo-bgm.m4a?v=20261210d"]
   };
   const fileState = {};   // key -> { ok: boolean, why?: string }
   const bgm = { el: null, key: "", srcIndex: 0, want: "", blocked: false, disarm: null, failed: {} };
@@ -47,7 +47,7 @@ window.MiniArcadeSoundFiles = (() => {
     // 已知这个文件解不了：直接走兜底，不再重复请求。
     // 注意"被自动播放策略拦下（blocked）"不算文件坏了——下一次手势里还要再试。
     const known = fileState[key];
-    if (known && known.ok === false && known.why !== "blocked") {
+    if (known && known.ok === false && known.why !== "blocked" && known.why !== "NotAllowedError") {
       if (typeof onFail === "function") { try { onFail(); } catch (e) { /* 忽略 */ } }
       return true;
     }
@@ -101,7 +101,7 @@ window.MiniArcadeSoundFiles = (() => {
         bgm.el.addEventListener("error", () => {
           // 当前音源解不了（比如浏览器不支持 AAC）：记住它，换下一个音源
           const srcs = BGM_SOURCES[bgm.key] || [];
-          bgm.failed[bgm.key] = bgm.srcIndex;
+          bgm.failed[bgm.key] = bgm.srcIndex + 1;
           if (bgm.srcIndex + 1 < srcs.length) {
             bgm.srcIndex += 1;
             bgm.el.src = srcs[bgm.srcIndex];

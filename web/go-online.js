@@ -138,6 +138,7 @@ let reconnectAttempts = 0;
 
 // ===== 连接房间 =====
 function connect(roomId, name, mode) {
+  if (connect._joinedRoom !== roomId) connect._joinedRoom = "";
   currentRoom = roomId;
   currentName = name;
   manualLeave = false;
@@ -147,11 +148,12 @@ function connect(roomId, name, mode) {
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
-  ws = new WebSocket(url);
-  let openedOnce = false;
+  const sock = new WebSocket(url);
+  ws = sock;
 
-  ws.onopen = () => {
-    openedOnce = true;
+  sock.onopen = () => {
+    if (sock !== ws) return;
+    connect._joinedRoom = roomId;
     reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
@@ -167,15 +169,17 @@ function connect(roomId, name, mode) {
     }
   };
 
-  ws.onmessage = (event) => {
+  sock.onmessage = (event) => {
+    if (sock !== ws) return;
     let data;
     try { data = JSON.parse(event.data); } catch (e) { return; }
     handleMessage(data);
   };
 
-  ws.onclose = () => {
+  sock.onclose = () => {
+    if (sock !== ws) return;
     if (manualLeave || wasKicked || pendingLeave) return;
-    if (!openedOnce) {
+    if (connect._joinedRoom !== roomId) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "进入房间失败：房间可能已被回收（空房间约 1 分钟后释放），请重新建房或让房主重发邀请链接";
@@ -186,7 +190,8 @@ function connect(roomId, name, mode) {
     scheduleReconnect();
   };
 
-  ws.onerror = () => {
+  sock.onerror = () => {
+    if (sock !== ws) return;
     if (!gameRoom.classList.contains("hidden")) return;
     lobbyMsg.textContent = "连接失败，请重试";
   };
@@ -242,6 +247,8 @@ function handleMessage(data) {
       lastResult = null;
       hideResult();
       scoreEl.classList.add("hidden");
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       if (feed) {
         feed.clear();
         feed.push("start", go && go.handicap
@@ -281,6 +288,8 @@ function handleMessage(data) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "已离开房间";
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       break;
     case "undoDone":
       MiniArcadeSound.undo();
@@ -855,6 +864,7 @@ async function joinRoom(room) {
     const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
     const data = await res.json();
     if (!data.exists) { lobbyMsg.textContent = "房间不存在，请检查房间号或邀请链接"; return; }
+    if (data.game && data.game !== "go") { lobbyMsg.textContent = "这个房间号不是围棋房间"; return; }
     lobbyMsg.textContent = "";
     connect(room, name);
   } catch (e) {

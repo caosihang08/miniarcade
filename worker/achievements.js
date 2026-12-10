@@ -460,7 +460,7 @@ export async function judgeSettle(env, info) {
       const { results } = await db.prepare(
         `SELECT game, played_at FROM games
           WHERE played_at >= ?
-            AND (black_user_id = ? OR white_user_id = ? OR instr(players_json, ?) > 0)
+            AND (black_user_id = ? OR white_user_id = ? OR instr(players_json, '"' || ? || '"') > 0)
           ORDER BY played_at DESC LIMIT ?`
       ).bind(now - GAMES_LOOKBACK_MS, userId, userId, userId, GAMES_LOOKBACK_LIMIT).all();
       const days = new Map();
@@ -469,7 +469,7 @@ export async function judgeSettle(env, info) {
         if (!days.has(d)) days.set(d, new Set());
         days.get(d).add(String(r.game || ""));
       }
-      const since = dayKey(now - ACTIVE_DAYS_WINDOW * 24 * 60 * 60 * 1000);
+      const since = dayKey(now - (ACTIVE_DAYS_WINDOW - 1) * 24 * 60 * 60 * 1000);
       let activeDays = 0;
       for (const d of days.keys()) if (d >= since) activeDays++;
       if (activeDays >= ACTIVE_DAYS_TARGET) keys.push("active_5_of_7");

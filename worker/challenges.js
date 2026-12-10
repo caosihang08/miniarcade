@@ -367,7 +367,7 @@ export async function settleIfExpired(db, row, now = Date.now()) {
   const expectedTurn = Number(row.turn) || 1;
   if (!applyTimeout(row, now)) return null;
   const saved = await saveChallenge(db, row, expectedMoveCount, expectedTurn);
-  return saved ? row : await loadChallenge(db, row.id);
+  return saved ? row : null;
 }
 
 // ===== 在线通知：只把一条已经算好的通知交给现有房间 DO 转发，不承载对局状态 =====
@@ -459,6 +459,14 @@ function methodNotAllowed(allow) {
 //   POST /api/challenges/<id>/move       走一步 { row, col }
 //   POST /api/challenges/<id>/resign     认输
 // 全部需要登录；前端无法上报任何结果。
+const CHALLENGE_CTX = new WeakMap();
+
+export function bindChallengeCtx(request, ctx) {
+  if (request && ctx && typeof ctx.waitUntil === "function") {
+    CHALLENGE_CTX.set(request, ctx);
+  }
+}
+
 export async function handleChallenges(pathname, request, env) {
   if (pathname !== "/api/challenges" && !pathname.startsWith("/api/challenges/")) return null;
   const db = env && env.DB;
@@ -466,12 +474,17 @@ export async function handleChallenges(pathname, request, env) {
   const user = await getCurrentUser(request, env);
   if (!user) return json({ error: "请先登录" }, 401);
   const now = Date.now();
+  const ctx = CHALLENGE_CTX.get(request) || null;
+  const dispatchNotify = (userIds, message) => {
+    const p = notifyChallenge(env, userIds, message).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+  };
 
-  // 触发点 1：任何挑战书请求都先做一次有界全局超时扫描（不留永久挂起的对局）
+  // 触发点 1：任何挑战书请求都先做一次有界全局超时扫描（不留永久挂起的对局；在线通知走 waitUntil 不阻塞请求）
   try {
     const swept = await sweepExpiredChallenges(db, now, SWEEP_LIMIT);
     for (const row of swept) {
-      await notifyChallenge(env, [row.challenger_user_id, row.opponent_user_id], {
+      dispatchNotify([row.challenger_user_id, row.opponent_user_id], {
         challengeId: String(row.id),
         kind: "timeout",
         text: "挑战书超时判负：这一步已经超过时限",
@@ -491,7 +504,8 @@ export async function handleChallenges(pathname, request, env) {
 
   const m = pathname.match(/^\/api\/challenges\/([^/]+)(?:\/([a-z]+))?$/);
   if (!m) return json({ error: "挑战书接口不存在" }, 404);
-  const id = decodeURIComponent(m[1]);
+  let id = "";
+  try { id = decodeURIComponent(m[1]); } catch (e) { return json({ error: "挑战书编号格式不正确" }, 400); }
   const action = m[2] || "";
   if (!CHALLENGE_ID_RE.test(id)) return json({ error: "挑战书编号格式不正确" }, 400);
   if (action && action !== "move" && action !== "resign") return json({ error: "挑战书接口不存在" }, 404);
@@ -502,10 +516,11 @@ export async function handleChallenges(pathname, request, env) {
   if (!seat) return json({ error: "只能查看自己参与的挑战书" }, 403);
 
   // 触发点 2：详情 / 走一步 / 认输都先惰性判一次超时（明确触发点，不依赖别人来读）
+  const wasExpired = isExpired(row, now);
   const settled = await settleIfExpired(db, row, now);
-  const cur = settled || row;
+  const cur = settled || (wasExpired ? ((await loadChallenge(db, id)) || row) : row);
   if (settled) {
-    await notifyChallenge(env, [cur.challenger_user_id, cur.opponent_user_id], {
+    dispatchNotify([cur.challenger_user_id, cur.opponent_user_id], {
       challengeId: String(cur.id),
       kind: "timeout",
       text: "挑战书超时判负：这一步已经超过时限",

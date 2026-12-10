@@ -298,7 +298,7 @@ export function allPlays(hand) {
     const g = groups.get(r);
     if (g.length < 3) continue;
     const others = ranks.filter((x) => x !== r);
-    if (others.length) push([...pick(g, 3), pick(groups.get(others[0]), 1)]);
+    if (others.length) push([...pick(g, 3), ...pick(groups.get(others[0]), 1)]);
     const pairRank = others.find((x) => groups.get(x).length >= 2);
     if (pairRank !== undefined) push([...pick(g, 3), ...pick(groups.get(pairRank), 2)]);
   }
@@ -429,10 +429,56 @@ export function choosePlay(hand, prev, ctx = {}) {
   const nonBomb = options.filter((p) => p.info.type !== TYPE.BOMB && p.info.type !== TYPE.ROCKET);
   const bombs = options.filter((p) => p.info.type === TYPE.BOMB || p.info.type === TYPE.ROCKET);
 
+  // hard 档记牌器：根据全副牌 - 己方手牌 - 已出牌(ctx.played) 推算外界剩余的最高单张/对子
+  let maxUnseenSingle = JOKER_BIG;
+  let maxUnseenPair = TWO;
+  if (level === "hard") {
+    const unseen = new Map();
+    for (let r = 3; r <= TWO; r++) unseen.set(r, 4);
+    unseen.set(JOKER_SMALL, 1);
+    unseen.set(JOKER_BIG, 1);
+    const dec = (c) => {
+      let r = 0;
+      if (c && typeof c === "object") r = Number(c.rank) || 0;
+      else if (typeof c === "string") {
+        const m = c.match(/^(\d+)/);
+        r = m ? Number(m[1]) : 0;
+      }
+      if (r && unseen.has(r)) unseen.set(r, Math.max(0, unseen.get(r) - 1));
+    };
+    for (const c of list) dec(c);
+    for (const c of (Array.isArray(ctx.played) ? ctx.played : [])) dec(c);
+    maxUnseenSingle = 0;
+    maxUnseenPair = 0;
+    for (let r = JOKER_BIG; r >= 3; r--) {
+      const cnt = unseen.get(r) || 0;
+      if (!maxUnseenSingle && cnt >= 1) maxUnseenSingle = r;
+      if (!maxUnseenPair && cnt >= 2) maxUnseenPair = r;
+    }
+  }
+  const isDominant = (p) => (
+    (p.info.type === TYPE.SINGLE && p.info.rank >= maxUnseenSingle)
+    || (p.info.type === TYPE.PAIR && p.info.rank >= maxUnseenPair)
+  );
+
   if (!prev) {
     // 自由出牌：优先出「能一次走完的最长组合」，否则出最小的单 / 对
     if (level === "easy" && nonBomb.length) {
       return nonBomb[Math.floor(Math.random() * nonBomb.length)].cards;
+    }
+    if (level === "hard" && nonBomb.length) {
+      // 残局（<=4 张）或对手报双/报单时：有绝对顶牌（外界已无更大）先打顶牌保出牌权
+      if (foeDanger || list.length <= 4) {
+        const dom = nonBomb.filter(isDominant).sort((a, b) => (b.cards.length - a.cards.length) || (rankOf(b) - rankOf(a)));
+        if (dom.length) return dom[0].cards;
+      }
+      // 对手只剩 1-2 张时尽量不送小单：优先打组合或最大的单/对
+      if (foeDanger) {
+        const multi = nonBomb.filter((p) => p.cards.length >= 2).sort((a, b) => (b.cards.length - a.cards.length) || (rankOf(a) - rankOf(b)));
+        if (multi.length) return multi[0].cards;
+        const big = nonBomb.slice().sort((a, b) => rankOf(b) - rankOf(a));
+        return big[0].cards;
+      }
     }
     const sorted = nonBomb.slice().sort((a, b) => (b.cards.length - a.cards.length) || (rankOf(a) - rankOf(b)));
     const best = sorted[0];
@@ -448,13 +494,19 @@ export function choosePlay(hand, prev, ctx = {}) {
     return nonBomb[Math.floor(Math.random() * nonBomb.length)].cards;
   }
   if (nonBomb.length) {
+    // hard 档对手报急时用顶牌/大牌直接封死，平时出最小能压过的牌
+    if (level === "hard" && foeDanger) {
+      const dom = nonBomb.filter(isDominant).sort((a, b) => rankOf(b) - rankOf(a));
+      if (dom.length) return dom[0].cards;
+      const biggest = nonBomb.slice().sort((a, b) => rankOf(b) - rankOf(a))[0];
+      return biggest.cards;
+    }
     const pickOne = nonBomb.slice().sort((a, b) => rankOf(a) - rankOf(b))[0];
-    // 队友的牌只在对手危险时才压
-    if (teammatePlayed && !foeDanger) return null;
     return pickOne.cards;
   }
-  // 只剩炸弹：对手快走完才炸
-  if (bombs.length && foeDanger) {
+  // 只剩炸弹：对手快走完时炸（hard 档在对手 <=4 张且出强牌时也果断炸）
+  const hardBomb = level === "hard" && foeLeft.some((n) => n > 0 && n <= 4) && (prev.rank >= 14 || prev.len >= 5);
+  if (bombs.length && (foeDanger || hardBomb)) {
     const b = bombs.slice().sort((x, y) => rankOf(x) - rankOf(y))[0];
     return b.cards;
   }

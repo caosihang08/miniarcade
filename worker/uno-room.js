@@ -93,7 +93,10 @@ export class UnoRoom extends RoomCore {
     try { data = JSON.parse(message); } catch (e) { return; }
     const a = ws.deserializeAttachment();
     if (!a) return;
+    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+  }
 
+  async dispatchMessage(ws, a, data) {
     const state = await this.getState();
     const expired = await this.settleExpiredSeats(state);
     if (expired.removed && await this.hostVacancy(state)) return;
@@ -190,6 +193,7 @@ export class UnoRoom extends RoomCore {
 
   async handleRematchDecline(ws, a, state) {
     if (a.player === 0) return;
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (!state.rematchBy || state.rematchBy === a.player) return;
     state.rematchBy = 0;
     await this.setState(state);
@@ -399,6 +403,7 @@ export class UnoRoom extends RoomCore {
     if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
     const seat = a.player;
     if (seat === 0) return this.err(ws, "观战者不能摸牌");
+    if (!this.isSeatOwner(state, seat, a.pid)) return this.err(ws, "座位已失效");
     if (state.turn !== seat) return this.err(ws, "还没轮到你");
     if (state.hasDrawn === seat) return this.err(ws, "这一轮已经摸过了");
 
@@ -439,6 +444,7 @@ export class UnoRoom extends RoomCore {
     if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
     const seat = a.player;
     if (seat === 0) return this.err(ws, "观战者不能操作");
+    if (!this.isSeatOwner(state, seat, a.pid)) return this.err(ws, "座位已失效");
     if (state.turn !== seat) return this.err(ws, "还没轮到你");
     if (state.hasDrawn !== seat) return this.err(ws, "需要先摸一张牌才能过牌");
 
@@ -462,7 +468,7 @@ export class UnoRoom extends RoomCore {
   async handleUno(ws, a, state) {
     const seat = a.player;
     if (state.phase !== PHASE.PLAYING) return;
-    if (seat === 0 || !state.unoPending || state.unoPending.seat !== seat) return;
+    if (seat === 0 || !this.isSeatOwner(state, seat, a.pid) || !state.unoPending || state.unoPending.seat !== seat) return;
     if (state.unoPending.called) return;
     // 手牌已经不是 1 张（比如被罚摸过）就没必要再喊，顺手清掉状态
     if ((state.hands?.[String(seat)] || []).length !== 1) {
@@ -488,6 +494,7 @@ export class UnoRoom extends RoomCore {
   async handleCatch(ws, a, state) {
     const seat = a.player;
     if (seat === 0) return this.err(ws, "观战者不能抓牌");
+    if (!this.isSeatOwner(state, seat, a.pid)) return this.err(ws, "座位已失效");
     if (!state.unoPending || state.unoPending.seat === seat) return this.err(ws, "现在没有可以抓的人");
     if (state.unoPending.called) return this.err(ws, "对方已经喊过 UNO 了");
 
@@ -579,7 +586,6 @@ export class UnoRoom extends RoomCore {
         return;
       }
       cur.scoreboard = scoreboard;
-      cur.settledAt = Date.now();   // 结算表已落盘：alarm 不再重试，避免重复写战绩
       await this.setState(cur);
 
       this.broadcast({
@@ -592,6 +598,11 @@ export class UnoRoom extends RoomCore {
 
       botFinishLine(this, cur, winnerSeat);
       await this.recordResult(cur, winnerSeat);
+      const after = await this.getState();
+      if (after.phase === PHASE.FINISHED && after.finishedAt === state.finishedAt) {
+        after.settledAt = Date.now();
+        await this.setState(after);
+      }
       await this.broadcastState(await this.getState());
     } catch (e) {
       // 结算异常时排一次 alarm 重试：alarm 会检查"已结束但结算表还没落盘"并补做，
@@ -763,20 +774,6 @@ export class UnoRoom extends RoomCore {
         this.seatedSeats(state).map((n) => [n, (state.hands?.[String(n)] || []).length])
       )
     });
-    // T2 周赛：胜场只在服务端权威结算点记分（独立表，不碰主积分与排行榜）
-    this.noteSeasonScore(state, "wins", winnerSeat);
-    // T1 结算点判定：只写独立表，不改判定、不碰主积分与排行榜
-    // UNO 没有服务端逐手计时（quickMs = -1，不参与「读秒反杀」）；被抓 UNO 后仍取胜用服务端 perf 判定
-    const deficit = this.achStat(state).deficit;
-    this.judgeSettle(state, this.seatedSeats(state).map((n) => ({
-      seat: n,
-      won: n === winnerSeat,
-      quickMs: -1,
-      deficit: deficit[String(n)] || 0,
-      extra: n === winnerSeat && ((state.perf && state.perf[String(n)] && state.perf[String(n)].caught) || 0) > 0
-        ? ["caught_uno_win"]
-        : []
-    })));
     const db = this.env.DB;
     if (!db) return;
     const seats = this.seatedSeats(state);
@@ -866,9 +863,21 @@ export class UnoRoom extends RoomCore {
       await db.batch(statements);
     } catch (e) {
       this.broadcast({ type: "leaderboardStale" });
-      return;
+      throw e;
     }
     this.broadcast({ type: "leaderboardUpdated" });
+    // T2 周赛 / T1 成就：在 db.batch 落库之后执行
+    this.noteSeasonScore(state, "wins", winnerSeat);
+    const deficit = this.achStat(state).deficit;
+    this.judgeSettle(state, this.seatedSeats(state).map((n) => ({
+      seat: n,
+      won: n === winnerSeat,
+      quickMs: -1,
+      deficit: deficit[String(n)] || 0,
+      extra: n === winnerSeat && ((state.perf && state.perf[String(n)] && state.perf[String(n)].caught) || 0) > 0
+        ? ["caught_uno_win"]
+        : []
+    })));
   }
 
   // ===== 房间回收：由 RoomCore 提供（alarm 会先清过期座位，再决定是否回收房间号）=====
@@ -1052,9 +1061,11 @@ export class UnoRoom extends RoomCore {
   }
 
   async onTimer(t) {
-    if (t.kind === "bot") return this.runBotTurn();
-    if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
-    if (t.kind === "settle") return this.retrySettle();
+    await this.runExclusive(() => {
+      if (t.kind === "bot") return this.runBotTurn();
+      if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+      if (t.kind === "settle") return this.retrySettle();
+    });
   }
 
   // 电脑替对手同意重开：到点重新确认邀请还在、发起者还在座位上
@@ -1084,9 +1095,10 @@ export class UnoRoom extends RoomCore {
 
   // 只用公开信息给 bot 记牌：弃牌堆 + 历史出牌 + 摸牌次数
   seenCounts(state) {
-    const seen = { __count: (state.discard || []).length };
+    const seen = { __count: (state.discard || []).length, r: 0, y: 0, g: 0, b: 0 };
     for (const c of state.discard || []) if (seen[c.c] !== undefined) seen[c.c]++;
-    for (const ev of state.history || []) {
+    const evs = (state.replay && Array.isArray(state.replay.events)) ? state.replay.events : [];
+    for (const ev of evs) {
       if (ev.t === "draw") seen.__count++;
       if (ev.t === "play" && ev.card) {
         seen.__count++;
@@ -1130,6 +1142,7 @@ export class UnoRoom extends RoomCore {
       }
     } else if (decision.type === "pass") {
       state.hasDrawn = 0;
+      if (state.unoPending) state.unoPending = null;
       state.turn = this.nextSeat(state, seat, 1);
       state.lastAction = `${bot.name} 选择过牌`;
       this.syncUnoPending(state);
@@ -1151,6 +1164,7 @@ export class UnoRoom extends RoomCore {
     const playable = card && isPlayable(card, top, state.currentColor)
       && !(card.v === "w4" && (state.hands[String(seat)] || []).some((c) => c.c === state.currentColor));
     state.hasDrawn = playable ? seat : 0;
+    if (state.unoPending) state.unoPending = null;
     state.lastAction = `${botName} 摸了一张牌`;
     this.syncUnoPending(state);
     if (!playable) {

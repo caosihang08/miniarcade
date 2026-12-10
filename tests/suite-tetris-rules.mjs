@@ -2,6 +2,7 @@
 // 规则模块是纯函数，不依赖服务器；这里只测 worker/tetris-rules.js。
 import { check } from "./lib.mjs";
 import * as R from "../worker/tetris-rules.js";
+import { listPlacements } from "../worker/tetris-ai.js";
 
 const {
   COLS, ROWS, HIDDEN_ROWS, SPAWN_X, SPAWN_Y, TYPES, SHAPES, TYPE_ID,
@@ -488,6 +489,13 @@ export default async function run() {
     b2[ROWS - 3][5] = 8;
     check("度量：被盖住的空格计入空洞", boardMetrics(b2).holes === 2, `holes=${boardMetrics(b2).holes}`);
 
+    // 实心高列：columnHeights 必须取最高方块（从上往下扫），不能在最底行 break 返回 1
+    const bTall = emptyBoard();
+    for (let r = ROWS - 1; r >= ROWS - 12; r--) bTall[r][3] = 2;
+    const mTall = boardMetrics(bTall);
+    check("度量：实心高列（12 格）高度必须等于 12，不因底行非空返回 1",
+      mTall.heights[3] === 12 && mTall.maxHeight === 12 && mTall.holes === 0, JSON.stringify(mTall));
+
     const s = visibleRowsString(b);
     check("缩略盘：可见区 20 行 × 10 列压成字符串（不含隐藏区）",
       s.split("/").length === ROWS - HIDDEN_ROWS && s.split("/")[0].length === COLS, "");
@@ -540,5 +548,14 @@ export default async function run() {
       if (R.pickHoleColumn(exclude) === exclude) bad++;
     }
     check("缺口列：pickHoleColumn 永不返回上一行的缺口列（200 次）", bad === 0, `bad=${bad}`);
+
+    // AI 可达性：出生高度左侧有挡墙时，不能穿越高墙瞬移到最左列
+    const walled = emptyBoard();
+    walled[R.SPAWN_Y][2] = 8;
+    walled[R.SPAWN_Y + 1][2] = 8;
+    const oPlaced = listPlacements(walled, "O");
+    check("AI 可达性：出生高度有阻挡列时不会瞬移跨过障碍",
+      oPlaced.length > 0 && oPlaced.every((p) => p.x >= 3),
+      JSON.stringify(oPlaced.map((p) => p.x)));
   }
 }

@@ -155,19 +155,24 @@ function enqueueOp(type, extra) {
   pumpOps();
 }
 
+let inFlightSeq = -1;
+let joinedRoomId = "";
+
 function pumpOps() {
   if (inFlight || !opQueue.length) return;
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   const op = opQueue.shift();
   inFlight = true;
+  inFlightSeq = actSeq;
   send({ ...op, seq: actSeq });
   clearTimeout(inFlightTimer);
-  inFlightTimer = setTimeout(() => { inFlight = false; pumpOps(); }, 700);
+  inFlightTimer = setTimeout(() => { inFlight = false; inFlightSeq = -1; pumpOps(); }, 700);
 }
 
 function ackOps() {
   if (!inFlight) return;
   inFlight = false;
+  inFlightSeq = -1;
   clearTimeout(inFlightTimer);
   inFlightTimer = null;
   pumpOps();
@@ -175,6 +180,7 @@ function ackOps() {
 
 // ===== 连接房间 =====
 function connect(roomId, name, mode) {
+  if (currentRoom !== roomId) joinedRoomId = "";
   currentRoom = roomId;
   currentName = name;
   manualLeave = false;
@@ -184,11 +190,12 @@ function connect(roomId, name, mode) {
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
-  ws = new WebSocket(url);
-  let openedOnce = false;
+  const sock = new WebSocket(url);
+  ws = sock;
 
-  ws.onopen = () => {
-    openedOnce = true;
+  sock.onopen = () => {
+    if (sock !== ws) return;
+    joinedRoomId = roomId;
     reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
@@ -197,15 +204,17 @@ function connect(roomId, name, mode) {
     if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("tetrisRoom", { delay: 1000 });
   };
 
-  ws.onmessage = (event) => {
+  sock.onmessage = (event) => {
+    if (sock !== ws) return;
     let data;
     try { data = JSON.parse(event.data); } catch (e) { return; }
     handleMessage(data);
   };
 
-  ws.onclose = () => {
+  sock.onclose = () => {
+    if (sock !== ws) return;
     if (manualLeave || wasKicked || pendingLeave) return;
-    if (!openedOnce) {
+    if (joinedRoomId !== roomId) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "进入房间失败：房间可能已被回收（空房间约 1 分钟后释放），请重新建房或让房主重发邀请链接";
@@ -216,7 +225,8 @@ function connect(roomId, name, mode) {
     scheduleReconnect();
   };
 
-  ws.onerror = () => {
+  sock.onerror = () => {
+    if (sock !== ws) return;
     if (!gameRoom.classList.contains("hidden")) return;
     lobbyMsg.textContent = "连接失败，请重试";
   };
@@ -305,6 +315,8 @@ function handleMessage(data) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "已离开房间";
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       break;
     case "locked":
       onLocked(data);
@@ -356,7 +368,7 @@ function handleMessage(data) {
       break;
     case "error":
       showNotice(data.text, "error");
-      ackOps();
+      if (!inFlight || phase !== "playing" || actSeq > inFlightSeq) ackOps();
       break;
   }
 }
@@ -380,7 +392,7 @@ function applySnapshot(data) {
   } else {
     localCur = null;
   }
-  ackOps();
+  if (!inFlight || phase !== "playing" || actSeq > inFlightSeq) ackOps();
   updatePlayersBar();
   updateStatus();
   updateControlsUI();
@@ -455,12 +467,21 @@ function renderAll() {
 
 function sizeCanvas(canvas, cssW, cssH) {
   const dpr = DPR();
+  const pxW = Math.round(cssW * dpr);
+  const pxH = Math.round(cssH * dpr);
+  if (canvas._pxW === pxW && canvas._pxH === pxH && canvas._dpr === dpr && canvas._ctx) {
+    return canvas._ctx;
+  }
   canvas.style.width = cssW + "px";
   canvas.style.height = cssH + "px";
-  canvas.width = Math.round(cssW * dpr);
-  canvas.height = Math.round(cssH * dpr);
-  const ctx = canvas.getContext("2d");
+  canvas.width = pxW;
+  canvas.height = pxH;
+  const ctx = canvas._ctx || canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  canvas._pxW = pxW;
+  canvas._pxH = pxH;
+  canvas._dpr = dpr;
+  canvas._ctx = ctx;
   return ctx;
 }
 
@@ -517,23 +538,46 @@ function renderBoard() {
   }
 }
 
+function drawPreviewPiece(ctx, type, boxW, boxH, offsetY, maxCell, alpha) {
+  const cells = T.SHAPES[type] && T.SHAPES[type][0];
+  if (!cells) return;
+  let minX = 99, maxX = -99, minY = 99, maxY = -99;
+  for (const [dy, dx] of cells) {
+    if (dx < minX) minX = dx;
+    if (dx > maxX) maxX = dx;
+    if (dy < minY) minY = dy;
+    if (dy > maxY) maxY = dy;
+  }
+  const w = maxX - minX + 1;
+  const h = maxY - minY + 1;
+  const cell = Math.max(6, Math.min(maxCell, Math.floor((boxW - 8) / w), Math.floor((boxH - 6) / h)));
+  const ox = Math.floor((boxW - w * cell) / 2) - minX * cell;
+  const oy = offsetY + Math.floor((boxH - h * cell) / 2) - minY * cell;
+  ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  ctx.fillStyle = COLORS[T.TYPE_ID[type]] || "#9ca3af";
+  for (const [dy, dx] of cells) {
+    ctx.fillRect(ox + dx * cell + 1, oy + dy * cell + 1, cell - 2, cell - 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
 function renderSide() {
-  // 存块
+  // 存块（按实际包围盒缩放居中，竖排 I 块不裁切）
   {
     const ctx = sizeCanvas(holdCanvas, 80, 60);
     ctx.fillStyle = "#0b1220";
     ctx.fillRect(0, 0, 80, 60);
     const type = me && me.hold;
-    if (type) drawPiece(ctx, type, 0, 1, 0, 16, me && me.holdUsed ? 0.45 : 1);
+    if (type) drawPreviewPiece(ctx, type, 80, 60, 0, 14, me && me.holdUsed ? 0.45 : 1);
   }
-  // Next 5
+  // Next 5（每格 52px 居中，5 块全部完整展示）
   {
     const ctx = sizeCanvas(nextCanvas, 80, 260);
     ctx.fillStyle = "#0b1220";
     ctx.fillRect(0, 0, 80, 260);
     const queue = (me && me.queue) || [];
     queue.slice(0, T.NEXT_COUNT).forEach((type, i) => {
-      drawPiece(ctx, type, 0, 1, i * 4 + 0.5, 14, 1);
+      drawPreviewPiece(ctx, type, 80, 50, i * 52 + 1, 11, 1);
     });
   }
 }
@@ -645,15 +689,28 @@ function updateResultVisibility() {
   if (winner === 0) {
     resultTitle.textContent = "平局";
     resultSub.textContent = "时间到，双方消行数相同";
+  } else if (myPlayer === 0) {
+    const loser = winner === 1 ? 2 : 1;
+    resultTitle.textContent = `${seatName(winner)} 获胜`;
+    resultSub.textContent = resultReason === "ko" ? `${seatName(loser)} 被顶出`
+      : resultReason === "resign" ? `${seatName(loser)} 认输`
+      : resultReason === "leave" ? `${seatName(loser)} 离席`
+      : `时间到，${seatName(winner)} 消行更多`;
   } else if (winner === myPlayer) {
     resultTitle.textContent = "你赢了";
-    resultSub.textContent = resultReason === "ko" ? "对手被顶出" : (resultReason === "resign" ? "对手认输" : "时间到，你消行更多");
+    resultSub.textContent = resultReason === "ko" ? "对手被顶出"
+      : resultReason === "resign" ? "对手认输"
+      : resultReason === "leave" ? "对手离席"
+      : "时间到，你消行更多";
   } else {
-    resultTitle.textContent = myPlayer === 0 ? `${seatName(winner)} 获胜` : "你输了";
-    resultSub.textContent = resultReason === "ko" ? "你被顶出了" : (resultReason === "resign" ? "你认输了" : "时间到，对手消行更多");
+    resultTitle.textContent = "你输了";
+    resultSub.textContent = resultReason === "ko" ? "你被顶出了"
+      : resultReason === "resign" ? "你认输了"
+      : resultReason === "leave" ? "你离席了"
+      : "时间到，对手消行更多";
   }
-  const l1 = (me && me.lines) || 0;
-  const l2 = (foe && foe.lines) || 0;
+  const l1 = myPlayer === 0 ? ((both && both["1"] && both["1"].lines) || 0) : ((me && me.lines) || 0);
+  const l2 = myPlayer === 0 ? ((both && both["2"] && both["2"].lines) || 0) : ((foe && foe.lines) || 0);
   resultSub.textContent += ` · 消行 ${l1} : ${l2}`;
   if (replayLink) {
     replayLink.classList.toggle("hidden", !gameId);
@@ -683,10 +740,16 @@ document.addEventListener("keydown", (e) => {
 });
 
 if (touchBar) {
+  const REPEAT_OPS = new Set(["left", "right", "down"]);
   touchBar.querySelectorAll(".tetris-btn").forEach((btn) => {
-    const fire = (e) => {
-      e.preventDefault();
-      const op = btn.dataset.op;
+    const op = btn.dataset.op;
+    let dasTimer = null;
+    let arrTimer = null;
+    const clearRepeat = () => {
+      if (dasTimer) { clearTimeout(dasTimer); dasTimer = null; }
+      if (arrTimer) { clearInterval(arrTimer); arrTimer = null; }
+    };
+    const trigger = () => {
       if (op === "left") enqueueOp("move", { dir: -1 });
       else if (op === "right") enqueueOp("move", { dir: 1 });
       else if (op === "rotate") enqueueOp("rotate", { dir: 1 });
@@ -694,25 +757,39 @@ if (touchBar) {
       else if (op === "drop") enqueueOp("harddrop");
       else if (op === "hold") enqueueOp("hold");
     };
-    btn.addEventListener("click", fire);
+    btn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      clearRepeat();
+      trigger();
+      if (REPEAT_OPS.has(op)) {
+        dasTimer = setTimeout(() => {
+          arrTimer = setInterval(trigger, 55);
+        }, 170);
+      }
+    });
+    btn.addEventListener("pointerup", clearRepeat);
+    btn.addEventListener("pointercancel", clearRepeat);
+    btn.addEventListener("pointerleave", clearRepeat);
   });
 }
 
 // 本地重力预测 + 每帧重绘（观感由客户端负责，判定由服务端负责）
 function tick() {
-  if (phase === "playing" && me && me.board && localCur) {
-    const interval = T.gravityInterval(me.lines || 0);
-    const now = Date.now();
-    let guard = 0;
-    while (now - localDropAt >= interval && guard++ < 40) {
-      localDropAt += interval;
-      const m = T.tryMove(me.board, localCur, 0, 1);
-      if (!m) { localDropAt = now; break; }
-      localCur = m;
+  if (!gameRoom.classList.contains("hidden") && phase !== "waiting") {
+    if (phase === "playing" && me && me.board && localCur) {
+      const interval = T.gravityInterval(me.lines || 0);
+      const now = Date.now();
+      let guard = 0;
+      while (now - localDropAt >= interval && guard++ < 40) {
+        localDropAt += interval;
+        const m = T.tryMove(me.board, localCur, 0, 1);
+        if (!m) { localDropAt = now; break; }
+        localCur = m;
+      }
     }
+    renderBoard();
+    updateStats();
   }
-  renderBoard();
-  updateStats();
   requestAnimationFrame(tick);
 }
 
@@ -1068,7 +1145,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    T = await import("/tetris-core.js?v=20261207d");
+    T = await import("/tetris-core.js?v=20261210d");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

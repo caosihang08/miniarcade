@@ -77,7 +77,7 @@ export const SEASON_THEMES = [
     metric: "wins",
     title: "中国象棋 · 本周胜场",
     desc: "本周在联机中国象棋里赢下的每一局记 1 分",
-    rule: "任意对手都算（含电脑）；和棋与认输局不计分",
+    rule: "任意对手都算（含电脑）；和棋不计分",
     unit: "胜",
     page: "chess.html"
   },
@@ -258,7 +258,19 @@ export async function addSeasonScore(env, info) {
   if (!userId || isBotPid(userId)) return { counted: false, reason: "not_human" };
   const now = Number.isFinite(Number(info.now)) ? Number(info.now) : Date.now();
   try {
-    const season = currentSeason(now);
+    let season = currentSeason(now);
+    // 若本周已在 seasons 表落库，则以库里记录的主题为准（防止后续新增主题导致当周取模漂移）
+    const persisted = await db.prepare(
+      "SELECT week_id, theme_key, game, variant, metric, starts_at, ends_at FROM seasons WHERE week_id = ?"
+    ).bind(season.weekId).first().catch(() => null);
+    if (persisted) {
+      season = {
+        ...season,
+        startsAt: Number(persisted.starts_at) || season.startsAt,
+        endsAt: Number(persisted.ends_at) || season.endsAt,
+        theme: themeFromRow(persisted)
+      };
+    }
     const theme = season.theme;
     if (theme.game !== String(info.game || "")) return { counted: false, reason: "not_theme_game", weekId: season.weekId };
     if (theme.metric !== String(info.metric || "")) return { counted: false, reason: "not_theme_metric", weekId: season.weekId };
@@ -285,14 +297,28 @@ export async function addSeasonScore(env, info) {
     }
 
     await ensureSeasonRow(db, season, now);
-    await applySeasonScore(db, season, userId, allowed, now);
     if (dailyTableOk) {
-      try {
-        await db.prepare(DAILY_SCORE_UPSERT_SQL)
-          .bind(day, season.weekId, userId, allowed, now).run();
-      } catch (e) {
-        console.error("[seasons] 每日上限累计写入失败", userId, (e && e.message) || e);
+      const scoreStmt = db.prepare(SCORE_UPSERT_SQL).bind(
+        season.weekId, userId, season.theme.game, season.theme.variant, allowed, now
+      );
+      const dailyStmt = db.prepare(DAILY_SCORE_UPSERT_SQL).bind(day, season.weekId, userId, allowed, now);
+      if (typeof db.batch === "function") {
+        try {
+          await db.batch([scoreStmt, dailyStmt]);
+        } catch (e) {
+          await applySeasonScore(db, season, userId, allowed, now);
+          console.error("[seasons] 每日上限累计写入失败", userId, (e && e.message) || e);
+        }
+      } else {
+        await applySeasonScore(db, season, userId, allowed, now);
+        try {
+          await dailyStmt.run();
+        } catch (e) {
+          console.error("[seasons] 每日上限累计写入失败", userId, (e && e.message) || e);
+        }
       }
+    } else {
+      await applySeasonScore(db, season, userId, allowed, now);
     }
     return { counted: true, weekId: season.weekId, themeKey: theme.key, day, points: allowed, capped };
   } catch (e) {
@@ -362,6 +388,19 @@ export async function handleSeasons(pathname, request, env) {
         theme: themeFromRow(row)
       };
       isCurrent = false;
+    } else {
+      // 当前周如果已落库，以落库主题为准（避免新增主题后中途切换）
+      const curRow = await db.prepare(
+        "SELECT week_id, theme_key, game, variant, metric, starts_at, ends_at FROM seasons WHERE week_id = ?"
+      ).bind(cur.weekId).first().catch(() => null);
+      if (curRow) {
+        season = {
+          ...cur,
+          startsAt: Number(curRow.starts_at) || cur.startsAt,
+          endsAt: Number(curRow.ends_at) || cur.endsAt,
+          theme: themeFromRow(curRow)
+        };
+      }
     }
 
     const { results } = await db.prepare(
@@ -390,10 +429,19 @@ export async function handleSeasons(pathname, request, env) {
         "SELECT score, updated_at FROM season_scores WHERE week_id = ? AND user_id = ?"
       ).bind(season.weekId, user.userId).first();
       if (mine) {
-        // 同分同名次：名次 = 分数严格高于我的人数 + 1
+        // 名次排序与 board 完全一致：score DESC, updated_at ASC, user_id ASC
         const ahead = await db.prepare(
-          "SELECT COUNT(*) AS n FROM season_scores WHERE week_id = ? AND score > ?"
-        ).bind(season.weekId, Number(mine.score) || 0).first();
+          `SELECT COUNT(*) AS n FROM season_scores
+            WHERE week_id = ?
+              AND (score > ? OR (score = ? AND (updated_at < ? OR (updated_at = ? AND user_id < ?))))`
+        ).bind(
+          season.weekId,
+          Number(mine.score) || 0,
+          Number(mine.score) || 0,
+          Number(mine.updated_at) || 0,
+          Number(mine.updated_at) || 0,
+          user.userId
+        ).first();
         me = {
           onBoard: true,
           rank: (Number(ahead && ahead.n) || 0) + 1,
@@ -437,5 +485,21 @@ export async function handleSeasons(pathname, request, env) {
   } catch (e) {
     console.error("[seasons] 查询失败", (e && e.message) || e);
     return json({ error: "周赛数据暂不可用（可能还没执行 migrate-v17.sql）" }, 500);
+  }
+}
+
+// 保留期清理：周赛每日限额流水保留 90 天，有界删除
+export async function pruneSeasonDailyScores(db, now = Date.now(), days = 90, limit = 200) {
+  if (!db) return 0;
+  try {
+    const cutoff = dayKey(now - Math.max(1, Number(days) || 90) * 24 * 60 * 60 * 1000);
+    const res = await db.prepare(
+      `DELETE FROM season_daily_scores WHERE rowid IN (
+         SELECT rowid FROM season_daily_scores WHERE day_key < ? LIMIT ?
+       )`
+    ).bind(cutoff, Math.max(1, Math.trunc(Number(limit) || 200))).run();
+    return Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
+  } catch (e) {
+    return 0;
   }
 }

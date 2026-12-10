@@ -127,13 +127,16 @@ function main() {
     process.exit(1);
   }
 
-  // 1) 改写所有源文件（页面 / 脚本 / 样式表）里的 ?v=
+  // 1) 改写所有源文件（页面 / 脚本 / 样式表）里的 ?v=，并同步 boot-check.js 里的 BUILD 版本号
   let hits = 0;
   let touched = 0;
   for (const f of srcFiles) {
     const p = path.join(WEB, f);
     const src = fs.readFileSync(p, "utf8");
-    const out = src.replace(/\?v=[0-9a-z]+/g, () => { hits++; return "?v=" + next; });
+    let out = src.replace(/\?v=[0-9a-z]+/g, () => { hits++; return "?v=" + next; });
+    if (f === "boot-check.js") {
+      out = out.replace(/var BUILD = "[0-9a-z]+";/, `var BUILD = "${next}";`);
+    }
     if (out !== src) { fs.writeFileSync(p, out); touched++; }
   }
 

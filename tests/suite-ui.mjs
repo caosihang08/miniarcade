@@ -909,10 +909,13 @@ export default async function run() {
   const needManual = ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess"];
   const lackManual = needManual.filter((k) => !manual.has(k));
   check("说明书覆盖基础与六款游戏", lackManual.length === 0, lackManual.join(","));
-  check("说明书页签包含围棋、飞行棋、中国象棋与你画我猜（否则该章节点不到）",
+  check("说明书页签包含九款游戏（否则该章节点不到）",
     guideSrc.includes('["ludo", "飞行棋"]') && guideSrc.includes('["uno", "UNO"]')
     && guideSrc.includes('["go", "围棋"]') && guideSrc.includes('["chess", "中国象棋"]')
-    && guideSrc.includes('["drawguess", "你画我猜"]'));
+    && guideSrc.includes('["drawguess", "你画我猜"]')
+    && guideSrc.includes('["tetris", "俄罗斯方块"]')
+    && guideSrc.includes('["doudizhu", "斗地主"]')
+    && guideSrc.includes('["snake", "贪吃蛇"]'));
 
   // 2) 每章都要有「完整流程」与「获胜条件 / 常见误区」这类新手要素
   const flowCount = (guideAll.match(/title: "完整流程"/g) || []).length;

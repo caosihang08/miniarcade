@@ -13,7 +13,7 @@ import {
 } from "./rating.js";
 import { hostInfo } from "./room-host.js";
 import {
-  isBotPid, botLevelAt, BotScheduler, firstBotSeat, botGreeting, botFinishLine, botRematchLine
+  isBotPid, botLevelAt, BotScheduler, firstBotSeat, othersAllBots, botGreeting, botFinishLine, botRematchLine
 } from "./ai-bot.js";
 import * as T from "./tetris-rules.js";
 import { choosePlacement, shouldHold, BOT_DELAY_MS } from "./tetris-ai.js";
@@ -24,6 +24,8 @@ const GRACE_MS = 60 * 1000;
 const PHASE = { WAITING: "waiting", PLAYING: "playing", FINISHED: "finished" };
 const OP_MAX_PER_SEC = 30;        // 单个玩家每秒不超过 30 条操作
 const FOE_SYNC_MS = 2000;         // 对手摘要至少每 2 秒同步一次
+const LOCK_DELAY_MS = 500;        // 触底锁定宽限（500ms，期间移动/旋转可重置，最多 8 次）
+const MAX_LOCK_RESETS = 8;
 
 export class TetrisRoom extends RoomCore {
   constructor(ctx, env) {
@@ -35,15 +37,7 @@ export class TetrisRoom extends RoomCore {
     return { game: "tetris", seats: SEATS, maxPlayers: MAX_PLAYERS, graceMs: GRACE_MS };
   }
 
-  // ===== 串行链：alarm 与 WS 消息共用 =====
-  runExclusive(fn) {
-    const prev = this._tetrisChain || Promise.resolve();
-    const next = prev.then(() => fn()).catch((e) => {
-      console.error("[tetris] 串行任务失败", (e && e.message) || e);
-    });
-    this._tetrisChain = next;
-    return next;
-  }
+  // 复用 RoomCore.runExclusive，所有入口共享同一条房间串行链
 
   defaultState() {
     return {
@@ -51,8 +45,8 @@ export class TetrisRoom extends RoomCore {
       phase: PHASE.WAITING,
       boards: {}, queues: {}, bags: {}, cur: {}, hold: {}, holdUsed: {},
       pending: {}, hole: {}, lines: {}, combo: {}, b2bNext: {},
-      lastDropAt: {}, lastRotate: {}, attacks: {}, ops: {}, perf: {},
-      actSeq: 0, ply: 0, locks: [],
+      lastDropAt: {}, lastRotate: {}, lockAt: {}, lockResets: {}, attacks: {}, ops: {}, perf: {},
+      actSeq: { 1: 0, 2: 0 }, ply: 0, locks: [], roster: null,
       startedAt: 0, matchAt: 0, finishedAt: 0,
       winner: 0, reason: "", settledAt: 0, rematchBy: 0,
       lastFoeSyncAt: 0
@@ -204,7 +198,7 @@ export class TetrisRoom extends RoomCore {
     this.broadcast({ type: "started" });
     this.broadcast({ type: "system", text: "对局开始：消行把垃圾送给对手，顶出对方即获胜" });
     botGreeting(this, state);
-    this.kickBotIfTurn(state);
+    await this.kickBotIfTurn(state);
   }
 
   async beginGame(state) {
@@ -217,14 +211,20 @@ export class TetrisRoom extends RoomCore {
     state.reason = "";
     state.settledAt = 0;
     state.rematchBy = 0;
-    state.actSeq = 0;
+    state.actSeq = { 1: 0, 2: 0 };
     state.ply = 0;
     state.locks = [];
     state.lastFoeSyncAt = 0;
+    // 快照本局参赛名单：局中一方退房/掉线被释放座位后，结算仍能准确记录其负场与扣分
+    state.roster = {};
+    for (const n of SEATS) {
+      const s = state.seats[String(n)];
+      state.roster[String(n)] = s ? { pid: s.pid, uid: s.uid || "", name: s.name || "玩家", isBot: this.isBotSeat(state, n), botLevel: botLevelAt(state, n) || "" } : null;
+    }
     state.boards = {}; state.queues = {}; state.bags = {}; state.cur = {};
     state.hold = {}; state.holdUsed = {}; state.pending = {}; state.hole = {};
     state.lines = {}; state.combo = {}; state.b2bNext = {};
-    state.lastDropAt = {}; state.lastRotate = {}; state.attacks = {};
+    state.lastDropAt = {}; state.lastRotate = {}; state.lockAt = {}; state.lockResets = {}; state.attacks = {};
     state.ops = {}; state.perf = {};
 
     for (const n of SEATS) {
@@ -240,6 +240,8 @@ export class TetrisRoom extends RoomCore {
       state.b2bNext[n] = false;
       state.lastDropAt[n] = state.startedAt;
       state.lastRotate[n] = false;
+      state.lockAt[n] = 0;
+      state.lockResets[n] = 0;
       state.attacks[n] = 0;
       state.ops[n] = [];
       state.perf[n] = this.emptyPerf();
@@ -282,21 +284,41 @@ export class TetrisRoom extends RoomCore {
     if (state.phase !== PHASE.PLAYING) return false;
     let cur = state.cur[seat];
     if (!cur) return false;
+    if (!state.lockAt) state.lockAt = {};
+    if (!state.lockResets) state.lockResets = {};
     const interval = T.gravityInterval(state.lines[seat] || 0);
     let changed = false;
     let guard = 0;
     while (now - (state.lastDropAt[seat] || 0) >= interval && guard++ < 200) {
-      state.lastDropAt[seat] = (state.lastDropAt[seat] || 0) + interval;
+      const tickAt = (state.lastDropAt[seat] || 0) + interval;
+      state.lastDropAt[seat] = tickAt;
       const m = T.tryMove(state.boards[seat], cur, 0, 1);
       if (m) {
         cur = m;
         state.cur[seat] = m;
+        state.lastRotate[seat] = false;
+        state.lockAt[seat] = 0;
         changed = true;
       } else {
+        if (!state.lockAt[seat]) state.lockAt[seat] = tickAt;
+        if (now - state.lockAt[seat] >= LOCK_DELAY_MS) {
+          this.lockAndNext(state, seat, !!state.lastRotate[seat], "lock");
+          changed = true;
+          cur = state.cur[seat];
+          if (state.phase !== PHASE.PLAYING || !cur) break;
+        } else {
+          // 处于触底锁定宽限期内：不再空转推进，等下次 alarm 或操作到达时判锁
+          state.lastDropAt[seat] = now;
+          break;
+        }
+      }
+    }
+    if (state.phase === PHASE.PLAYING && cur && state.lockAt[seat] > 0 && now - state.lockAt[seat] >= LOCK_DELAY_MS) {
+      if (!T.tryMove(state.boards[seat], cur, 0, 1)) {
         this.lockAndNext(state, seat, !!state.lastRotate[seat], "lock");
         changed = true;
-        cur = state.cur[seat];
-        if (state.phase !== PHASE.PLAYING || !cur) break;
+      } else {
+        state.lockAt[seat] = 0;
       }
     }
     return changed;
@@ -406,6 +428,10 @@ export class TetrisRoom extends RoomCore {
     state.holdUsed[seat] = false;
     state.lastDropAt[seat] = now;
     state.lastRotate[seat] = false;
+    if (!state.lockAt) state.lockAt = {};
+    if (!state.lockResets) state.lockResets = {};
+    state.lockAt[seat] = 0;
+    state.lockResets[seat] = 0;
     // T6：每锁定一块算一步（ply 与 game_odds 的 ply 对齐，复盘按步号取胜率）
     this.noteOdds(state, state.ply, this.oddsSnapshot(state));
   }
@@ -418,7 +444,7 @@ export class TetrisRoom extends RoomCore {
     state.reason = reason;
     state.finishedAt = Date.now();
     for (const n of SEATS) state.cur[n] = null;
-    this.ctx.waitUntil(this.afterFinish(state));
+    this.ctx.waitUntil(this.runExclusive(() => this.afterFinish(state)));
   }
 
   async afterFinish(state) {
@@ -437,6 +463,14 @@ export class TetrisRoom extends RoomCore {
     }
   }
 
+  seatActSeq(state, seat) {
+    if (!state.actSeq || typeof state.actSeq !== "object") {
+      const n = Number(state.actSeq) || 0;
+      state.actSeq = { 1: n, 2: n };
+    }
+    return Number(state.actSeq[seat]) || 0;
+  }
+
   // ===== 操作消息 =====
   async handleOp(ws, a, state, data, kind) {
     if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
@@ -444,9 +478,10 @@ export class TetrisRoom extends RoomCore {
     if (seat !== 1 && seat !== 2) return this.err(ws, "只有对局双方可以操作");
     if (this.isBotSeat(state, seat)) return this.err(ws, "电脑的回合由服务端处理");
     if (!this.takeOpQuota(a, ws)) return;              // 限频：超频直接拒（不回包，避免刷屏）
-    // seq 丢弃：与服务端已处理的操作序号不一致就丢（照 chess-room 的做法）
+    // 按座位独立维护 actSeq：2 人实时对战时双方互不干扰，不会彼此把对方的操作挤成「已过期」
+    const curSeq = this.seatActSeq(state, seat);
     const seq = Number(data && data.seq);
-    if (Number.isFinite(seq) && seq !== state.actSeq) {
+    if (Number.isFinite(seq) && seq !== curSeq) {
       return this.err(ws, "操作已过期，请重新操作");
     }
 
@@ -461,20 +496,34 @@ export class TetrisRoom extends RoomCore {
     if (!cur) return;
     const recordOp = (extra = {}) => {
       if (!Array.isArray(state.ops[seat])) state.ops[seat] = [];
+      const s = this.seatActSeq(state, seat);
       state.ops[seat].push({
-        t: now - state.startedAt, type: kind, seq: state.actSeq,
+        t: now - state.startedAt, type: kind, seq: s,
         dir: Number(data.dir) || 0, ...extra
       });
-      state.actSeq += 1;   // 只有玩家操作占 seq；重力落底 / 电脑摆位不占（否则玩家会被自己的落底挤掉操作）
+      state.actSeq[seat] = s + 1;   // 只有本座玩家操作占 seq；重力落底 / 电脑摆位 / 对手操作均不占
+    };
+
+    const refreshLockDelay = () => {
+      if (!state.lockAt) state.lockAt = {};
+      if (!state.lockResets) state.lockResets = {};
+      const piece = state.cur[seat];
+      if (!piece) return;
+      if (T.tryMove(state.boards[seat], piece, 0, 1)) {
+        state.lockAt[seat] = 0;
+      } else if (state.lockAt[seat] > 0 && (state.lockResets[seat] || 0) < MAX_LOCK_RESETS) {
+        state.lockAt[seat] = now;
+        state.lockResets[seat] = (state.lockResets[seat] || 0) + 1;
+      }
     };
 
     if (kind === "move") {
       const m = T.tryMove(state.boards[seat], cur, Number(data.dir) < 0 ? -1 : 1, 0);
-      if (m) { state.cur[seat] = m; state.lastRotate[seat] = false; }
+      if (m) { state.cur[seat] = m; state.lastRotate[seat] = false; refreshLockDelay(); }
       recordOp();
     } else if (kind === "rotate") {
       const r = T.tryRotate(state.boards[seat], cur, Number(data.dir) < 0 ? -1 : 1);
-      if (r) { state.cur[seat] = r; state.lastRotate[seat] = true; }
+      if (r) { state.cur[seat] = r; state.lastRotate[seat] = true; refreshLockDelay(); }
       recordOp();
     } else if (kind === "softdrop") {
       const m = T.tryMove(state.boards[seat], cur, 0, 1);
@@ -482,13 +531,18 @@ export class TetrisRoom extends RoomCore {
         state.cur[seat] = m;
         state.lastRotate[seat] = false;
         state.lastDropAt[seat] = now;      // 软降一格：重置重力计时（不额外加分）
+        if (!state.lockAt) state.lockAt = {};
+        state.lockAt[seat] = T.tryMove(state.boards[seat], m, 0, 1) ? 0 : now;
+      } else {
+        if (!state.lockAt) state.lockAt = {};
+        if (!state.lockAt[seat]) state.lockAt[seat] = now;
       }
       recordOp();
     } else if (kind === "harddrop") {
       const d = T.hardDrop(state.boards[seat], cur);
       state.cur[seat] = d.cur;
-      state.actSeq += 1;                  // 占一个 seq；锁定本身由 lockAndNext 记进 ops
-      this.lockAndNext(state, seat, !!state.lastRotate[seat], "harddrop");
+      state.actSeq[seat] = this.seatActSeq(state, seat) + 1;  // 占一个 seq；锁定本身由 lockAndNext 记进 ops
+      this.lockAndNext(state, seat, !!state.lastRotate[seat] && d.dropped === 0, "harddrop");
       await this.afterOp(state);
       return;
     } else if (kind === "hold") {
@@ -509,6 +563,10 @@ export class TetrisRoom extends RoomCore {
       state.cur[seat] = T.spawnPiece(state.boards[seat], type);
       state.lastRotate[seat] = false;
       state.lastDropAt[seat] = now;
+      if (!state.lockAt) state.lockAt = {};
+      if (!state.lockResets) state.lockResets = {};
+      state.lockAt[seat] = 0;
+      state.lockResets[seat] = 0;
       this.emitGameEvent(state, "tetris_hold", seat, { type: heldType, swap: swap || "" });
     }
 
@@ -519,7 +577,7 @@ export class TetrisRoom extends RoomCore {
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) {
       await this.broadcastBoards(state);
-      this.kickBotIfTurn(state);
+      await this.kickBotIfTurn(state);
     } else {
       await this.broadcastState(state);
     }
@@ -556,14 +614,14 @@ export class TetrisRoom extends RoomCore {
     if (state.phase === PHASE.PLAYING) {
       await this.setState(state);
       if (changed) await this.broadcastBoards(state);
-      this.kickBotIfTurn(state);
+      await this.kickBotIfTurn(state);
+      // 自驱循环：仅在对局仍进行时续排下一次
+      await this.cancelTimer("gravity");
+      await this.queueTimer("gravity", Date.now() + T.ALARM_FALLBACK_MS);
     } else {
       await this.setState(state);
       await this.broadcastState(state);
     }
-    // 自驱循环：再排下一次（同类只保留最早的一个，所以这里要先取消再排）
-    await this.cancelTimer("gravity");
-    await this.queueTimer("gravity", Date.now() + T.ALARM_FALLBACK_MS);
   }
 
   async onMatchTimeout() {
@@ -577,7 +635,7 @@ export class TetrisRoom extends RoomCore {
   }
 
   // ===== 电脑 =====
-  kickBotIfTurn(state) {
+  async kickBotIfTurn(state) {
     if (state.phase !== PHASE.PLAYING) return;
     let minDelay = 0;
     for (const n of SEATS) {
@@ -586,7 +644,7 @@ export class TetrisRoom extends RoomCore {
       const d = BOT_DELAY_MS[level] || BOT_DELAY_MS.normal;
       if (!minDelay || d < minDelay) minDelay = d;
     }
-    if (minDelay) this.bot.schedule(minDelay);
+    if (minDelay) await this.bot.schedule(minDelay);
   }
 
   async runBotTurn() {
@@ -604,7 +662,7 @@ export class TetrisRoom extends RoomCore {
       const level = botLevelAt(state, n) || "normal";
       const board = state.boards[n];
 
-      if (!state.holdUsed[n] && shouldHold(board, cur.type, state.hold[n], level, Math.random)) {
+      if (!state.holdUsed[n] && shouldHold(board, cur.type, state.hold[n], level, Math.random, state.queues[n]?.[0] || null)) {
         const swap = state.hold[n];
         const heldType = cur.type;
         state.hold[n] = heldType;
@@ -632,7 +690,7 @@ export class TetrisRoom extends RoomCore {
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) {
       if (any) await this.broadcastBoards(state);
-      this.kickBotIfTurn(state);
+      await this.kickBotIfTurn(state);
     } else {
       await this.broadcastState(state);
     }
@@ -662,23 +720,31 @@ export class TetrisRoom extends RoomCore {
   async handleRematch(ws, a, state) {
     if (a.player !== 1 && a.player !== 2) return this.err(ws, "只有对局双方可以发起再来一局");
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "这一局还没结束");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (state.rematchBy) return this.err(ws, "已经有人发起了，等对方回应");
+    const botWillAgree = othersAllBots(state, a.player);
+    if (this.seatedSeats(state).length < 2 && !botWillAgree) {
+      return this.err(ws, "没有其他玩家，无法再来一局");
+    }
     state.rematchBy = a.player;
     await this.setState(state);
-    this.broadcast({ type: "rematchRequest", by: a.player, name: a.name });
+    this.broadcast({ type: "rematchRequest", by: a.player, name: a.name, bot: botWillAgree });
     this.broadcast({ type: "system", text: `${a.name} 想再来一局` });
-    const botSeat = firstBotSeat(state, a.player);
-    if (botSeat) await this.queueTimer("rematch", Date.now() + 750, { a: { player: a.player, pid: a.pid } });
+    if (botWillAgree) await this.queueTimer("rematch", Date.now() + 750, { a: { player: a.player, pid: a.pid } });
   }
 
   async handleRematchAccept(ws, a, state) {
+    if (a.player !== 1 && a.player !== 2) return this.err(ws, "观战者不能代玩家同意");
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "这一局还没结束");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (!state.rematchBy || state.rematchBy === a.player) return this.err(ws, "没有需要你回应的邀请");
     if (!(await this.applyRestart(state))) return;
     this.broadcast({ type: "system", text: "双方同意，新的一局开始了" });
   }
 
   async handleRematchDecline(ws, a, state) {
+    if (a.player !== 1 && a.player !== 2) return this.err(ws, "观战者不能代玩家拒绝");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (!state.rematchBy || state.rematchBy === a.player) return this.err(ws, "没有需要你回应的邀请");
     state.rematchBy = 0;
     await this.cancelTimer("rematch");
@@ -701,7 +767,7 @@ export class TetrisRoom extends RoomCore {
     await this.broadcastState(state);
     this.broadcast({ type: "started" });
     botGreeting(this, state);
-    this.kickBotIfTurn(state);
+    await this.kickBotIfTurn(state);
     return true;
   }
 
@@ -725,13 +791,17 @@ export class TetrisRoom extends RoomCore {
     } catch (e) {
       console.error("[tetris] 结算失败，排重试", (e && e.message) || e);
       await this.queueTimer("settle", Date.now() + 3000);
+      return;
     }
-    await this.broadcastState(state);
+    const fresh = await this.getState();
+    const cur = fresh.phase === PHASE.FINISHED ? fresh : state;
+    await this.broadcastState(cur);
     this.broadcast({
-      type: "result", winner: state.winner, reason: state.reason,
-      lines: { 1: state.lines[1] || 0, 2: state.lines[2] || 0 }
+      type: "result", winner: cur.winner, reason: cur.reason,
+      gameId: cur.eventGameId || "",
+      lines: { 1: cur.lines[1] || 0, 2: cur.lines[2] || 0 }
     });
-    await this.destroyBotsAfterSettle(state);
+    await this.destroyBotsAfterSettle(cur);
   }
 
   async retrySettle() {
@@ -753,36 +823,26 @@ export class TetrisRoom extends RoomCore {
       this.emitGameEvent(state, "tetris_ko", winner, { winner, loser, reason: state.reason });
       this.emitGameEvent(state, "win", winner, { winner, reason: state.reason, lines: state.lines });
     }
-    // T2 周赛
-    if (winner === 1 || winner === 2) this.noteSeasonScore(state, "wins", winner);
-    // T1 结算点
-    const deficit = this.achStat(state).deficit;
-    this.judgeSettle(state, SEATS.map((n) => ({
-      seat: n,
-      won: winner === n,
-      quickMs: -1,
-      deficit: deficit[String(n)] || 0,
-      extra: (winner === n && state.reason === "ko") ? ["tetris_ko_win"] : []
-    })));
 
     const db = this.env.DB;
-    if (!db) return;
-    const now = Date.now();
-    const humans = SEATS.map((n) => state.seats[String(n)])
-      .filter((s) => s && s.pid && !isBotPid(s.pid));
-    if (!humans.length) return;                  // 全人机局：不计积分、不写战绩
-    await this.clearLive(state);
+    const seatOf = (n) => state.seats[String(n)] || (state.roster && state.roster[String(n)]) || null;
+    if (db) {
+      const now = Date.now();
+      const humans = SEATS.map((n) => seatOf(n))
+        .filter((s) => s && s.pid && !isBotPid(s.pid));
+      if (humans.length) {
+        await this.clearLive(state);
 
-    const side = SEATS.map((n) => {
-      const s = state.seats[String(n)];
-      const bot = !!(s && s.pid && isBotPid(s.pid));
-      return {
-        num: n, s, bot,
-        rating: bot ? botVirtualRating(botLevelAt(state, n)) : BASE_RATING,
-        games: bot ? BOT_VIRTUAL_GAMES : 0,
-        botDay: "", botGain: 0
-      };
-    });
+        const side = SEATS.map((n) => {
+          const s = seatOf(n);
+          const bot = !!(s && (s.isBot || (s.pid && isBotPid(s.pid))));
+          return {
+            num: n, s, bot,
+            rating: bot ? botVirtualRating(s?.botLevel || botLevelAt(state, n)) : BASE_RATING,
+            games: bot ? BOT_VIRTUAL_GAMES : 0,
+            botDay: "", botGain: 0
+          };
+        });
 
     try {
       const ids = humans.map((s) => s.pid);
@@ -873,70 +933,84 @@ export class TetrisRoom extends RoomCore {
     }
 
     // 对局记录 + 复盘（bags 必须原样落库：rng.js 的 shuffle 不可种子化，只存 seed 无法复现）
-    const participants = SEATS.map((n) => state.seats[String(n)]?.pid)
-      .filter((pid) => pid && !isBotPid(pid));
-    const scoreboard = SEATS.map((n) => {
-      const s = state.seats[String(n)] || {};
-      const bot = !!(s.pid && isBotPid(s.pid));
-      const perf = state.perf[String(n)] || this.emptyPerf();
-      return {
-        seat: n,
-        name: s.name || "玩家",
-        uid: bot ? "" : (s.uid || ""),
-        isBot: bot,
-        lines: state.lines[n] || 0,
-        attacks: state.attacks[n] || 0,
-        quads: perf.quads,
-        pcs: perf.pcs,
-        maxCombo: perf.maxCombo,
-        tspins: perf.tspins,
-        delta: bot ? 0 : (applied[n - 1] || 0),
-        isWinner: winner === n
-      };
-    });
-    const locks = Array.isArray(state.locks) ? state.locks : [];
-    const replay = {
-      bags: { 1: state.bags[1] || [], 2: state.bags[2] || [] },
-      ops: { 1: state.ops[1] || [], 2: state.ops[2] || [] },
-      locks,
-      result: {
-        winner, reason: state.reason,
-        lines: { 1: state.lines[1] || 0, 2: state.lines[2] || 0 },
-        durationMs: Math.max(0, (state.finishedAt || now) - (state.startedAt || now))
-      }
-    };
-    statements.push(
-      db.prepare(
-        `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
-                            black_name, white_name, winner, reason,
-                            move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
-         VALUES (?, ?, 'tetris', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        state.eventGameId || `${state.roomId}-${now}`,
-        state.roomId,
-        state.seats["1"]?.pid && !isBotPid(state.seats["1"].pid) ? state.seats["1"].pid : null,
-        state.seats["2"]?.pid && !isBotPid(state.seats["2"].pid) ? state.seats["2"].pid : null,
-        state.seats["1"]?.name || "",
-        state.seats["2"]?.name || "",
-        winner,
-        state.reason || "ko",
-        locks.length,
-        Math.max(0, (state.finishedAt || now) - (state.startedAt || now)),
-        JSON.stringify(locks),
-        JSON.stringify(participants),
-        JSON.stringify(scoreboard),
-        JSON.stringify(replay),
-        now
-      )
-    );
+        const participants = SEATS.map((n) => seatOf(n)?.pid)
+          .filter((pid) => pid && !isBotPid(pid));
+        const scoreboard = SEATS.map((n) => {
+          const s = seatOf(n) || {};
+          const bot = !!(s.isBot || (s.pid && isBotPid(s.pid)));
+          const perf = state.perf[String(n)] || this.emptyPerf();
+          return {
+            seat: n,
+            name: s.name || "玩家",
+            uid: bot ? "" : (s.uid || ""),
+            isBot: bot,
+            lines: state.lines[n] || 0,
+            attacks: state.attacks[n] || 0,
+            quads: perf.quads,
+            pcs: perf.pcs,
+            maxCombo: perf.maxCombo,
+            tspins: perf.tspins,
+            delta: bot ? 0 : (applied[n - 1] || 0),
+            isWinner: winner === n
+          };
+        });
+        const locks = Array.isArray(state.locks) ? state.locks : [];
+        const replay = {
+          bags: { 1: state.bags[1] || [], 2: state.bags[2] || [] },
+          ops: { 1: state.ops[1] || [], 2: state.ops[2] || [] },
+          locks,
+          result: {
+            winner, reason: state.reason,
+            lines: { 1: state.lines[1] || 0, 2: state.lines[2] || 0 },
+            durationMs: Math.max(0, (state.finishedAt || now) - (state.startedAt || now))
+          }
+        };
+        const s1 = seatOf(1);
+        const s2 = seatOf(2);
+        statements.push(
+          db.prepare(
+            `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+                                black_name, white_name, winner, reason,
+                                move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
+             VALUES (?, ?, 'tetris', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(
+            state.eventGameId || `${state.roomId}-${now}`,
+            state.roomId,
+            s1?.pid && !isBotPid(s1.pid) ? s1.pid : null,
+            s2?.pid && !isBotPid(s2.pid) ? s2.pid : null,
+            s1?.name || "",
+            s2?.name || "",
+            winner,
+            state.reason || "ko",
+            locks.length,
+            Math.max(0, (state.finishedAt || now) - (state.startedAt || now)),
+            JSON.stringify(locks),
+            JSON.stringify(participants),
+            JSON.stringify(scoreboard),
+            JSON.stringify(replay),
+            now
+          )
+        );
 
-    try {
-      await db.batch(statements);
-    } catch (e) {
-      this.broadcast({ type: "leaderboardStale" });
-      throw e;
+        try {
+          await db.batch(statements);
+        } catch (e) {
+          this.broadcast({ type: "leaderboardStale" });
+          throw e;
+        }
+        this.broadcast({ type: "leaderboardUpdated" });
+      }
     }
-    this.broadcast({ type: "leaderboardUpdated" });
+    // T2 周赛 / T1 成就：在 db.batch 落库之后执行，避免查 games / game_stats 竞态漏算本局
+    if (winner === 1 || winner === 2) this.noteSeasonScore(state, "wins", winner);
+    const deficit = this.achStat(state).deficit;
+    this.judgeSettle(state, SEATS.map((n) => ({
+      seat: n,
+      won: winner === n,
+      quickMs: -1,
+      deficit: deficit[String(n)] || 0,
+      extra: (winner === n && state.reason === "ko") ? ["tetris_ko_win"] : []
+    })));
   }
 
   // ===== T6 胜率快照 =====
@@ -1000,9 +1074,10 @@ export class TetrisRoom extends RoomCore {
       type: "state",
       phase: state.phase,
       seat: me,
+      gameId: state.eventGameId || "",
       startedAt: state.startedAt || 0,
       finishedAt: state.finishedAt || 0,
-      actSeq: state.actSeq || 0,
+      actSeq: me ? this.seatActSeq(state, me) : 0,
       winner: state.winner || 0,
       reason: state.reason || "",
       rematchBy: state.rematchBy || 0,

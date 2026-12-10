@@ -133,6 +133,10 @@ export class GameRoom extends RoomCore {
     try { data = JSON.parse(message); } catch (e) { return; }
     const a = ws.deserializeAttachment();
     if (!a) return;
+    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+  }
+
+  async dispatchMessage(ws, a, data) {
     // 每次操作都从存储重新取状态，防止休眠恢复后用到旧内存
     const state = await this.getState();
 
@@ -328,6 +332,18 @@ export class GameRoom extends RoomCore {
       await this.recordResult(state, seat, 0, "five");
       return;
     }
+    if (state.moveCount >= SIZE * SIZE) {
+      state.winner = 3; state.winLine = []; state.resultReason = "draw";
+      state.phase = PHASE.FINISHED; state.turnStartedAt = 0;
+      await this.setState(state);
+      this.broadcast({ type: "move", row: step.row, col: step.col, player: seat,
+        board: state.board, currentPlayer: seat, elapsed: state.elapsed,
+        turnStartedAt: 0, serverNow: Date.now() });
+      this.broadcast({ type: "result", winner: 3, winLine: [], reason: "draw" });
+      this.broadcast({ type: "system", text: "棋盘已满，本局平局" });
+      await this.recordResult(state, 0, 1, "draw");
+      return;
+    }
     state.currentPlayer = other;
     await this.setState(state);
     this.broadcast({ type: "move", row: step.row, col: step.col, player: seat,
@@ -336,19 +352,22 @@ export class GameRoom extends RoomCore {
   }
 
   async onTimer(t) {
-    if (t.kind === "bot") return this.runBotMove();
-    if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+    await this.runExclusive(() => {
+      if (t.kind === "bot") return this.runBotMove();
+      if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+    });
   }
 
-  // 电脑替对手同意重开：到点重新确认邀请还在
+  // 电脑替对手同意重开：到点重新确认邀请还在且发起者仍在座
   async autoAgreeRematch(p) {
     if (!p) return;
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== p.player) return;
+    if (p.pid && !this.isSeatOwner(st, p.player, p.pid)) return;
     await this.applyRestart(st);
     // 上一局的电脑已经销毁：让新补上的这台全新电脑说一声
     const botSeat = firstBotSeat(st, p.player);
-    if (botSeat) botRematchLine(this, st, botSeat);
+    if (botSeat && st.phase === PHASE.PLAYING) botRematchLine(this, st, botSeat);
   }
 
   // ===== 重开：需双方同意 =====
@@ -395,10 +414,12 @@ export class GameRoom extends RoomCore {
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
     await this.broadcastState();
-    this.broadcast({ type: "started" });
-    this.broadcast({ type: "system", text: "新的一局开始了" });
-    botGreeting(this, state);
-    if (state.phase === PHASE.PLAYING && isBot(state, state.currentPlayer)) this.scheduleBotMove();
+    if (state.phase === PHASE.PLAYING) {
+      this.broadcast({ type: "started" });
+      this.broadcast({ type: "system", text: "新的一局开始了" });
+      botGreeting(this, state);
+      if (isBot(state, state.currentPlayer)) this.scheduleBotMove();
+    }
   }
 
   async handleRestartAccept(ws, a, state) {
@@ -468,21 +489,29 @@ export class GameRoom extends RoomCore {
     if (!this.ensurePlaying(ws, state)) return;
     if (!this.isSeatOwner(state, player, pid)) return this.err(ws, "你的座位已失效");
 
-    const last = (state.history || [])[state.history.length - 1];
+    const hist = state.history || [];
+    const last = hist[hist.length - 1];
     if (!last) return this.err(ws, "还没有落子，无法悔棋");
-    if (last.player !== player) return this.err(ws, "只能悔自己刚下的那一步");
+    const other = player === 1 ? 2 : 1;
+    const vsBot = isBot(state, other);
+    // 对手是电脑且电脑刚应了一手：撤回两步（电脑应手 + 自己上一手），否则只能悔自己刚下的那一步
+    const popTwo = vsBot && last.player === other && hist.length >= 2 && hist[hist.length - 2].player === player;
+    if (last.player !== player && !popTwo) return this.err(ws, "只能悔自己刚下的那一步");
     if (state.undoRequestedBy) return this.err(ws, "已有悔棋请求在处理中");
 
-    // 对手是 bot：无需等它同意，直接撤回一步
-    const other = player === 1 ? 2 : 1;
-    if (isBot(state, other)) {
-      const undone = (state.history || [])[state.history.length - 1] || null;
+    // 对手是 bot：无需等它同意，直接撤回
+    if (vsBot) {
+      await this.cancelTimer("bot");
+      const undone = hist[hist.length - 1] || null;
       this.applyUndo(state);
-      this.emitGameEvent(state, "undo", player, { by: player, undone });
+      if (popTwo) this.applyUndo(state);
+      state.currentPlayer = player;
+      this.pruneOdds(state, state.moveCount || 0);
+      this.emitGameEvent(state, "undo", player, { by: player, undone, steps: popTwo ? 2 : 1 });
       await this.setState(state);
       await this.broadcastState();
       this.broadcast({ type: "undoDone" });
-      this.broadcast({ type: "system", text: "已撤回一步（电脑同意）" });
+      this.broadcast({ type: "system", text: popTwo ? "已撤回一回合（电脑同意）" : "已撤回一步（电脑同意）" });
       return;
     }
     state.undoRequestedBy = player;
@@ -511,6 +540,7 @@ export class GameRoom extends RoomCore {
     const undone = (state.history || [])[state.history.length - 1] || null;
     const by = state.undoRequestedBy;
     this.applyUndo(state);
+    this.pruneOdds(state, state.moveCount || 0);
     this.emitGameEvent(state, "undo", by, { by, undone });
     await this.setState(state);
 
@@ -571,16 +601,6 @@ export class GameRoom extends RoomCore {
       }
       this.emitGameEvent(state, "win", winner, { winner, reason, moveCount: state.moveCount || 0 });
     }
-    // T2 周赛：胜场只在服务端权威结算点记分（独立表，不碰主积分与排行榜）
-    if (winner === 1 || winner === 2) this.noteSeasonScore(state, "wins", winner);
-    // T1 结算点判定：只写独立表，不改判定、不碰主积分与排行榜
-    const deficit = this.achStat(state).deficit;
-    this.judgeSettle(state, [1, 2].map((n) => ({
-      seat: n,
-      won: winner === n,
-      quickMs: state.lastStepSeat === n ? state.lastStepMs : -1,
-      deficit: deficit[String(n)] || 0
-    })));
     const db = this.env.DB;
     if (!db) return;
     const seats = state.seats;
@@ -743,6 +763,15 @@ export class GameRoom extends RoomCore {
       return;
     }
     this.broadcast({ type: "leaderboardUpdated" });
+    // T2 周赛 / T1 成就：在 db.batch 落库之后执行
+    if (winner === 1 || winner === 2) this.noteSeasonScore(state, "wins", winner);
+    const deficit = this.achStat(state).deficit;
+    this.judgeSettle(state, [1, 2].map((n) => ({
+      seat: n,
+      won: winner === n,
+      quickMs: state.lastStepSeat === n ? state.lastStepMs : -1,
+      deficit: deficit[String(n)] || 0
+    })));
   }
 
   // ===== 正在对局标记、快捷发言、状态存取、座位工具：全部由 RoomCore 提供 =====

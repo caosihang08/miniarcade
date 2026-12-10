@@ -17,9 +17,14 @@ async function initAccount() {
     } else {
       accountBar.innerHTML = '<span class="acct-dot off"></span><span>未登录</span><a class="acct-btn" href="auth.html">登录 / 注册</a>';
       // 联机版强制登录；单机版无需账号（胜场仍存本地）
+      const ONLINE_PAGES = new Set([
+        "multiplayer.html", "uno.html", "ludo.html", "go-online.html",
+        "chess.html", "draw.html", "tetris.html", "doudizhu.html", "snake.html"
+      ]);
       document.querySelectorAll(".game-card-link").forEach(link => {
-        const target = link.getAttribute("href");
-        if (target.indexOf("multiplayer") !== 0) return;
+        const target = link.getAttribute("href") || "";
+        const page = target.split("?")[0].replace(/^\//, "");
+        if (!ONLINE_PAGES.has(page)) return;
         link.addEventListener("click", (e) => {
           e.preventDefault();
           location.href = "auth.html?next=" + encodeURIComponent(target);
@@ -378,7 +383,10 @@ lbEl.addEventListener("click", async (e) => {
   const room = new URL(link.href, location.href).searchParams.get("room") || "";
   try {
     const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
-    if (res.status === 401) { location.href = "/auth"; return; }
+    if (res.status === 401) {
+      location.href = "auth.html?next=" + encodeURIComponent(link.getAttribute("href") || (location.pathname + location.search));
+      return;
+    }
     const data = await res.json();
     if (data && data.exists) {
       location.href = link.href;

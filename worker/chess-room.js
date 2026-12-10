@@ -141,6 +141,10 @@ export class ChessRoom extends RoomCore {
     try { data = JSON.parse(message); } catch (e) { return; }
     const a = ws.deserializeAttachment();
     if (!a) return;
+    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+  }
+
+  async dispatchMessage(ws, a, data) {
     // 每次操作都从存储重新取状态，防止休眠恢复后用到旧内存
     const state = await this.getState();
 
@@ -391,18 +395,21 @@ export class ChessRoom extends RoomCore {
   }
 
   async onTimer(t) {
-    if (t.kind === "bot") return this.runBotMove();
-    if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+    await this.runExclusive(() => {
+      if (t.kind === "bot") return this.runBotMove();
+      if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+    });
   }
 
-  // 电脑替对手同意重开：到点重新确认邀请还在
+  // 电脑替对手同意重开：到点重新确认邀请还在且发起者仍在座
   async autoAgreeRematch(p) {
     if (!p) return;
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== p.player) return;
+    if (p.pid && !this.isSeatOwner(st, p.player, p.pid)) return;
     if (!(await this.applyRestart(st))) return;
     const botSeat = firstBotSeat(st, p.player);
-    if (botSeat) botRematchLine(this, st, botSeat);
+    if (botSeat && st.phase === PHASE.PLAYING) botRematchLine(this, st, botSeat);
   }
 
   // ===== 重开：需双方同意 =====
@@ -443,10 +450,12 @@ export class ChessRoom extends RoomCore {
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
     await this.broadcastState();
-    this.broadcast({ type: "started" });
-    this.broadcast({ type: "system", text: "新的一局开始了" });
-    botGreeting(this, state);
-    this.kickBotIfTurn(state);
+    if (state.phase === PHASE.PLAYING) {
+      this.broadcast({ type: "started" });
+      this.broadcast({ type: "system", text: "新的一局开始了" });
+      botGreeting(this, state);
+      this.kickBotIfTurn(state);
+    }
     return true;
   }
 
@@ -527,16 +536,6 @@ export class ChessRoom extends RoomCore {
       }
       this.emitGameEvent(state, "win", winner, { winner, reason, moveCount: state.moves.length });
     }
-    // T2 周赛：胜场只在服务端权威结算点记分（独立表，不碰主积分与排行榜）
-    if (winner === 1 || winner === 2) this.noteSeasonScore(state, "wins", winner);
-    // T1 结算点判定：只写独立表，不改判定、不碰主积分与排行榜
-    const deficit = this.achStat(state).deficit;
-    this.judgeSettle(state, [1, 2].map((n) => ({
-      seat: n,
-      won: winner === n,
-      quickMs: state.lastStepSeat === n ? state.lastStepMs : -1,
-      deficit: deficit[String(n)] || 0
-    })));
     const db = this.env.DB;
     if (!db) return;
     const seats = state.seats;
@@ -714,6 +713,15 @@ export class ChessRoom extends RoomCore {
       return;
     }
     this.broadcast({ type: "leaderboardUpdated" });
+    // T2 周赛 / T1 成就：在 db.batch 落库之后执行，避免查询竞态漏算本局
+    if (winner === 1 || winner === 2) this.noteSeasonScore(state, "wins", winner);
+    const deficit = this.achStat(state).deficit;
+    this.judgeSettle(state, [1, 2].map((n) => ({
+      seat: n,
+      won: winner === n,
+      quickMs: state.lastStepSeat === n ? state.lastStepMs : -1,
+      deficit: deficit[String(n)] || 0
+    })));
   }
 
   // ===== 玩家列表：对局双方 + 观战者（带 UID，前端可点开主页）=====

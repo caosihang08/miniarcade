@@ -582,11 +582,20 @@ function buildTetrisStates(replay) {
   const bags = replay.bags || {};
   const ops = replay.ops || {};
   tetrisOps = { 1: ops["1"] || [], 2: ops["2"] || [] };
+  // O(N) 一次全量重演并取出每一步快照，避免每步从头重演 O(N^2)
+  const r1 = tetrisRules.replayBoard(bags["1"] || [], tetrisOps[1], { trace: true });
+  const r2 = tetrisRules.replayBoard(bags["2"] || [], tetrisOps[2], { trace: true });
+  const snapAt = (res, k) => {
+    const tr = Array.isArray(res.trace) ? res.trace : [];
+    if (k === 0) return tr.length ? tr[0].before : res;
+    if (k <= tr.length) return tr[k - 1].after;
+    return res;
+  };
   const maxOps = Math.max(tetrisOps[1].length, tetrisOps[2].length, 0);
   const states = [];
   for (let k = 0; k <= maxOps; k++) {
-    const s1 = tetrisRules.replayBoard(bags["1"] || [], tetrisOps[1], { maxOps: k });
-    const s2 = tetrisRules.replayBoard(bags["2"] || [], tetrisOps[2], { maxOps: k });
+    const s1 = snapAt(r1, k);
+    const s2 = snapAt(r2, k);
     states.push({
       boards: { 1: s1.board, 2: s2.board },
       cur: { 1: s1.cur, 2: s2.cur },
@@ -665,12 +674,15 @@ function renderTetris() {
   drawTetrisBoard(el("tetrisBoard2"), st.boards[2], st.cur[2]);
   el("tetrisStat1").textContent = `消行 ${st.lines[1]} · 待落垃圾 ${st.pending[1]}`;
   el("tetrisStat2").textContent = `消行 ${st.lines[2]} · 待落垃圾 ${st.pending[2]}`;
+  const meta = el("tetrisMeta");
+  if (meta) meta.textContent = `第 ${step} / ${states.length - 1} 步 · ${tetrisAction(step)}`;
 }
 
 // ===== 斗地主：按落库的发牌 + 出牌序列逐步重演（同一个规则引擎；复盘时三家手牌全部可见）=====
 let doudizhuRules = null;
 let doudizhuPlays = [];
 let doudizhuNames = {};
+let doudizhuLandlord = 0;
 
 function buildDoudizhuStates(replay) {
   doudizhuRules = window.__ddzRules;
@@ -767,6 +779,7 @@ function renderStep() {
     : gameType === "drawguess" ? drawAction(step)
     : gameType === "tetris" ? tetrisAction(step)
     : gameType === "doudizhu" ? doudizhuAction(step)
+    : gameType === "snake" ? "结算面板"
     : (step === 0 ? "开局" : `第 ${step} 手`);
   if (gameType === "uno") renderUno();
   else if (gameType === "ludo") renderLudo();
@@ -775,6 +788,7 @@ function renderStep() {
   else if (gameType === "drawguess") renderDraw();
   else if (gameType === "tetris") renderTetris();
   else if (gameType === "doudizhu") renderDoudizhu();
+  else if (gameType === "snake") return;
   else renderGomoku();
   if (oddsCurve) oddsCurve.setStep(step);
   if (reviewPanel) reviewPanel.setStep(step);
@@ -787,7 +801,7 @@ function setStep(next) {
 
 function playEventSound(i) {
   if (!window.MiniArcadeSound) return;
-  if (gameType === "drawguess") return;   // 回合回放只重演笔画，不出声
+  if (gameType === "drawguess" || gameType === "snake") return;   // 回合回放 / 结算面板不出声
   if (gameType === "gomoku") { MiniArcadeSound.stone(i % 2 === 1 ? 1 : 2); return; }
   if (gameType === "chess") {
     // 象棋红先：奇数手是红方（1）、偶数手是黑方（2）
@@ -975,7 +989,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.ops || !replay.bags) { showError("这局没有可回放的操作流"); return; }
     try {
-      tetrisRules = await import("/tetris-core.js?v=20261207d");
+      tetrisRules = await import("/tetris-core.js?v=20261210d");
     } catch (e) {
       showError("规则引擎加载失败，无法回放俄罗斯方块");
       return;
@@ -1011,16 +1025,29 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.hands || !Array.isArray(replay.plays)) { showError("这局没有可回放的发牌与出牌记录"); return; }
     try {
-      window.__ddzRules = await import("/doudizhu-core.js?v=20261207d");
+      window.__ddzRules = await import("/doudizhu-core.js?v=20261210d");
     } catch (e) {
       showError("规则引擎加载失败，无法回放斗地主");
       return;
     }
-    doudizhuNames = {
-      1: data.black_name || "1 号位",
-      2: data.white_name || "2 号位",
-      3: "3 号位"
+    const sc = Array.isArray(data.scoreboard) ? data.scoreboard : [];
+    const nameFor = (s, fallback) => {
+      const row = sc.find((r) => Number(r.seat) === s);
+      return (row && row.name) || fallback;
     };
+    doudizhuNames = {
+      1: nameFor(1, data.black_name || "1 号位"),
+      2: nameFor(2, data.white_name || "2 号位"),
+      3: nameFor(3, "3 号位")
+    };
+    doudizhuLandlord = Number(replay.result && replay.result.landlord) || 0;
+    for (const seat of [1, 2, 3]) {
+      const rem = el("ddzRemain" + seat);
+      const label = rem && rem.parentElement;
+      if (label && label.firstChild && label.firstChild.nodeType === 3) {
+        label.firstChild.nodeValue = `${doudizhuNames[seat]}${seat === doudizhuLandlord ? "（地主）" : ""} `;
+      }
+    }
     states = buildDoudizhuStates(replay);
     el("ddzReplay").classList.remove("hidden");
     el("replaySub").textContent = `斗地主 · ${data.black_name || "1 号位"} 等三人 · ${fmtTime(data.played_at)}`;
@@ -1032,9 +1059,9 @@ async function boot() {
     el("replaySub").textContent = `五子棋 · ${data.black_name || "黑方"} 对 ${data.white_name || "白方"} · ${fmtTime(data.played_at)}`;
   }
 
-  el("replayTimeline").classList.remove("hidden");
-  // 你画我猜不做胜率曲线，也不做 AI 评价（回合回放只重演笔画事件流）
-  if (gameType !== "drawguess") {
+  if (gameType !== "snake") el("replayTimeline").classList.remove("hidden");
+  // 你画我猜与贪吃蛇不做胜率曲线，也不做 AI 评价
+  if (gameType !== "drawguess" && gameType !== "snake") {
     // T6：按 game_id 拉服务端胜率曲线；拉不到（老对局 / 无权限）就整块隐藏，不报错
     try {
       const res = await fetch("/api/odds?game_id=" + encodeURIComponent(gameId), { cache: "no-store" });
@@ -1050,14 +1077,17 @@ async function boot() {
       }
     } catch (e) { /* 曲线只是辅助信息，拉不到不影响回放 */ }
   }
-  bindTimeline();
-  setStep(states.length - 1); // 默认停在终局，像看录像一样可以往回拖
+  if (gameType !== "snake") {
+    bindTimeline();
+    setStep(states.length - 1); // 默认停在终局，像看录像一样可以往回拖
+  }
   // T3：复盘报告放在最后拉（不 await，不阻塞回放）；拉不到就整块隐藏，不报错
   if (gameType !== "drawguess") loadReview();
 }
 
 // T3：按 game_id 拉一页复盘报告。面板只渲染一次，点关键手跳到那一步。
 async function loadReview() {
+  if (gameType === "snake") return;
   const host = el("reviewPanel");
   if (!host || !window.MiniArcadeReview) return;
   try {

@@ -233,10 +233,17 @@ export async function handleAuth(pathname, request, env) {
     const recoveryCode = makeRecoveryCode();
     const recoveryHash = await hashRecovery(normalizeCode(recoveryCode));
 
-    await env.DB.prepare(
-      `INSERT INTO users (user_id, username, display_name, password_hash, salt, recovery_hash, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).bind(userId, username, displayName, passwordHash, salt, recoveryHash, Date.now()).run();
+    try {
+      await env.DB.prepare(
+        `INSERT INTO users (user_id, username, display_name, password_hash, salt, recovery_hash, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).bind(userId, username, displayName, passwordHash, salt, recoveryHash, Date.now()).run();
+    } catch (e) {
+      if (/UNIQUE/i.test(String(e && e.message || e))) {
+        return json({ error: "该账号已被注册" }, 409);
+      }
+      throw e;
+    }
 
     // 注册时立即分配终身不变的 UID
     const uid = await allocateUid(env, userId);
@@ -319,13 +326,31 @@ export async function handleAuth(pathname, request, env) {
     const newPassword = String(body.newPassword || "");
 
     if (!validatePassword(newPassword)) return json({ error: "新密码需 8-64 位" }, 400);
+    const pwIssue = passwordIssue(newPassword);
+    if (pwIssue) return json({ error: pwIssue }, 400);
+    if (!username || !code) return json({ error: "请填写账号和恢复码" }, 400);
+
+    const ip = clientIp(request);
+    const blocked = await isLoginBlocked(env, ip, username);
+    if (blocked) {
+      const remainMin = Math.ceil((blocked.until - Date.now()) / 60000);
+      return json({ error: `尝试过于频繁，请 ${remainMin} 分钟后再试` }, 429);
+    }
+
     const row = await env.DB.prepare(
       "SELECT user_id, recovery_hash FROM users WHERE username = ?"
     ).bind(username).first();
-    if (!row) return json({ error: "账号不存在" }, 404);
+    if (!row) {
+      await recordLoginFail(env, ip, username);
+      return json({ error: "账号或恢复码不正确" }, 401);
+    }
 
     const codeHash = await hashRecovery(code);
-    if (!safeEqual(codeHash, row.recovery_hash)) return json({ error: "恢复码不正确" }, 401);
+    if (!safeEqual(codeHash, row.recovery_hash)) {
+      await recordLoginFail(env, ip, username);
+      return json({ error: "账号或恢复码不正确" }, 401);
+    }
+    await clearLoginFails(env, ip, username);
 
     const salt = randomHex(16);
     const passwordHash = await hashPassword(newPassword, salt);

@@ -200,7 +200,9 @@ function getSessionToken(request) {
   const raw = request.headers.get("Cookie") || "";
   for (const part of raw.split(";")) {
     const [k, ...rest] = part.trim().split("=");
-    if (k === COOKIE_NAME) return decodeURIComponent(rest.join("="));
+    if (k === COOKIE_NAME) {
+      try { return decodeURIComponent(rest.join("=")); } catch (e) { return null; }
+    }
   }
   return null;
 }

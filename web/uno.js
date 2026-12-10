@@ -179,6 +179,7 @@ async function requireLogin() {
 
 // ===== 连接 =====
 function connect(roomId, mode) {
+  if (connect._joinedRoom !== roomId) connect._joinedRoom = "";
   currentRoom = roomId;
   manualLeave = false;
   wasKicked = false;
@@ -186,11 +187,12 @@ function connect(roomId, mode) {
   if (ws) { try { ws.close(); } catch (e) { /* 已关 */ } }
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  ws = new WebSocket(`${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`);
-  let openedOnce = false;
+  const sock = new WebSocket(`${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`);
+  ws = sock;
 
-  ws.onopen = () => {
-    openedOnce = true;
+  sock.onopen = () => {
+    if (sock !== ws) return;
+    connect._joinedRoom = roomId;
     reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
@@ -201,14 +203,16 @@ function connect(roomId, mode) {
       setTimeout(() => MiniArcadeGuide.hintOnce("uno", "match", "出牌要跟当前颜色，或跟当前牌的数字/功能；万能牌可以改颜色。"), 2800);
     }
   };
-  ws.onmessage = (event) => {
+  sock.onmessage = (event) => {
+    if (sock !== ws) return;
     let data;
     try { data = JSON.parse(event.data); } catch (e) { return; }
     handleMessage(data);
   };
-  ws.onclose = () => {
+  sock.onclose = () => {
+    if (sock !== ws) return;
     if (manualLeave || wasKicked || pendingLeave) return;
-    if (!openedOnce) {
+    if (connect._joinedRoom !== roomId) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "进入房间失败：房间可能已被回收（空房间约 1 分钟后释放），请重新建房或让房主重发邀请链接";
@@ -218,7 +222,8 @@ function connect(roomId, mode) {
     statusEl.textContent = "连接断开，正在重连…";
     scheduleReconnect();
   };
-  ws.onerror = () => {
+  sock.onerror = () => {
+    if (sock !== ws) return;
     if (!gameRoom.classList.contains("hidden")) return;
     lobbyMsg.textContent = "连接失败，请重试";
   };
@@ -295,6 +300,8 @@ function handleMessage(data) {
       scorePanel.classList.add("hidden");
       if (rematchHint) rematchHint.textContent = "";
       if (rematchBtn) rematchBtn.disabled = false;
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       // 服务端保证 started 在"新一局的 state"之后到达，这里无条件清空并写开局
       if (feed) {
         feed.clear();
@@ -330,6 +337,8 @@ function handleMessage(data) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "已离开房间";
+      if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       closePeek();
       break;
     case "played": {
@@ -883,7 +892,7 @@ async function joinRoom(room) {
     const data = await res.json();
     if (!data.exists) { lobbyMsg.textContent = "房间不存在，请检查房间号"; return; }
     if (data.game && data.game !== "uno") {
-      lobbyMsg.textContent = "这是五子棋的房间号，UNO 请使用自己的房间";
+      lobbyMsg.textContent = "这个房间号不是 UNO 房间";
       return;
     }
     lobbyMsg.textContent = "";

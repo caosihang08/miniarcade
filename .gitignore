@@ -15,3 +15,6 @@ _lb_*.mjs
 .DS_Store
 Thumbs.db
 backups/
+
+# 本地外部模型缓存目录
+MinerU-Models/

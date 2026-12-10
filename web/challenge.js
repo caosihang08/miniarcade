@@ -146,13 +146,17 @@
       chessApi = MiniArcadeChessBoard.mount(chessEl);
       chessApi.onCellClick = onChessCell;
     }
+    const Chess = window.MiniArcadeChess;
+    const board = c.board || [];
+    const turnSide = Chess ? (c.turn === 1 ? Chess.RED : Chess.BLACK) : "";
+    const inCheck = (Chess && c.status === "active" && turnSide && Chess.inCheck(board, turnSide)) ? turnSide : "";
     chessApi.render({
-      board: c.board || [],
+      board,
       flipped: c.me.seat === 2,          // 执黑时翻转：自己始终在下方
       lastMove: c.last_move && c.last_move.from ? { from: c.last_move.from, to: c.last_move.to } : null,
       selected,
       targets,
-      inCheck: ""
+      inCheck
     });
   }
 

@@ -272,6 +272,12 @@ export default async function run() {
       beat.length > 0 && beat.every((p) => canBeat(analyze(mk([9, 9])), p.info)), `n=${beat.length}`);
     const none = legalPlays(mk([3]), analyze(mk([15])));
     check("候选枚举：打不过就返回空（此时只能不出）", none.length === 0, `n=${none.length}`);
+    const triHand = mk([7, 7, 7, 3, 9]);
+    const triPlays = allPlays(triHand);
+    check("候选枚举：三带一能正常生成并能压过更小的三带一",
+      triPlays.some((p) => p.info.type === TYPE.TRIPLE_ONE && p.info.rank === 7)
+      && legalPlays(triHand, analyze(mk([5, 5, 5, 4]))).some((p) => p.info.type === TYPE.TRIPLE_ONE),
+      JSON.stringify(triPlays.map((p) => p.info.type)));
 
     check("AI 叫分：好牌叫高分、烂牌不叫",
       suggestBid(mk([16, 17, 15, 15, 15, 15, 14, 14, 13, 13, 12, 12, 11, 11, 10, 10, 9])) === 3
@@ -309,6 +315,14 @@ export default async function run() {
         return !!pick && pick.length === 2;
       })(), "");
     check("AI：打不过就不出", choosePlay(mk([3]), analyze(mk([15])), { level: "hard", mySeat: 1, isLandlord: true }) === null, "");
+    check("AI：hard 档记牌后在残局主动先出绝对顶牌", (() => {
+      // 四张 2 与大小王均已出完，手里有 A(14) + 3(3)，残局下 A 是绝对顶牌
+      const played = ["15S", "15H", "15C", "15D", "16JOKER", "17JOKER"];
+      const pick = choosePlay(mk([14, 3]), null, {
+        level: "hard", mySeat: 1, isLandlord: true, remain: { 1: 2, 2: 2, 3: 5 }, played
+      });
+      return !!pick && pick.length === 1 && pick[0].rank === 14;
+    })(), "");
     check("AI：超时兜底出最小单张", (() => {
       const pick = smallestSingle(mk([9, 3, 15]));
       return pick && pick.length === 1 && pick[0].rank === 3;

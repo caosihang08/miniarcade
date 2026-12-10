@@ -15,9 +15,9 @@ import { handleGameEvents } from "./game-events.js";
 import { handleAchievements } from "./achievements.js";
 import { handleOdds } from "./odds.js";
 import { handleReview } from "./review.js";
-import { handleSeasons } from "./seasons.js";
+import { handleSeasons, pruneSeasonDailyScores } from "./seasons.js";
 import {
-  handleChallenges, sweepExpiredChallenges, pruneFinishedChallenges,
+  handleChallenges, bindChallengeCtx, sweepExpiredChallenges, pruneFinishedChallenges,
   notifyChallenge, SWEEP_LIMIT
 } from "./challenges.js";
 import { pruneBotDailyGain } from "./rating.js";
@@ -60,12 +60,12 @@ function randomRoomId() {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     // CSRF 纵深防御：跨站来源的状态变更请求直接拒绝
     if (!checkPostOrigin(request)) {
       return new Response("请求来源不被允许", { status: 403 });
     }
-    const response = await handleRequest(request, env);
+    const response = await handleRequest(request, env, ctx);
     return withSecurityHeaders(response, request);
   },
 
@@ -100,18 +100,28 @@ async function sweepExpiredForCron(env) {
     if (settled.length >= SWEEP_LIMIT) {
       console.warn(`[challenges] cron 单批结算已达上限 ${SWEEP_LIMIT}，可能有积压`);
     }
-    // 保留期清理：已结束的挑战书 30 天、人机加分流水 90 天（均为有界删除）
+    // 保留期清理：已结束的挑战书 30 天、人机加分流水 90 天、周赛每日限额 90 天、登录失败限流 24 小时（均为有界删除）
     const prunedChallenges = await pruneFinishedChallenges(db, now);
     const prunedGains = await pruneBotDailyGain(db, now);
-    if (prunedChallenges || prunedGains) {
-      console.log(`[maintenance] 清理挑战书 ${prunedChallenges} 行、人机加分流水 ${prunedGains} 行`);
+    const prunedSeasonDaily = await pruneSeasonDailyScores(db, now);
+    let prunedLoginFails = 0;
+    try {
+      const res = await db.prepare(
+        `DELETE FROM login_fails WHERE rowid IN (
+           SELECT rowid FROM login_fails WHERE window_start < ? LIMIT 200
+         )`
+      ).bind(now - 24 * 60 * 60 * 1000).run();
+      prunedLoginFails = Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
+    } catch (e) { /* 忽略 */ }
+    if (prunedChallenges || prunedGains || prunedSeasonDaily || prunedLoginFails) {
+      console.log(`[maintenance] 清理挑战书 ${prunedChallenges} 行、人机加分 ${prunedGains} 行、周赛日限 ${prunedSeasonDaily} 行、登录限流 ${prunedLoginFails} 行`);
     }
   } catch (e) {
     console.error("[challenges] cron 超时扫描失败", (e && e.message) || e);
   }
 }
 
-async function handleRequest(request, env) {
+async function handleRequest(request, env, ctx) {
   const url = new URL(request.url);
   const pathname = url.pathname;
 
@@ -149,6 +159,7 @@ async function handleRequest(request, env) {
   if (seasonsResponse) return seasonsResponse;
 
   // T5 异步对弈 / 挑战书（发起 / 查看进度 / 走一步 / 认输；对局状态存 D1，WS 只做在线通知）
+  bindChallengeCtx(request, ctx);
   const challengesResponse = await handleChallenges(pathname, request, env);
   if (challengesResponse) return challengesResponse;
 
@@ -248,7 +259,7 @@ async function handleRequest(request, env) {
       `SELECT game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
               winner, reason, move_count, duration_ms, players_json, score_json, played_at
        FROM games
-       WHERE black_user_id = ? OR white_user_id = ? OR instr(players_json, ?) > 0
+       WHERE black_user_id = ? OR white_user_id = ? OR instr(players_json, '"' || ? || '"') > 0
        ORDER BY played_at DESC LIMIT ?`
     ).bind(user.userId, user.userId, user.userId, limit).all();
     return json(results || []);
@@ -258,7 +269,12 @@ async function handleRequest(request, env) {
   if (pathname.startsWith("/api/game/")) {
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
-    const gameId = decodeURIComponent(pathname.slice("/api/game/".length));
+    let gameId = "";
+    try {
+      gameId = decodeURIComponent(pathname.slice("/api/game/".length));
+    } catch (e) {
+      return json({ error: "对局编号格式无效" }, 400);
+    }
     const row = await env.DB.prepare("SELECT * FROM games WHERE game_id = ?").bind(gameId).first();
     if (!row) return json({ error: "对局不存在" }, 404);
     // UNO 是多人局，3 号位以后不在 black/white 两列里，用 players_json 判定当事人
@@ -296,6 +312,22 @@ async function handleRequest(request, env) {
     if (!user) {
       return new Response("请先登录", { status: 401 });
     }
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
+    if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+      return new Response("需要 WebSocket 升级请求", { status: 426, headers: { Upgrade: "websocket" } });
+    }
+    const origin = request.headers.get("Origin");
+    if (origin) {
+      try {
+        if (new URL(origin).origin !== url.origin) {
+          return new Response("请求来源不被允许", { status: 403 });
+        }
+      } catch (e) {
+        return new Response("请求来源不被允许", { status: 403 });
+      }
+    }
     const roomId = (url.searchParams.get("room") || "").trim();
     if (!/^\d{6}$/.test(roomId)) {
       return new Response("房间号格式无效", { status: 400 });
@@ -310,7 +342,9 @@ async function handleRequest(request, env) {
 
     // 把服务端确认的身份与房间号注入请求，GameRoom 从这里读取
     // uid / silent 已随会话查询一起取出，不再额外查一次 users
+    // 显式剥离内部通知头，防止外部请求伪造 DO 内部通知
     const headers = new Headers(request.headers);
+    headers.delete("X-Internal-Notify");
     headers.set("X-User-Id", user.userId);
     headers.set("X-User-Uid", user.uid || "");
     headers.set("X-Silent", user.silent ? "1" : "0");

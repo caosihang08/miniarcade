@@ -7,19 +7,33 @@
 //  - normal：取评分最优，偶尔（10%）选次优，间隔 250ms
 //  - hard  ：最优 + 预留井 + 有四消机会必打（攒 B2B），间隔 150ms
 import {
-  COLS, ROWS, SPAWN_Y, SHAPES, collide, lockPiece, clearLines, boardMetrics
+  COLS, ROWS, SPAWN_X, SPAWN_Y, SHAPES, collide, lockPiece, clearLines, boardMetrics
 } from "./tetris-rules.js";
 
 export const BOT_DELAY_MS = { easy: 400, normal: 250, hard: 150 };
 
-// 枚举当前块的所有可达落点（旋转 × 列），返回落底后的 { rot, x, y }
+// 枚举当前块的所有可达落点（旋转 × 列），从出生位横向扫描确保不穿过高堆叠，返回落底后的 { rot, x, y }
 export function listPlacements(board, type) {
   const out = [];
+  if (collide(board, type, 0, SPAWN_X, SPAWN_Y)) return out;
   const rots = type === "O" ? 1 : (type === "I" || type === "S" || type === "Z" ? 2 : 4);
   for (let rot = 0; rot < rots; rot++) {
-    // 同一形状的不同朝向可能落点完全一样（S/Z/I 只有两种不同朝向），这里仍按可达性逐个试
-    for (let x = -2; x < COLS; x++) {
-      if (collide(board, type, rot, x, SPAWN_Y)) continue;   // 从出生高度就撞：这一列到不了
+    // 先找出生高度下经 SRS 踢墙可达的起始列，再分别向左/向右连续滑行，避免跨过上方堆叠瞬移
+    let startX = null;
+    for (const dx of [0, -1, 1]) {
+      if (!collide(board, type, rot, SPAWN_X + dx, SPAWN_Y)) { startX = SPAWN_X + dx; break; }
+    }
+    if (startX === null) continue;
+    const reachable = [];
+    for (let x = startX; x >= -2; x--) {
+      if (collide(board, type, rot, x, SPAWN_Y)) break;
+      reachable.push(x);
+    }
+    for (let x = startX + 1; x < COLS; x++) {
+      if (collide(board, type, rot, x, SPAWN_Y)) break;
+      reachable.push(x);
+    }
+    for (const x of reachable) {
       let y = SPAWN_Y;
       while (y + 1 < ROWS && !collide(board, type, rot, x, y + 1)) y += 1;
       out.push({ rot, x, y });
@@ -69,12 +83,13 @@ export function choosePlacement(board, type, level = "normal", rand = Math.rando
   return scored[0];
 }
 
-// 电脑是否该用 Hold：hard 档在当前块明显更差时换块
-export function shouldHold(board, type, holdType, level = "normal", rand = Math.random) {
+// 电脑是否该用 Hold：hard 档在当前块明显更差时换块（首次 Hold 与队首 nextType 比较）
+export function shouldHold(board, type, holdType, level = "normal", rand = Math.random, nextType = null) {
   if (level !== "hard") return false;
-  if (!holdType) return false;      // 第一次 Hold 只是把当前块存起来，收益不确定：不做
+  const candidate = holdType || nextType;
+  if (!candidate || candidate === type) return false;
   const cur = choosePlacement(board, type, "hard", rand);
-  const alt = choosePlacement(board, holdType, "hard", rand);
+  const alt = choosePlacement(board, candidate, "hard", rand);
   if (!cur || !alt) return false;
   return alt.score > cur.score + 6;
 }

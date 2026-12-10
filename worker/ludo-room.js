@@ -81,10 +81,10 @@ export class LudoRoom extends RoomCore {
     return state.phase === PHASE.PLAYING || state.phase === PHASE.FINISHED;
   }
 
-  // 座位变动后重排阵营（开局后锁定）；进房时如果已有阵营就不重排
+  // 座位变动后重排阵营（只在等待开局时排，开局与终局都锁定）；进房时如果已有阵营就不重排
   afterSeatChange(state, info = {}) {
-    if (state.phase === PHASE.PLAYING) return;
-    if (info.kind === "connect" && info.player && state.factions[String(info.player)]) return;
+    if (state.phase !== PHASE.WAITING) return;
+    if (info.kind === "connect" && info.player && state.factions[String(info.player)] !== undefined) return;
     this.assignFactions(state);
   }
 
@@ -115,6 +115,10 @@ export class LudoRoom extends RoomCore {
     try { data = JSON.parse(message); } catch (e) { return; }
     const a = ws.deserializeAttachment();
     if (!a) return;
+    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+  }
+
+  async dispatchMessage(ws, a, data) {
     const state = await this.getState();
     const expired = await this.settleExpiredSeats(state);
     if (expired.removed && await this.hostVacancy(state)) return;
@@ -234,6 +238,7 @@ export class LudoRoom extends RoomCore {
 
   async handleRematchDecline(ws, a, state) {
     if (a.player === 0) return;
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (!state.rematchBy || state.rematchBy === a.player) return;
     state.rematchBy = 0;
     await this.setState(state);
@@ -249,6 +254,7 @@ export class LudoRoom extends RoomCore {
   async handleRoll(ws, a, state) {
     if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
     if (a.player === 0 || a.player !== state.turn) return this.err(ws, "还没轮到你掷骰");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (state.dice) return this.err(ws, "请先走棋或过牌");
 
     const value = rollD6();
@@ -312,6 +318,7 @@ export class LudoRoom extends RoomCore {
   async handleMove(ws, a, state, data) {
     if (state.phase !== PHASE.PLAYING) return this.err(ws, "对局还没开始");
     if (a.player === 0 || a.player !== state.turn) return this.err(ws, "还没轮到你走棋");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (!state.dice) return this.err(ws, "请先掷骰");
     const idx = Number(data && data.piece);
     if (!this.legalMoves(state, a.player, state.dice).includes(idx)) {
@@ -402,6 +409,7 @@ export class LudoRoom extends RoomCore {
 
   async handlePass(ws, a, state) {
     if (state.phase !== PHASE.PLAYING || a.player !== state.turn) return this.err(ws, "还没轮到你");
+    if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (!state.needPass) return this.err(ws, "现在有棋可走，不能过牌");
     this.recordEvent(state, { t: "pass", seat: a.player, value: state.dice });
     state.dice = 0;
@@ -434,10 +442,13 @@ export class LudoRoom extends RoomCore {
 
   // ===== 终局与结算 =====
   async finishGame(state, winnerSeat) {
-    if (state.phase === PHASE.FINISHED) return;      // 幂等：并发消息不重复结算
+    if (state.phase === PHASE.FINISHED || this._settling) return;      // 幂等：并发消息不重复结算
+    this._settling = true;
+    try {
     state.phase = PHASE.FINISHED;
     state.winner = winnerSeat;
     state.finishedAt = Date.now();
+    await this.setState(state);
 
     const seats = this.seatedSeats(state);
     const score = (seat) => (state.pieces[String(seat)] || [])
@@ -525,6 +536,7 @@ export class LudoRoom extends RoomCore {
     state.scoreboard = order.map((seat, i) => ({
       seat,
       name: state.seats[String(seat)]?.name || "玩家",
+      uid: botFlags[i] ? "" : (state.seats[String(seat)]?.uid || ""),
       rank: i + 1,
       isBot: botFlags[i],
       rated: rated && !botFlags[i],
@@ -535,13 +547,20 @@ export class LudoRoom extends RoomCore {
       done: i === 0
     }));
 
-    this.recordEvent(state, { t: "win", seat: winnerSeat });
-    botFinishLine(this, state, winnerSeat);
-    await this.setState(state);
-    this.broadcast({ type: "finished", winner: winnerSeat, scoreboard: state.scoreboard });
-    this.broadcast({ type: "system", text: `${this.seatName(state, winnerSeat)} 全员进地道，本局结束` });
-    await this.recordResult(state, winnerSeat);
-    await this.broadcastState(state);
+    const fresh = await this.getState();
+    const target = fresh.phase === PHASE.FINISHED ? fresh : state;
+    target.ranks = order;
+    target.scoreboard = state.scoreboard;
+    this.recordEvent(target, { t: "win", seat: winnerSeat });
+    botFinishLine(this, target, winnerSeat);
+    await this.setState(target);
+    this.broadcast({ type: "finished", winner: winnerSeat, scoreboard: target.scoreboard });
+    this.broadcast({ type: "system", text: `${this.seatName(target, winnerSeat)} 全员进地道，本局结束` });
+    await this.recordResult(target, winnerSeat);
+    await this.broadcastState(target);
+    } finally {
+      this._settling = false;
+    }
   }
 
   async recordResult(state, winnerSeat) {
@@ -555,18 +574,6 @@ export class LudoRoom extends RoomCore {
   async settleResult(state, winnerSeat) {
     // T0 埋点：终局事件只在这里发（服务端权威结算点），不改任何判定
     this.emitGameEvent(state, "win", winnerSeat, { winner: winnerSeat, ranks: state.ranks || [] });
-    // T1 结算点判定：只写独立表，不改判定、不碰主积分与排行榜
-    // 飞行棋没有服务端逐手计时（quickMs = -1，不参与「读秒反杀」）；
-    // 「全程无伤」= 夺冠且本局从未成为吃子受害者（state.ach.victims）
-    const ach = this.achStat(state);
-    const victims = ach.victims || {};
-    this.judgeSettle(state, this.seatedSeats(state).map((n) => ({
-      seat: n,
-      won: n === winnerSeat,
-      quickMs: -1,
-      deficit: ach.deficit[String(n)] || 0,
-      extra: n === winnerSeat && !victims[String(n)] ? ["ludo_untouchable"] : []
-    })));
     const db = this.env.DB;
     if (!db) return;
     const seats = this.seatedSeats(state);
@@ -640,6 +647,16 @@ export class LudoRoom extends RoomCore {
     try { await db.batch(statements); }
     catch (e) { this.broadcast({ type: "leaderboardStale" }); return; }
     this.broadcast({ type: "leaderboardUpdated" });
+    // T1 成就：在 db.batch 落库之后执行
+    const ach = this.achStat(state);
+    const victims = ach.victims || {};
+    this.judgeSettle(state, this.seatedSeats(state).map((n) => ({
+      seat: n,
+      won: n === winnerSeat,
+      quickMs: -1,
+      deficit: ach.deficit[String(n)] || 0,
+      extra: n === winnerSeat && !victims[String(n)] ? ["ludo_untouchable"] : []
+    })));
   }
 
   // ===== 座位 / 房主 / 解散 / 回收：全部由 RoomCore 提供 =====
@@ -720,8 +737,10 @@ export class LudoRoom extends RoomCore {
   }
 
   async onTimer(t) {
-    if (t.kind === "bot") return this.runBotTurn();
-    if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+    await this.runExclusive(() => {
+      if (t.kind === "bot") return this.runBotTurn();
+      if (t.kind === "rematch") return this.autoAgreeRematch(t.payload);
+    });
   }
 
   // 电脑替对手同意重开：到点重新确认邀请还在、发起者还在座位上

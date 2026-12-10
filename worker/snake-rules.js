@@ -262,17 +262,17 @@ export function step(state, now = Date.now(), rnd) {
         foodAt.delete(`${x},${y}`);
         s.len += f.kind ? GOLD_LEN : 1;
         out.ate.push({ id: s.id, kind: f.kind });
-      } else {
+      } else if (s.body.length > s.len) {
         s.body.pop();
       }
     }
-    // 加速消耗：每 10 帧（1 秒）掉 1 节；长度掉到 ≤5 就自动停止加速（长度 ≤5 不能加速）
+    // 加速消耗：每 10 帧掉 1 节；长度掉到 ≤5 就自动停止加速（长度 ≤5 不能加速）
     if (s.boost && s.len > BOOST_MIN_LEN) {
       s.boostAcc = (s.boostAcc || 0) + 1;
       if (s.boostAcc >= 10) {
         s.boostAcc = 0;
-        s.body.pop();
         s.len = Math.max(1, s.len - BOOST_COST_PER_SEC);
+        while (s.body.length > s.len && s.body.length > 1) s.body.pop();
         if (s.len <= BOOST_MIN_LEN) s.boost = false;
       }
     }
@@ -378,7 +378,6 @@ export function buildBlocked(state) {
     if (!s || !s.alive) continue;
     for (let i = 0; i < s.body.length; i++) blocked.add(`${s.body[i][0]},${s.body[i][1]}`);
   }
-  for (const f of state.food) blocked.add(`${f.x},${f.y}`);   // 食物格不算障碍（要吃）
   return blocked;
 }
 
@@ -390,16 +389,15 @@ export function botDir(state, snake, level = "normal", sharedBlocked) {
   let bestDir = snake.dir;
   let bestScore = -Infinity;
   for (let d = 0; d < 4; d++) {
-    if (!canTurn(snake.dir, d)) continue;
+    if (d === opposite(snake.dir)) continue;
     const [dx, dy] = DIRS[d];
     let x = head[0] + dx;
     let y = head[1] + dy;
-    let ok = inBounds(x, y);
-    for (let i = 1; i < depth && ok; i++) {
-      if (blocked.has(`${x},${y}`)) ok = false;
+    let ok = true;
+    for (let i = 0; i < depth; i++) {
+      if (!inBounds(x, y) || blocked.has(`${x},${y}`)) { ok = false; break; }
       x += dx;
       y += dy;
-      if (!inBounds(x, y)) ok = false;
     }
     if (!ok) continue;
     // 离最近食物的曼哈顿距离（越近越好）

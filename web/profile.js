@@ -64,7 +64,6 @@ async function boot() {
   if (isSelf) {
     startTimer();
     loadRecent();
-    if (cooldown && !cooldown.allowed) startTimer();
   }
   loadBoard();
   loadAchievements();   // 异步加载徽章，不阻塞首屏
@@ -432,8 +431,8 @@ el("saveEditBtn").addEventListener("click", async () => {
     const data = await res.json();
 
     // 两个字段独立处理：一个失败另一个仍可能已保存
-    if (!res.ok && data.nameError && data.mottoError) {
-      el("editMsg").textContent = data.error || "保存失败";
+    if (!res.ok) {
+      el("editMsg").textContent = data.error || data.nameError || data.mottoError || "保存失败";
       el("editMsg").className = "auth-msg auth-msg-error";
       return;
     }
@@ -441,8 +440,13 @@ el("saveEditBtn").addEventListener("click", async () => {
     await refreshSelf();
     render();
 
-    if (data.nameError) {
-      el("editMsg").textContent = data.nameError + "（宣言已保存）";
+    if (data.nameError || data.mottoError) {
+      const parts = [];
+      if (data.nameError) parts.push(data.nameError);
+      if (data.mottoError) parts.push(data.mottoError);
+      const savedNote = (!data.nameError && data.nameChanged) ? "（昵称已保存）"
+        : (!data.mottoError && payload.motto !== undefined) ? "（宣言已保存）" : "";
+      el("editMsg").textContent = parts.join("；") + savedNote;
       el("editMsg").className = "auth-msg auth-msg-error";
       if (data.cooldown) {
         cooldown = data.cooldown;
@@ -571,7 +575,10 @@ function recentRow(g) {
   // 老北京飞行棋：多人局，胜负与名次以服务端结算表为准
   if (g.game === "ludo") {
     const rows = MiniArcadeScoreboard.parse(g.score_json);
-    const mine = MiniArcadeScoreboard.findMine(rows, viewer && viewer.uid);
+    const mySeat = g.black_user_id === (profile && profile.userId) ? 1
+      : g.white_user_id === (profile && profile.userId) ? 2 : 0;
+    const mine = MiniArcadeScoreboard.findMine(rows, (profile && profile.uid) || (viewer && viewer.uid))
+      || (mySeat ? rows.find((r) => Number(r.seat) === mySeat) : null);
     const total = rows.length || MiniArcadeScoreboard.parse(g.players_json).length;
     const won = !!mine && mine.rank === 1;
     badge.className = "recent-result " + (rows.length ? (won ? "win" : "lose") : "draw");
@@ -694,10 +701,10 @@ function recentRow(g) {
   if (g.game === "doudizhu") {
     const mySeat = g.black_user_id === (profile && profile.userId) ? 1
       : g.white_user_id === (profile && profile.userId) ? 2 : 0;
-    const landlord = Number(g.winner) || 0;
     let rows = [];
     try { rows = JSON.parse(g.score_json || "[]"); } catch (e) { rows = []; }
-    const mine = rows.find((r) => Number(r.seat) === mySeat) || null;
+    const mine = MiniArcadeScoreboard.findMine(rows, (profile && profile.uid) || (viewer && viewer.uid))
+      || (mySeat ? rows.find((r) => Number(r.seat) === mySeat) : null);
     const won = !!mine && !!mine.isWinner;
     const aborted = String(g.reason || "") === "abort";
     badge.className = "recent-result " + (aborted ? "draw" : (won ? "win" : "lose"));
@@ -752,6 +759,9 @@ function recentRow(g) {
   l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || "结束"}`;
   info.append(l1, l2);
 
+  const tag = document.createElement("span");
+  tag.className = "recent-tag";
+  tag.textContent = "五子棋";
   const btn = document.createElement("button");
   btn.className = "btn btn-ghost btn-small";
   btn.textContent = "回放";
@@ -759,7 +769,7 @@ function recentRow(g) {
     location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
   });
 
-  row.append(badge, info, btn);
+  row.append(badge, info, tag, btn);
   return row;
 }
 

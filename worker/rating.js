@@ -81,13 +81,20 @@ export function snakeDeltas({ ranks = [] } = {}) {
   const n = ranks.length;
   if (n < 2) return ranks.map(() => 0);
   const K = 12;
-  const out = ranks.map((r) => {
+  const raw = ranks.map((r) => {
     const rank = Math.max(1, Math.min(n, Number(r) || n));
     const pos = 1 - (2 * (rank - 1)) / (n - 1);   // 第 1 名 +1、末位 −1
-    return Math.round(K * pos);
+    return K * pos;
   });
-  const sum = out.reduce((a, b) => a + b, 0);
-  out[0] -= sum;   // 强制零和
+  // 并列名次时 raw 均值可能非 0：先去均值再取整并逐个 ±1 归零，避免把所有偏差扣到第 0 人头上
+  const mean = raw.reduce((a, b) => a + b, 0) / n;
+  const out = raw.map((v) => Math.round(v - mean));
+  let sum = out.reduce((a, b) => a + b, 0);
+  for (let i = 0; sum !== 0 && i < n; i++) {
+    const step = sum > 0 ? -1 : 1;
+    out[i] += step;
+    sum += step;
+  }
   return out;
 }
 

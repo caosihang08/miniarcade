@@ -172,6 +172,7 @@ async function requireLogin() {
 
 // ===== 连接 =====
 function connect(roomId, mode) {
+  if (connect._joinedRoom !== roomId) connect._joinedRoom = "";
   currentRoom = roomId;
   manualLeave = false;
   wasKicked = false;
@@ -179,11 +180,12 @@ function connect(roomId, mode) {
   if (ws) { try { ws.close(); } catch (e) { /* 已关 */ } }
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  ws = new WebSocket(`${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`);
-  let openedOnce = false;
+  const sock = new WebSocket(`${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`);
+  ws = sock;
 
-  ws.onopen = () => {
-    openedOnce = true;
+  sock.onopen = () => {
+    if (sock !== ws) return;
+    connect._joinedRoom = roomId;
     reconnectAttempts = 0;
     lobby.classList.add("hidden");
     gameRoom.classList.remove("hidden");
@@ -194,14 +196,16 @@ function connect(roomId, mode) {
       MiniArcadeGuide.maybeTour("drawRoom", { delay: 1000 });
     }
   };
-  ws.onmessage = (event) => {
+  sock.onmessage = (event) => {
+    if (sock !== ws) return;
     let data;
     try { data = JSON.parse(event.data); } catch (e) { return; }
     handleMessage(data);
   };
-  ws.onclose = () => {
+  sock.onclose = () => {
+    if (sock !== ws) return;
     if (manualLeave || wasKicked || pendingLeave) return;
-    if (!openedOnce) {
+    if (connect._joinedRoom !== roomId) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "进入房间失败：房间可能已被回收（空房间约 1 分钟后释放），请重新建房或让房主重发邀请链接";
@@ -211,7 +215,8 @@ function connect(roomId, mode) {
     statusEl.textContent = "连接断开，正在重连…";
     scheduleReconnect();
   };
-  ws.onerror = () => {
+  sock.onerror = () => {
+    if (sock !== ws) return;
     if (!gameRoom.classList.contains("hidden")) return;
     lobbyMsg.textContent = "连接失败，请重试";
   };
@@ -319,6 +324,7 @@ function handleMessage(data) {
       gameRoom.classList.add("hidden");
       lobby.classList.remove("hidden");
       lobbyMsg.textContent = "已离开房间";
+      if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       break;
     case "kicked":
       wasKicked = true;
