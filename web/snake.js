@@ -1658,7 +1658,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    S = await import("/snake-core.js?v=20261210d");
+    S = await import("/snake-core.js?v=20261210g");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

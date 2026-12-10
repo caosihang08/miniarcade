@@ -1064,7 +1064,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    D = await import("/doudizhu-core.js?v=20261210d");
+    D = await import("/doudizhu-core.js?v=20261210g");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

@@ -14,6 +14,7 @@ const MiniArcadePrefs = (() => {
   })();
 
   const DEFAULTS = {
+    theme: "dark",        // 界面主题：dark（深炭暗色）| light（暖纸浅色）
     sound: true,          // 游戏音效
     volume: 70,           // 音量 0-100（70 为基准）
     motion: prefersReduced ? "reduced" : "full", // full | reduced
@@ -31,6 +32,7 @@ const MiniArcadePrefs = (() => {
   };
 
   const OPTIONS = {
+    theme: ["dark", "light"],
     motion: ["full", "reduced"],
     guideAuto: ["first", "always", "off"]
   };
@@ -65,6 +67,7 @@ const MiniArcadePrefs = (() => {
 
   function apply() {
     const html = document.documentElement;
+    html.dataset.theme = state.theme;
     html.dataset.motion = state.motion;
     html.dataset.bubbles = state.chatBubble ? "1" : "0";
     html.dataset.uid = state.showUid ? "1" : "0";

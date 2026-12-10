@@ -3,269 +3,474 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MiniArcade — 小游戏合集</title>
-  <link rel="stylesheet" href="style.css?v=20261210d">
-  <script src="a11y.js?v=20261210d"></script>
-  <script src="prefs.js?v=20261210d"></script>
-  <script src="settings.js?v=20261210d"></script>
+  <title>MiniArcade — 实时棋牌与经典街机大厅</title>
+  <link rel="stylesheet" href="style.css?v=20261210g">
+  <script src="a11y.js?v=20261210g"></script>
+  <script src="prefs.js?v=20261210g"></script>
+  <script src="settings.js?v=20261210g"></script>
 </head>
 <body class="home">
-  <div class="app home-app">
-    <nav class="top-nav" data-nav="home" data-guide="site"></nav>
+  <nav class="top-nav" data-nav="home" data-guide="site"></nav>
 
+  <div class="app home-app">
     <header class="home-header">
-      <p class="home-eyebrow">PLAY IN SECONDS</p>
-      <h1 class="home-title">MiniArcade</h1>
-      <p class="home-tagline">一个打开就能玩的小游戏合集</p>
-      <p class="home-desc">选一个游戏，随时开一局。左上角菜单里有指引、设置与个人主页。</p>
-      <div class="account-bar" id="accountBar">
-        <span>检查登录状态…</span>
+      <div class="home-head-left">
+        <h1 class="home-title">MiniArcade</h1>
+        <p class="home-tagline">9 款实时棋牌与经典街机 · 打开即战</p>
+      </div>
+      <div class="home-head-right">
+        <div id="siteStats" class="site-stats"></div>
+        <div class="account-bar" id="accountBar">
+          <span>检查登录状态…</span>
+        </div>
       </div>
     </header>
 
     <div id="guideBannerMount"></div>
 
-    <!-- 本周赛事（T2 周赛制）：主题、剩余时间、我的名次；点开看周榜与往期周榜 -->
-    <section id="seasonSection" class="season-section hidden">
-      <div class="section-head">
-        <h2 class="section-title">本周赛事</h2>
-        <span id="seasonCountdown" class="season-countdown">—</span>
+    <!-- 首屏双栏：左「本周赛事 + 异步挑战书」，右「实时公开房间」 -->
+    <div class="home-stage">
+      <div class="stage-primary">
+        <!-- 本周赛事（T2 周赛制） -->
+        <section id="seasonSection" class="season-section hidden">
+          <div class="section-head">
+            <div class="section-head-title">
+              <span class="badge-live-dot" aria-hidden="true"></span>
+              <h2 class="section-title">本周赛事</h2>
+            </div>
+            <span id="seasonCountdown" class="season-countdown">—</span>
+          </div>
+          <div class="season-card">
+            <div class="season-main">
+              <p id="seasonTitle" class="season-title">加载中…</p>
+              <p id="seasonDesc" class="season-desc"></p>
+              <p id="seasonRule" class="season-rule"></p>
+              <p id="seasonMe" class="season-me"></p>
+            </div>
+            <div class="season-actions">
+              <a id="seasonGo" class="btn btn-small season-go" href="#">去参赛</a>
+              <button id="seasonToggle" class="btn btn-ghost btn-small" type="button"
+                      aria-expanded="false" aria-controls="seasonBoard">查看周榜</button>
+            </div>
+          </div>
+          <div id="seasonBoard" class="season-board hidden">
+            <div class="season-board-head">
+              <label for="seasonWeek" class="season-week-label">往期周榜</label>
+              <select id="seasonWeek" class="season-week"></select>
+              <button id="seasonBack" class="btn btn-ghost btn-small hidden" type="button">回到本周</button>
+            </div>
+            <ol id="seasonList" class="season-list"></ol>
+            <p id="seasonBoardHint" class="season-hint"></p>
+          </div>
+          <p class="season-note">独立周榜，每周一 00:00（北京时间）换周清零，往期保留可查。</p>
+        </section>
+
+        <!-- 挑战书（T5 异步对弈） -->
+        <section class="challenge-entry">
+          <div class="challenge-entry-info">
+            <div class="section-head">
+              <h2 class="section-title">异步挑战书</h2>
+              <span class="section-hint">五子棋 / 中国象棋 · 每步 72 小时</span>
+            </div>
+            <p class="challenge-entry-desc">对方不在线也能随时走一步，超时自动判负。</p>
+          </div>
+          <a class="btn btn-ghost btn-small challenge-entry-go" href="challenge.html">打开挑战书</a>
+        </section>
       </div>
-      <div class="season-card">
-        <div class="season-main">
-          <p id="seasonTitle" class="season-title">加载中…</p>
-          <p id="seasonDesc" class="season-desc"></p>
-          <p id="seasonRule" class="season-rule"></p>
-          <p id="seasonMe" class="season-me"></p>
+
+      <!-- 公开房间前置到首屏 -->
+      <section id="rooms" class="rooms-section">
+        <div class="section-head">
+          <div class="section-head-title">
+            <span class="badge-live-dot" aria-hidden="true"></span>
+            <h2 class="section-title">实时公开房</h2>
+          </div>
+          <span id="roomsHint" class="section-hint"></span>
         </div>
-        <div class="season-actions">
-          <a id="seasonGo" class="btn btn-small season-go" href="#">去参赛</a>
-          <button id="seasonToggle" class="btn btn-ghost btn-small" type="button"
-                  aria-expanded="false" aria-controls="seasonBoard">查看周榜</button>
+        <div id="roomList" class="room-list">
+          <p class="rooms-empty">加载中…</p>
         </div>
-      </div>
-      <div id="seasonBoard" class="season-board hidden">
-        <div class="season-board-head">
-          <label for="seasonWeek" class="season-week-label">往期周榜</label>
-          <select id="seasonWeek" class="season-week"></select>
-          <button id="seasonBack" class="btn btn-ghost btn-small hidden" type="button">回到本周</button>
-        </div>
-        <ol id="seasonList" class="season-list"></ol>
-        <p id="seasonBoardHint" class="season-hint"></p>
-      </div>
-      <p class="season-note">周榜与主积分、排行榜互相独立；每周一 00:00（北京时间）换周清零，往期榜单保留可查。</p>
-    </section>
-
-    <!-- 挑战书（T5 异步对弈）：发起一局，对方不在线也能在方便时走一步 -->
-    <section class="challenge-entry">
-      <div class="section-head">
-        <h2 class="section-title">挑战书</h2>
-        <span class="section-hint">异步对弈 · 五子棋 / 中国象棋</span>
-      </div>
-      <p class="challenge-entry-desc">给对方下一封挑战书：对方不在线也能在方便时走一步，每步 72 小时，超时自动判负。</p>
-      <a class="btn btn-small challenge-entry-go" href="challenge.html">打开挑战书</a>
-    </section>
-
-    <div class="game-grid">
-      <!-- 第一款：五子棋（可玩） -->
-      <a href="gomoku.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-gomoku">五</div>
-          <h2>五子棋</h2>
-          <p>经典对弈。落子成五，即可获胜。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag">单机</span>
-            <span class="tag">双人轮流</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第二款：联机五子棋 -->
-      <a href="multiplayer.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-multi">联</div>
-          <h2>联机五子棋</h2>
-          <p>创建房间，把房间号发给朋友，实时对弈。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag tag-purple">联机</span>
-            <span class="tag">实时对战</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第三款：联机 UNO -->
-      <a href="uno.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-uno">U</div>
-          <h2>联机 UNO</h2>
-          <p>2-12 人卡牌对局，同色同数字可出，先出完手牌者胜，按名次与表现综合计分。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag tag-purple">联机</span>
-            <span class="tag">2-12 人</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第三款：老北京飞行棋 -->
-      <a href="ludo.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-ludo">运</div>
-          <h2>老北京飞行棋</h2>
-          <p>2-4 人，清华北大人大北理四校大运同台；同色跳、重卡直达，全员进地道即胜。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag tag-purple">联机</span>
-            <span class="tag">2-4 人</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第四款：围棋（单机） -->
-      <a href="go.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-go">围</div>
-          <h2>围棋</h2>
-          <p>19 路标准盘，9 / 13 路可选；提子、劫争、让子与终局数子一应俱全。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag">单机</span>
-            <span class="tag">人机三档</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第五款：联机围棋 -->
-      <a href="go-online.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-go">弈</div>
-          <h2>联机围棋</h2>
-          <p>创建房间和朋友对弈；双方虚手即终局，自动数子判定胜负。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag tag-purple">联机</span>
-            <span class="tag">实时对战</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第六款：中国象棋（单机 / 人机） -->
-      <a href="chess-solo.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-chess">象</div>
-          <h2>中国象棋</h2>
-          <p>9×10 棋盘、七种棋子；将军、应将、将死、困毙与长将判负一应俱全。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag">单机</span>
-            <span class="tag">人机三档</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第七款：联机中国象棋 -->
-      <a href="chess.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-chess">帥</div>
-          <h2>联机中国象棋</h2>
-          <p>创建房间和朋友对弈；红先黑后，中文记谱、实时胜率与复盘都有。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag tag-purple">联机</span>
-            <span class="tag">实时对战</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第八款：你画我猜 -->
-      <a href="draw.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-draw">画</div>
-          <h2>你画我猜</h2>
-          <p>2-6 人轮流当画者：画板实时同步，猜对得分，答案只在服务端判定。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag tag-purple">联机</span>
-            <span class="tag">2-6 人</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第九款：俄罗斯方块对战 -->
-      <a href="tetris.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-tetris">块</div>
-          <h2>俄罗斯方块对战</h2>
-          <p>两人同屏：消行把垃圾送给对手，把对手顶出就赢；也能补电脑单机练习。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag tag-purple">联机</span>
-            <span class="tag">2 人</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第十一款：12 人贪吃蛇 -->
-      <a href="snake.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-snake">蛇</div>
-          <h2>12 人贪吃蛇</h2>
-          <p>12 条蛇同场竞技：吃到食物变长，把对手挤死，活到最后就赢；也能补电脑单机练习。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag tag-purple">联机</span>
-            <span class="tag">2-12 人</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
-
-      <!-- 第十款：斗地主 -->
-      <a href="doudizhu.html" class="game-card-link">
-        <article class="game-card">
-          <div class="card-icon card-icon-doudizhu">牌</div>
-          <h2>斗地主</h2>
-          <p>三人一桌：叫分最高者当地主，先出完牌的一方获胜；也能补电脑单机练习。</p>
-          <div class="card-tags">
-            <span class="tag tag-green">可玩</span>
-            <span class="tag tag-purple">联机</span>
-            <span class="tag">3 人</span>
-          </div>
-          <span class="card-cta">开始游戏 →</span>
-        </article>
-      </a>
+      </section>
     </div>
 
-    <!-- 公开房间：可直接进入，私密房间不会出现在这里 -->
-    <section class="rooms-section">
-      <div class="section-head">
-        <h2 class="section-title">公开房间</h2>
-        <span id="roomsHint" class="section-hint"></span>
+    <!-- 游戏库：9 款统一入口 + 分类筛选 + 实机微缩封面 -->
+    <section id="games" class="games-section">
+      <div class="games-head">
+        <h2 class="section-title">全部游戏</h2>
+        <div class="cat-tabs" id="catTabs" role="group" aria-label="游戏分类">
+          <button type="button" class="cat-tab active" data-cat="all">全部 <span>9</span></button>
+          <button type="button" class="cat-tab" data-cat="board">棋类 <span>3</span></button>
+          <button type="button" class="cat-tab" data-cat="party">牌类与派对 <span>4</span></button>
+          <button type="button" class="cat-tab" data-cat="arcade">街机竞技 <span>2</span></button>
+        </div>
       </div>
-      <div id="roomList" class="room-list">
-        <p class="rooms-empty">加载中…</p>
+
+      <div class="game-grid" id="gameGrid">
+        <!-- 1. 五子棋（联机 + 单机） -->
+        <article class="game-card" data-cat="board">
+          <a href="multiplayer.html" class="game-card-link game-cover-link" aria-label="进入联机五子棋">
+            <div class="game-cover card-icon-gomoku card-icon-multi">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#c99752"/>
+                <g stroke="#7a5625" stroke-width="1.2" opacity="0.55">
+                  <path d="M40 0v168M80 0v168M120 0v168M160 0v168M200 0v168M240 0v168M280 0v168"/>
+                  <path d="M0 24h320M0 64h320M0 104h320M0 144h320"/>
+                </g>
+                <circle cx="160" cy="104" r="3" fill="#6b4a1e"/>
+                <circle cx="80" cy="64" r="14" fill="#18181b"/><circle cx="75" cy="59" r="3.5" fill="#fff" opacity="0.18"/>
+                <circle cx="120" cy="64" r="14" fill="#f5f3ef" stroke="#b5aa99" stroke-width="1"/>
+                <circle cx="120" cy="104" r="14" fill="#18181b"/><circle cx="115" cy="99" r="3.5" fill="#fff" opacity="0.18"/>
+                <circle cx="160" cy="104" r="14" fill="#18181b"/><circle cx="155" cy="99" r="3.5" fill="#fff" opacity="0.18"/>
+                <circle cx="200" cy="104" r="14" fill="#18181b"/><circle cx="195" cy="99" r="3.5" fill="#fff" opacity="0.18"/>
+                <circle cx="240" cy="104" r="14" fill="#18181b" stroke="#e06d3b" stroke-width="2.5"/><circle cx="235" cy="99" r="3.5" fill="#fff" opacity="0.22"/>
+                <circle cx="160" cy="64" r="14" fill="#f5f3ef" stroke="#b5aa99" stroke-width="1"/>
+                <circle cx="200" cy="64" r="14" fill="#f5f3ef" stroke="#b5aa99" stroke-width="1"/>
+                <circle cx="240" cy="144" r="14" fill="#f5f3ef" stroke="#b5aa99" stroke-width="1"/>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>五子棋</h3>
+              <span class="game-meta">1v1 · 15×15</span>
+            </div>
+            <p>落子成五即胜，支持悔棋、复盘教练与三档人机。</p>
+            <div class="game-card-actions">
+              <a href="multiplayer.html" class="card-btn card-btn-primary game-card-link">联机对战</a>
+              <a href="gomoku.html" class="card-btn card-btn-sub">单机练习</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 2. 围棋（联机 + 单机） -->
+        <article class="game-card" data-cat="board">
+          <a href="go-online.html" class="game-card-link game-cover-link" aria-label="进入联机围棋">
+            <div class="game-cover card-icon-go">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#d3a664"/>
+                <g stroke="#59401c" stroke-width="1.15" opacity="0.55">
+                  <path d="M52 16v152M88 16v152M124 16v152M160 16v152M196 16v152M232 16v152M268 16v152"/>
+                  <path d="M52 16h252M52 52h252M52 88h252M52 124h252M52 160h252"/>
+                </g>
+                <circle cx="124" cy="88" r="3.2" fill="#473316"/>
+                <circle cx="232" cy="88" r="3.2" fill="#473316"/>
+                <circle cx="124" cy="52" r="13.5" fill="#17171a"/>
+                <circle cx="160" cy="52" r="13.5" fill="#f7f5f0" stroke="#c0b6a5"/>
+                <circle cx="160" cy="88" r="13.5" fill="#17171a"/>
+                <circle cx="196" cy="88" r="13.5" fill="#f7f5f0" stroke="#c0b6a5"/>
+                <circle cx="196" cy="52" r="13.5" fill="#17171a"/>
+                <circle cx="124" cy="124" r="13.5" fill="#f7f5f0" stroke="#c0b6a5"/>
+                <circle cx="160" cy="124" r="13.5" fill="#17171a" stroke="#e06d3b" stroke-width="2.2"/>
+                <circle cx="232" cy="124" r="13.5" fill="#f7f5f0" stroke="#c0b6a5"/>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>围棋</h3>
+              <span class="game-meta">9 / 13 / 19 路</span>
+            </div>
+            <p>提子、劫争、让子与终局自动数子，附棋谱复盘。</p>
+            <div class="game-card-actions">
+              <a href="go-online.html" class="card-btn card-btn-primary game-card-link">联机对弈</a>
+              <a href="go.html" class="card-btn card-btn-sub">单机练习</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 3. 中国象棋（联机 + 单机） -->
+        <article class="game-card" data-cat="board">
+          <a href="chess.html" class="game-card-link game-cover-link" aria-label="进入联机中国象棋">
+            <div class="game-cover card-icon-chess">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#c79557"/>
+                <rect x="28" y="64" width="264" height="40" fill="#d7ad74" opacity="0.72"/>
+                <g stroke="#6c4620" stroke-width="1.3" opacity="0.65">
+                  <rect x="28" y="14" width="264" height="140" fill="none"/>
+                  <path d="M28 64h264M28 104h264M94 14v50M160 14v50M226 14v50M94 104v50M160 104v50M226 104v50"/>
+                </g>
+                <text x="96" y="90" font-size="18" font-weight="700" fill="#5c3a19" opacity="0.65" font-family="serif">楚 河</text>
+                <text x="190" y="90" font-size="18" font-weight="700" fill="#5c3a19" opacity="0.65" font-family="serif">漢 界</text>
+                <g transform="translate(160 36)">
+                  <circle r="19" fill="#f3dfc0" stroke="#3c2817" stroke-width="2"/>
+                  <circle r="15.5" fill="none" stroke="#222" stroke-width="1"/>
+                  <text y="6" text-anchor="middle" font-size="18" font-weight="800" fill="#1f1f22" font-family="serif">將</text>
+                </g>
+                <g transform="translate(94 128)">
+                  <circle r="19" fill="#f3dfc0" stroke="#9e241d" stroke-width="2"/>
+                  <circle r="15.5" fill="none" stroke="#b92a22" stroke-width="1"/>
+                  <text y="6" text-anchor="middle" font-size="18" font-weight="800" fill="#b92a22" font-family="serif">炮</text>
+                </g>
+                <g transform="translate(160 132)">
+                  <circle r="19" fill="#f3dfc0" stroke="#9e241d" stroke-width="2"/>
+                  <circle r="15.5" fill="none" stroke="#b92a22" stroke-width="1"/>
+                  <text y="6" text-anchor="middle" font-size="18" font-weight="800" fill="#b92a22" font-family="serif">帥</text>
+                </g>
+                <g transform="translate(226 38)">
+                  <circle r="19" fill="#f3dfc0" stroke="#3c2817" stroke-width="2"/>
+                  <circle r="15.5" fill="none" stroke="#222" stroke-width="1"/>
+                  <text y="6" text-anchor="middle" font-size="18" font-weight="800" fill="#1f1f22" font-family="serif">車</text>
+                </g>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>中国象棋</h3>
+              <span class="game-meta">1v1 · 中文记谱</span>
+            </div>
+            <p>红先黑后，将军、困毙、长将判负与实时胜率曲线。</p>
+            <div class="game-card-actions">
+              <a href="chess.html" class="card-btn card-btn-primary game-card-link">联机对弈</a>
+              <a href="chess-solo.html" class="card-btn card-btn-sub">单机练习</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 4. 斗地主 -->
+        <article class="game-card" data-cat="party">
+          <a href="doudizhu.html" class="game-card-link game-cover-link" aria-label="进入斗地主">
+            <div class="game-cover card-icon-doudizhu">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#17382b"/>
+                <ellipse cx="160" cy="148" rx="150" ry="62" fill="#1f4d3b"/>
+                <g transform="translate(104 34) rotate(-12)">
+                  <rect width="62" height="92" rx="8" fill="#fbf9f4" stroke="#d5cfc3"/>
+                  <text x="10" y="24" font-size="17" font-weight="800" fill="#18181b">2</text>
+                  <text x="10" y="40" font-size="14" fill="#18181b">♠</text>
+                  <text x="31" y="64" text-anchor="middle" font-size="28" fill="#18181b">♠</text>
+                </g>
+                <g transform="translate(130 24)">
+                  <rect width="64" height="96" rx="8" fill="#fbf9f4" stroke="#e06d3b" stroke-width="2"/>
+                  <text x="10" y="24" font-size="14" font-weight="800" fill="#c92a2a">大</text>
+                  <text x="10" y="40" font-size="14" font-weight="800" fill="#c92a2a">王</text>
+                  <circle cx="38" cy="58" r="14" fill="#c92a2a" opacity="0.14"/>
+                  <text x="38" y="64" text-anchor="middle" font-size="18" font-weight="800" fill="#c92a2a">★</text>
+                </g>
+                <g transform="translate(168 34) rotate(11)">
+                  <rect width="62" height="92" rx="8" fill="#fbf9f4" stroke="#d5cfc3"/>
+                  <text x="10" y="24" font-size="17" font-weight="800" fill="#c92a2a">A</text>
+                  <text x="10" y="40" font-size="14" fill="#c92a2a">♥</text>
+                  <text x="31" y="64" text-anchor="middle" font-size="28" fill="#c92a2a">♥</text>
+                </g>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>斗地主</h3>
+              <span class="game-meta">3 人桌 · 可补电脑</span>
+            </div>
+            <p>叫分定地主，炸弹、春天与全手牌透明复盘。</p>
+            <div class="game-card-actions">
+              <a href="doudizhu.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 5. 老北京飞行棋 -->
+        <article class="game-card" data-cat="party">
+          <a href="ludo.html" class="game-card-link game-cover-link" aria-label="进入老北京飞行棋">
+            <div class="game-cover card-icon-ludo">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#2b2724"/>
+                <rect x="24" y="24" width="60" height="54" rx="8" fill="#6f3aa8"/>
+                <rect x="236" y="24" width="60" height="54" rx="8" fill="#b8322a"/>
+                <rect x="24" y="90" width="60" height="54" rx="8" fill="#2d7a4f"/>
+                <rect x="236" y="90" width="60" height="54" rx="8" fill="#285ea8"/>
+                <g fill="#e6dfd3" opacity="0.88">
+                  <rect x="96" y="72" width="22" height="24" rx="4"/>
+                  <rect x="122" y="72" width="22" height="24" rx="4"/>
+                  <rect x="176" y="72" width="22" height="24" rx="4"/>
+                  <rect x="202" y="72" width="22" height="24" rx="4"/>
+                  <rect x="148" y="24" width="24" height="20" rx="4"/>
+                  <rect x="148" y="124" width="24" height="20" rx="4"/>
+                </g>
+                <rect x="142" y="54" width="36" height="60" rx="7" fill="#a82c24" stroke="#e3b341" stroke-width="2"/>
+                <text x="160" y="89" text-anchor="middle" font-size="13" font-weight="800" fill="#fce8b2">地道</text>
+                <circle cx="54" cy="51" r="10" fill="#f5f3ef"/>
+                <circle cx="266" cy="51" r="10" fill="#fce8b2"/>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>老北京飞行棋</h3>
+              <span class="game-meta">2–4 人 · 可补电脑</span>
+            </div>
+            <p>清北人理四校大运同台，同色跳、重卡直达进地道。</p>
+            <div class="game-card-actions">
+              <a href="ludo.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 6. 联机 UNO -->
+        <article class="game-card" data-cat="party">
+          <a href="uno.html" class="game-card-link game-cover-link" aria-label="进入联机 UNO">
+            <div class="game-cover card-icon-uno">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#1e1c21"/>
+                <g transform="translate(88 34) rotate(-14)">
+                  <rect width="66" height="96" rx="10" fill="#2563eb" stroke="#fff" stroke-width="2.5"/>
+                  <ellipse cx="33" cy="48" rx="22" ry="34" transform="rotate(24 33 48)" fill="#fff" opacity="0.16"/>
+                  <text x="33" y="58" text-anchor="middle" font-size="30" font-weight="900" fill="#fff">7</text>
+                </g>
+                <g transform="translate(128 24)">
+                  <rect width="68" height="98" rx="10" fill="#18181b" stroke="#fff" stroke-width="2.5"/>
+                  <path d="M18 48a16 16 0 0 1 16-16v16z" fill="#dc2626"/>
+                  <path d="M34 32a16 16 0 0 1 16 16H34z" fill="#eab308"/>
+                  <path d="M34 48h16a16 16 0 0 1-16 16z" fill="#22c55e"/>
+                  <path d="M34 48v16a16 16 0 0 1-16-16z" fill="#2563eb"/>
+                  <text x="12" y="24" font-size="14" font-weight="900" fill="#fff">+4</text>
+                </g>
+                <g transform="translate(174 34) rotate(14)">
+                  <rect width="66" height="96" rx="10" fill="#d93829" stroke="#fff" stroke-width="2.5"/>
+                  <ellipse cx="33" cy="48" rx="22" ry="34" transform="rotate(24 33 48)" fill="#fff" opacity="0.16"/>
+                  <text x="33" y="58" text-anchor="middle" font-size="26" font-weight="900" fill="#fff">+2</text>
+                </g>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>联机 UNO</h3>
+              <span class="game-meta">2–12 人 · 可补电脑</span>
+            </div>
+            <p>同色同数接龙、喊 UNO 与抓漏，名次+表现零和计分。</p>
+            <div class="game-card-actions">
+              <a href="uno.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 7. 你画我猜 -->
+        <article class="game-card" data-cat="party">
+          <a href="draw.html" class="game-card-link game-cover-link" aria-label="进入你画我猜">
+            <div class="game-cover card-icon-draw">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#f4efe4"/>
+                <g stroke="#e0d8c8" stroke-width="1">
+                  <path d="M0 42h320M0 84h320M0 126h320"/>
+                </g>
+                <path d="M62 118c18-48 48-68 78-46 14 10 20 34 42 30 22-4 34-36 58-22" fill="none" stroke="#1f2328" stroke-width="4.5" stroke-linecap="round"/>
+                <circle cx="238" cy="46" r="18" fill="none" stroke="#e06d3b" stroke-width="4"/>
+                <path d="M238 18v8M238 66v8M210 46h8M258 46h8" stroke="#e06d3b" stroke-width="3.2" stroke-linecap="round"/>
+                <g transform="translate(26 134)">
+                  <circle cx="0" cy="0" r="7" fill="#18181b"/>
+                  <circle cx="22" cy="0" r="7" fill="#e06d3b"/>
+                  <circle cx="44" cy="0" r="7" fill="#2563eb"/>
+                  <circle cx="66" cy="0" r="7" fill="#22a06b"/>
+                </g>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>你画我猜</h3>
+              <span class="game-meta">2–6 人 · 回合回放</span>
+            </div>
+            <p>轮流作画实时同步笔画，先猜中拿高分，支持完整回放。</p>
+            <div class="game-card-actions">
+              <a href="draw.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 8. 俄罗斯方块对战 -->
+        <article class="game-card" data-cat="arcade">
+          <a href="tetris.html" class="game-card-link game-cover-link" aria-label="进入俄罗斯方块对战">
+            <div class="game-cover card-icon-tetris">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#14161c"/>
+                <g stroke="rgba(255,255,255,0.06)" stroke-width="1">
+                  <path d="M80 0v168M104 0v168M128 0v168M152 0v168M176 0v168M200 0v168M224 0v168M248 0v168"/>
+                  <path d="M80 24h168M80 48h168M80 72h168M80 96h168M80 120h168M80 144h168"/>
+                </g>
+                <g stroke="#14161c" stroke-width="2">
+                  <rect x="80" y="144" width="24" height="24" rx="3" fill="#6b7280"/>
+                  <rect x="104" y="144" width="24" height="24" rx="3" fill="#6b7280"/>
+                  <rect x="152" y="144" width="24" height="24" rx="3" fill="#6b7280"/>
+                  <rect x="176" y="144" width="24" height="24" rx="3" fill="#6b7280"/>
+                  <rect x="200" y="144" width="24" height="24" rx="3" fill="#6b7280"/>
+                  <rect x="224" y="144" width="24" height="24" rx="3" fill="#6b7280"/>
+                  <rect x="80" y="120" width="24" height="24" rx="3" fill="#fb923c"/>
+                  <rect x="104" y="120" width="24" height="24" rx="3" fill="#fb923c"/>
+                  <rect x="80" y="96" width="24" height="24" rx="3" fill="#fb923c"/>
+                  <rect x="176" y="120" width="24" height="24" rx="3" fill="#4ade80"/>
+                  <rect x="200" y="120" width="24" height="24" rx="3" fill="#4ade80"/>
+                  <rect x="200" y="96" width="24" height="24" rx="3" fill="#4ade80"/>
+                  <rect x="224" y="96" width="24" height="24" rx="3" fill="#4ade80"/>
+                  <rect x="128" y="24" width="24" height="24" rx="3" fill="#22d3ee"/>
+                  <rect x="128" y="48" width="24" height="24" rx="3" fill="#22d3ee"/>
+                  <rect x="128" y="72" width="24" height="24" rx="3" fill="#22d3ee"/>
+                  <rect x="128" y="96" width="24" height="24" rx="3" fill="#22d3ee"/>
+                  <rect x="176" y="48" width="24" height="24" rx="3" fill="#c084fc"/>
+                  <rect x="152" y="72" width="24" height="24" rx="3" fill="#c084fc"/>
+                  <rect x="176" y="72" width="24" height="24" rx="3" fill="#c084fc"/>
+                  <rect x="200" y="72" width="24" height="24" rx="3" fill="#c084fc"/>
+                </g>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>俄罗斯方块对战</h3>
+              <span class="game-meta">1v1 · 可补电脑</span>
+            </div>
+            <p>消行送垃圾，连击、B2B 与 T-Spin 压制对手至顶出。</p>
+            <div class="game-card-actions">
+              <a href="tetris.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 9. 12 人贪吃蛇 -->
+        <article class="game-card" data-cat="arcade">
+          <a href="snake.html" class="game-card-link game-cover-link" aria-label="进入 12 人贪吃蛇">
+            <div class="game-cover card-icon-snake">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#10151f"/>
+                <g stroke="rgba(255,255,255,0.04)" stroke-width="1">
+                  <path d="M64 0v168M128 0v168M192 0v168M256 0v168M0 42h320M0 84h320M0 126h320"/>
+                </g>
+                <path d="M36 126 C88 126 92 70 144 70 C180 70 190 98 220 98" fill="none" stroke="#ff5a3c" stroke-width="16" stroke-linecap="round"/>
+                <path d="M36 126 C88 126 92 70 144 70 C180 70 190 98 220 98" fill="none" stroke="#ffd0ae" stroke-width="4" stroke-linecap="round" opacity="0.65"/>
+                <circle cx="222" cy="94" r="2.6" fill="#fff"/><circle cx="222" cy="102" r="2.6" fill="#fff"/>
+                <path d="M286 38 C240 38 232 58 194 52" fill="none" stroke="#2fbf71" stroke-width="14" stroke-linecap="round"/>
+                <circle cx="192" cy="50" r="2.2" fill="#fff"/><circle cx="192" cy="56" r="2.2" fill="#fff"/>
+                <circle cx="264" cy="104" r="10" fill="#ffd12e" opacity="0.24"/>
+                <circle cx="264" cy="104" r="5.5" fill="#ffd12e"/>
+                <circle cx="110" cy="40" r="4" fill="#35b7f5"/>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>12 人贪吃蛇</h3>
+              <span class="game-meta">2–12 人 · 可补电脑</span>
+            </div>
+            <p>12 蛇同场加速围杀，抢食金果变长，活到最后获胜。</p>
+            <div class="game-card-actions">
+              <a href="snake.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
 
     <!-- 排行榜 -->
-    <section class="leaderboard-section">
-      <h2 class="section-title">玩家排行榜</h2>
+    <section id="leaderboardSection" class="leaderboard-section">
+      <div class="lb-head">
+        <div>
+          <h2 class="section-title">玩家排行榜</h2>
+          <p class="section-sub">按 Elo 积分排序（初始 1000）· 每项只显示前 20 名真人玩家</p>
+        </div>
+      </div>
       <div class="lb-tabs" role="tablist">
         <button class="lb-tab active" id="lbTab-gomoku" data-game="gomoku" role="tab" aria-selected="true" aria-controls="leaderboard">五子棋</button>
         <button class="lb-tab" id="lbTab-uno" data-game="uno" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">UNO</button>
-        <button class="lb-tab" id="lbTab-ludo" data-game="ludo" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">老北京飞行棋</button>
+        <button class="lb-tab" id="lbTab-ludo" data-game="ludo" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">飞行棋</button>
         <button class="lb-tab" id="lbTab-go" data-game="go" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">围棋</button>
         <button class="lb-tab" id="lbTab-chess" data-game="chess" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">中国象棋</button>
         <button class="lb-tab" id="lbTab-drawguess" data-game="drawguess" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">你画我猜</button>
@@ -273,24 +478,47 @@
         <button class="lb-tab" id="lbTab-doudizhu" data-game="doudizhu" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">斗地主</button>
         <button class="lb-tab" id="lbTab-snake" data-game="snake" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">贪吃蛇</button>
       </div>
-      <p class="section-sub">按积分排序（Elo，初始 1000）· 每项只显示前 20 名真人玩家</p>
-      <div id="siteStats" class="site-stats"></div>
       <div id="leaderboard" class="leaderboard" role="tabpanel" aria-labelledby="lbTab-gomoku" tabindex="0">
         <p class="lb-loading">加载中…</p>
       </div>
     </section>
 
     <footer class="home-footer">
-      <span>MiniArcade · 从零开始的项目</span>
+      <span>MiniArcade</span>
+      <div class="home-footer-links">
+        <a href="challenge.html">挑战书</a>
+        <a href="profile.html">个人主页</a>
+      </div>
     </footer>
   </div>
-  <script src="guide-data.js?v=20261210d"></script>
-  <script src="guide.js?v=20261210d"></script>
-  <script src="nav.js?v=20261210d"></script>
-  <script src="sound-synth.js?v=20261210d"></script>
-  <script src="sound-files.js?v=20261210d"></script>
-  <script src="sound.js?v=20261210d"></script>
-  <script src="seasons.js?v=20261210d"></script>
-  <script src="home.js?v=20261210d"></script>
+
+  <!-- 移动端底部直达栏 -->
+  <nav class="mobile-tabbar" aria-label="快捷导航">
+    <a class="m-tab is-active" href="#games">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>大厅</span>
+    </a>
+    <a class="m-tab" href="#rooms">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
+      <span>房间</span>
+    </a>
+    <a class="m-tab" href="#leaderboardSection">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-8"/></svg>
+      <span>榜单</span>
+    </a>
+    <a class="m-tab" href="profile.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="3.8"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/></svg>
+      <span>我的</span>
+    </a>
+  </nav>
+
+  <script src="guide-data.js?v=20261210g"></script>
+  <script src="guide.js?v=20261210g"></script>
+  <script src="nav.js?v=20261210g"></script>
+  <script src="sound-synth.js?v=20261210g"></script>
+  <script src="sound-files.js?v=20261210g"></script>
+  <script src="sound.js?v=20261210g"></script>
+  <script src="seasons.js?v=20261210g"></script>
+  <script src="home.js?v=20261210g"></script>
 </body>
 </html>

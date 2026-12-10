@@ -1,4 +1,4 @@
-// 全站统一顶部导航：左上角菜单 + 右侧图标入口
+// 全站统一顶部导航：左品牌与桌面直达栏 + 右图标控制区 + 移动抽屉菜单
 // 页面只需写 <nav class="top-nav" data-nav="home" data-guide="uno" data-back="index.html" data-back-label="返回游戏列表"></nav>
 const MiniArcadeNav = (() => {
   // 统一 24×24 线性图标（描边随文字颜色变化）
@@ -11,26 +11,37 @@ const MiniArcadeNav = (() => {
     back: '<path d="M19 12H5.5"/><path d="m11.5 18.5-6.5-6.5 6.5-6.5"/>',
     close: '<path d="M18 6 6 18M6 6l12 12"/>',
     sword: '<path d="M14.5 3.5 20 3l-.5 5.5-8.6 8.6-4-4z"/><path d="m4.8 15.2 4 4"/><path d="m3.5 20.5 2.4-2.4"/>',
-    cards: '<rect x="3.2" y="6.2" width="10.4" height="14" rx="2"/><path d="M6.8 3.4h9.4a2 2 0 0 1 2 2v10.4"/>'
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon: '<path d="M20.2 14.5A8.2 8.2 0 1 1 9.5 3.8a6.4 6.4 0 0 0 10.7 10.7z"/>',
+    brand: '<rect x="3" y="3" width="8" height="8" rx="2" fill="currentColor" stroke="none"/><rect x="13" y="3" width="8" height="8" rx="4" fill="var(--accent, #e06d3b)" stroke="none"/><rect x="3" y="13" width="8" height="8" rx="4" fill="currentColor" opacity="0.35" stroke="none"/><rect x="13" y="13" width="8" height="8" rx="2" fill="currentColor" stroke="none"/>'
   };
 
   const icon = (name) =>
-    `<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"`
+    `<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"`
     + ` stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 
-  // data-* 里的值虽然现在全是静态字面量，但拼进 innerHTML 前统一转义：
-  // 以后任何页面改成从 URL 参数填充都不会变成注入点（CSP 拦不住 innerHTML 注入的 HTML）
   const esc = (s) => String(s == null ? "" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
+  const currentTheme = () => (window.MiniArcadeSettings ? MiniArcadeSettings.get("theme") : "dark");
+
+  function syncThemeBtn(btn) {
+    if (!btn) return;
+    const isLight = currentTheme() === "light";
+    btn.innerHTML = icon(isLight ? "moon" : "sun");
+    const label = isLight ? "切换为深炭暗色" : "切换为暖纸浅色";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+  }
+
   function build(nav) {
     const guide = nav.dataset.guide || "site";
     const back = nav.dataset.back || "";
-    // auto：按来源判断回上一页，静态兜底回首页
     const backHref = back === "auto" ? "index.html" : back;
     const backLabel = nav.dataset.backLabel || "返回";
     const current = nav.dataset.nav || "";
+    const isChallenge = /\/challenge(\.html)?$/i.test(location.pathname);
     const hero = nav.querySelector(".nav-fallback");
     if (hero) hero.remove();
 
@@ -42,12 +53,19 @@ const MiniArcadeNav = (() => {
           ${icon("menu")}
         </button>
         <a class="nav-brand-link" href="index.html" aria-label="MiniArcade 首页">
-          <span class="nav-logo">M</span>
+          <span class="nav-logo" aria-hidden="true">${icon("brand")}</span>
           <span class="nav-brand-text">MiniArcade</span>
         </a>
+        <div class="nav-desktop-links" aria-label="主导航">
+          <a class="nav-link${current === "home" && !isChallenge ? " is-active" : ""}" href="index.html">大厅</a>
+          <a class="nav-link" href="index.html#rooms">公开房</a>
+          <a class="nav-link${isChallenge ? " is-active" : ""}" href="challenge.html">挑战书</a>
+          <a class="nav-link" href="index.html#leaderboardSection">排行榜</a>
+        </div>
       </div>
       <div class="nav-right">
         ${back ? `<a class="nav-icon-btn nav-back" href="${esc(backHref)}" title="${esc(backLabel)}" aria-label="${esc(backLabel)}">${icon("back")}</a>` : ""}
+        <button type="button" class="nav-icon-btn" data-nav-theme title="切换主题" aria-label="切换主题"></button>
         <a class="nav-icon-btn${current === "profile" ? " is-current" : ""}" href="profile.html"
           title="个人主页" aria-label="个人主页">${icon("user")}</a>
         <button type="button" class="nav-icon-btn" data-nav-guide title="新手指南"
@@ -57,25 +75,39 @@ const MiniArcadeNav = (() => {
       </div>
       <div class="nav-panel hidden" id="siteNavPanel" role="menu" aria-label="站点菜单">
         <p class="nav-panel-label">导航</p>
-        <a class="nav-panel-item${current === "home" ? " is-current" : ""}" role="menuitem" href="index.html">
+        <a class="nav-panel-item${current === "home" && !isChallenge ? " is-current" : ""}" role="menuitem" href="index.html">
           <span class="nav-item-icon">${icon("home")}</span>
-          <span class="nav-item-text"><b>游戏首页</b><small>全部游戏、公开房间与排行榜</small></span>
+          <span class="nav-item-text"><b>游戏大厅</b><small>全部游戏、实时公开房与排行榜</small></span>
+        </a>
+        <a class="nav-panel-item${isChallenge ? " is-current" : ""}" role="menuitem" href="challenge.html">
+          <span class="nav-item-icon">${icon("sword")}</span>
+          <span class="nav-item-text"><b>异步挑战书</b><small>离线也能对弈的五子棋与象棋</small></span>
         </a>
         <a class="nav-panel-item${current === "profile" ? " is-current" : ""}" role="menuitem" href="profile.html">
           <span class="nav-item-icon">${icon("user")}</span>
-          <span class="nav-item-text"><b>个人主页</b><small>资料、战绩、对局回放与留言板</small></span>
+          <span class="nav-item-text"><b>个人主页</b><small>战绩、成就徽章、回放与留言板</small></span>
         </a>
         <button type="button" class="nav-panel-item" role="menuitem" data-nav-guide>
           <span class="nav-item-icon">${icon("book")}</span>
-          <span class="nav-item-text"><b>新手指南</b><small>规则、牌型与常见超时</small></span>
+          <span class="nav-item-text"><b>玩法指南</b><small>规则速查、牌型与计时说明</small></span>
         </button>
         <button type="button" class="nav-panel-item" role="menuitem" data-nav-settings>
           <span class="nav-item-icon">${icon("gear")}</span>
-          <span class="nav-item-text"><b>设置</b><small>音效、动效、触屏确认与引导</small></span>
+          <span class="nav-item-text"><b>偏好设置</b><small>主题外观、音效、触屏确认与引导</small></span>
         </button>
-        <p class="nav-panel-foot">MiniArcade · 打开就能玩</p>
       </div>
     `;
+
+    const themeBtn = nav.querySelector("[data-nav-theme]");
+    syncThemeBtn(themeBtn);
+    if (themeBtn) {
+      themeBtn.addEventListener("click", () => {
+        const next = currentTheme() === "light" ? "dark" : "light";
+        if (window.MiniArcadeSettings) MiniArcadeSettings.set("theme", next);
+        else document.documentElement.dataset.theme = next;
+        syncThemeBtn(themeBtn);
+      });
+    }
 
     const toggle = nav.querySelector(".nav-menu-toggle");
     const panel = nav.querySelector(".nav-panel");
@@ -85,7 +117,6 @@ const MiniArcadeNav = (() => {
       nav.classList.add("menu-open");
       toggle.setAttribute("aria-expanded", "true");
       toggle.setAttribute("aria-label", "收起菜单");
-      // role="menu" 的键盘操作：打开后焦点进菜单，上下键移动，Tab 关闭
       if (window.MiniArcadeA11y) {
         releaseMenuKeys = MiniArcadeA11y.menuKeys(panel, () => closePanel(false));
         const first = MiniArcadeA11y.focusables(panel)[0];
@@ -108,26 +139,22 @@ const MiniArcadeNav = (() => {
     nav.querySelectorAll(".nav-panel-item").forEach((item) => {
       item.addEventListener("click", () => closePanel());
     });
-    // document 级监听必须可重复绑定：rebuild() 再跑一次时先解绑，否则监听会叠加
     if (nav._docClick) document.removeEventListener("click", nav._docClick);
     if (nav._docKey) document.removeEventListener("keydown", nav._docKey);
     nav._docClick = (e) => {
       if (!nav.contains(e.target)) closePanel();
     };
     nav._docKey = (e) => {
-      // 只在菜单开着时响应；关闭后把焦点还给菜单按钮
       if (e.key === "Escape" && !panel.classList.contains("hidden")) closePanel(true);
     };
     document.addEventListener("click", nav._docClick);
     document.addEventListener("keydown", nav._docKey);
 
-    // data-back="auto"：从站内其他页面进来时回上一页，直接打开则回首页
     const backLink = nav.querySelector(".nav-back");
     if (back && back === "auto" && backLink) {
       let ref = null;
       try { ref = document.referrer ? new URL(document.referrer) : null; } catch (e) { ref = null; }
       const same = !!ref && ref.origin === location.origin;
-      // auth 页会主动跳回，回退会形成死循环，排除掉
       const fromAuth = same && /\/auth(\.html)?$/.test(ref.pathname);
       if (same && !fromAuth) {
         backLink.addEventListener("click", (e) => {
@@ -137,7 +164,6 @@ const MiniArcadeNav = (() => {
       }
     }
 
-    // 指南 / 设置：直接调用共享模块，避免依赖 data 属性的绑定时机
     const openGuide = () => {
       closePanel();
       if (window.MiniArcadeGuide && MiniArcadeGuide.openManual) MiniArcadeGuide.openManual(guide);
@@ -152,6 +178,13 @@ const MiniArcadeNav = (() => {
 
   const nodes = document.querySelectorAll(".top-nav");
   nodes.forEach(build);
+
+  if (window.MiniArcadeSettings && typeof MiniArcadeSettings.subscribe === "function") {
+    MiniArcadeSettings.subscribe((key) => {
+      if (key !== "theme" && key !== "*") return;
+      document.querySelectorAll(".top-nav [data-nav-theme]").forEach(syncThemeBtn);
+    });
+  }
 
   return { rebuild: () => document.querySelectorAll(".top-nav").forEach(build) };
 })();

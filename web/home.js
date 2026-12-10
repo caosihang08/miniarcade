@@ -8,27 +8,29 @@ async function initAccount() {
     const res = await fetch("/api/me");
     const data = await res.json();
     if (data.user) {
-      accountBar.innerHTML = '<span class="acct-dot"></span><span>你好，<b id="acctName"></b></span><button id="logoutBtn" class="acct-btn">退出</button>';
+      const initial = [...String(data.user.displayName || "玩")][0] || "玩";
+      accountBar.innerHTML = '<a class="acct-user" href="profile.html"><span class="acct-avatar" id="acctAvatar"></span><b id="acctName"></b></a><button id="logoutBtn" class="acct-btn" type="button">退出</button>';
+      document.getElementById("acctAvatar").textContent = initial;
       document.getElementById("acctName").textContent = data.user.displayName;
       document.getElementById("logoutBtn").addEventListener("click", async () => {
         await fetch("/api/logout", { method: "POST" });
         location.reload();
       });
     } else {
-      accountBar.innerHTML = '<span class="acct-dot off"></span><span>未登录</span><a class="acct-btn" href="auth.html">登录 / 注册</a>';
+      accountBar.innerHTML = '<a class="acct-btn acct-btn-primary" href="auth.html">登录 / 注册</a>';
       // 联机版强制登录；单机版无需账号（胜场仍存本地）
       const ONLINE_PAGES = new Set([
         "multiplayer.html", "uno.html", "ludo.html", "go-online.html",
         "chess.html", "draw.html", "tetris.html", "doudizhu.html", "snake.html"
       ]);
-      document.querySelectorAll(".game-card-link").forEach(link => {
+      document.addEventListener("click", (e) => {
+        const link = e.target.closest(".game-card-link");
+        if (!link) return;
         const target = link.getAttribute("href") || "";
         const page = target.split("?")[0].replace(/^\//, "");
         if (!ONLINE_PAGES.has(page)) return;
-        link.addEventListener("click", (e) => {
-          e.preventDefault();
-          location.href = "auth.html?next=" + encodeURIComponent(target);
-        });
+        e.preventDefault();
+        location.href = "auth.html?next=" + encodeURIComponent(target);
       });
     }
   } catch (e) {
@@ -274,11 +276,19 @@ async function loadRooms() {
     const res = await fetch("/api/rooms", { cache: "no-store" });
     const list = await res.json();
     if (!Array.isArray(list) || list.length === 0) {
-      box.innerHTML = '<p class="rooms-empty">现在没有公开房间，创建一个等朋友来吧</p>';
-      if (hint) hint.textContent = "";
+      box.innerHTML = '<div class="rooms-empty-box">'
+        + '<p class="rooms-empty">暂无公开房间</p>'
+        + '<p class="rooms-empty-sub">选一款游戏建房，公开房会自动出现在这里</p>'
+        + '<div class="rooms-quick">'
+        + '<a class="rooms-quick-btn game-card-link" href="multiplayer.html">五子棋</a>'
+        + '<a class="rooms-quick-btn game-card-link" href="doudizhu.html">斗地主</a>'
+        + '<a class="rooms-quick-btn game-card-link" href="snake.html">贪吃蛇</a>'
+        + '<a class="rooms-quick-btn game-card-link" href="tetris.html">俄罗斯方块</a>'
+        + '</div></div>';
+      if (hint) hint.textContent = "0 房在线";
       return;
     }
-    if (hint) hint.textContent = `${list.length} 个公开房间`;
+    if (hint) hint.textContent = `${list.length} 个房间在线`;
     box.innerHTML = "";
     for (const r of list) box.appendChild(roomRow(r));
   } catch (e) {
@@ -333,10 +343,24 @@ function roomRow(r) {
 
   const cta = document.createElement("span");
   cta.className = "room-cta";
-  cta.textContent = r.phase === "playing" ? "观战 →" : "进入 →";
+  cta.textContent = r.phase === "playing" ? "观战" : "加入";
 
   row.append(game, main, cta);
   return row;
+}
+
+// ===== 首页游戏分类筛选 =====
+const catTabs = document.getElementById("catTabs");
+if (catTabs) {
+  catTabs.addEventListener("click", (e) => {
+    const btn = e.target.closest(".cat-tab");
+    if (!btn) return;
+    const cat = btn.dataset.cat || "all";
+    catTabs.querySelectorAll(".cat-tab").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll("#gameGrid .game-card").forEach((card) => {
+      card.classList.toggle("hidden", cat !== "all" && card.dataset.cat !== cat);
+    });
+  });
 }
 
 // 每 20 秒刷新一次房间列表，页面回到前台也刷新
