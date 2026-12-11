@@ -302,11 +302,16 @@ function handleMessage(data) {
         feed.push("info", "对局进行中，从这一刻开始记录战报");
       }
       const before = go;
+      const matchedOpt = optimisticGo
+        && optimisticGo.row === data.row
+        && optimisticGo.col === data.col
+        && optimisticGo.player === data.player;
+      optimisticGo = null;
       go = data.go;
       syncClock(data);
       pendingCell = null;
       undoRequestedBy = 0;
-      MiniArcadeSound.stone(data.player);
+      if (!matchedOpt) MiniArcadeSound.stone(data.player);
       const captured = data.captured || [];
       if (captured.length) {
         if (boardApi) boardApi.fadeCaptured(captured, 3 - data.player);
@@ -412,6 +417,13 @@ function handleMessage(data) {
       showNotice("战绩写入失败，排行榜可能未更新", "error");
       break;
     case "error":
+      if (optimisticGo) {
+        go = optimisticGo.backup;
+        optimisticGo = null;
+        updateStatus();
+        drawBoard();
+        updateControlsUI();
+      }
       showNotice(data.text, "error");
       break;
   }
@@ -419,6 +431,7 @@ function handleMessage(data) {
 
 // 应用服务器下发的完整状态快照
 function applySnapshot(data) {
+  optimisticGo = null;
   if (data.hostUid !== undefined) hostUid = data.hostUid || "";
   if (data.go) go = data.go;
   phase = data.phase || phase;
@@ -792,7 +805,32 @@ function drawBoard() {
   renderClocks();
 }
 
-// 落子：发给服务器（服务器权威判定）
+// 落子：本地用同源 go-core 做即时合法性校验 + 零延迟预览落子/提子，服务端权威确认（拒则回滚）
+let optimisticGo = null;
+function commitGoMove(row, col) {
+  if (Go && typeof Go.play === "function" && go && Array.isArray(go.board)) {
+    const clone = {
+      ...go,
+      board: go.board.slice(),
+      captures: { 1: (go.captures && go.captures[1]) || 0, 2: (go.captures && go.captures[2]) || 0 },
+      moves: (go.moves || []).slice()
+    };
+    const res = Go.play(clone, row, col);
+    if (!res.ok) {
+      showNotice(res.reason || "这里不能落子", "error");
+      return;
+    }
+    optimisticGo = { backup: go, row, col, player: myPlayer };
+    go = clone;
+    pendingCell = null;
+    MiniArcadeSound.stone(myPlayer);
+    updateStatus();
+    drawBoard();
+    updateControlsUI();
+  }
+  ws.send(JSON.stringify({ type: "move", row, col }));
+}
+
 function sendMove(row, col) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   if (phase !== "playing" || !go || go.over) return;
@@ -806,9 +844,7 @@ function sendMove(row, col) {
   const needConfirm = IS_COARSE_POINTER && (!window.MiniArcadeSettings || MiniArcadeSettings.tapConfirm());
   if (needConfirm) {
     if (pendingCell && pendingCell.row === row && pendingCell.col === col) {
-      pendingCell = null;
-      ws.send(JSON.stringify({ type: "move", row, col }));
-      drawBoard();
+      commitGoMove(row, col);
     } else {
       pendingCell = { row, col };
       statusEl.textContent = "再点一次确认落子";
@@ -816,7 +852,7 @@ function sendMove(row, col) {
     }
     return;
   }
-  ws.send(JSON.stringify({ type: "move", row, col }));
+  commitGoMove(row, col);
 }
 
 let noticeTimer = null;

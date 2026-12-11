@@ -285,12 +285,17 @@ function handleMessage(data) {
       MiniArcadeSound.undo();
       if (feed) feed.push("undo", "双方同意，撤回上一手");
       break;
-    case "move":
+    case "move": {
       if (phase !== "playing") feedSeeded = false;
       if (feed && !feedSeeded && phase === "playing" && Array.isArray(data.board)) {
         feedSeeded = true;
         feed.push("info", "对局进行中，从这一刻开始记录战报");
       }
+      const matchedOpt = optimisticMove
+        && optimisticMove.row === data.row
+        && optimisticMove.col === data.col
+        && optimisticMove.player === data.player;
+      optimisticMove = null;
       board = data.board;
       currentPlayer = data.currentPlayer;
       lastMove = { row: data.row, col: data.col };
@@ -301,11 +306,12 @@ function handleMessage(data) {
       pendingCell = null; // 落子已生效，清掉预览
       undoRequestedBy = 0; // 有人落子，悔棋请求作废
       syncClock(data);
-      MiniArcadeSound.stone(data.player);
+      if (!matchedOpt) MiniArcadeSound.stone(data.player);
       updateStatus();
       drawBoard();
       updateControlsUI();
       break;
+    }
     case "result":
       winner = data.winner;
       winLine = data.winLine || [];
@@ -392,6 +398,14 @@ function handleMessage(data) {
       showNotice("战绩写入失败，排行榜可能未更新", "error");
       break;
     case "error":
+      if (optimisticMove) {
+        if (board[optimisticMove.row]) board[optimisticMove.row][optimisticMove.col] = 0;
+        currentPlayer = optimisticMove.player;
+        lastMove = optimisticMove.prevLast;
+        optimisticMove = null;
+        updateStatus();
+        drawBoard();
+      }
       showNotice(data.text, "error");
       break;
   }
@@ -399,6 +413,7 @@ function handleMessage(data) {
 
 // 应用服务器下发的完整状态快照
 function applySnapshot(data) {
+  optimisticMove = null;
   if (data.hostUid !== undefined) hostUid = data.hostUid || "";
   board = data.board;
   phase = data.phase;
@@ -692,36 +707,66 @@ function updateControlsUI() {
   if (!resignArmed) resignBtn.textContent = "认输";
 }
 
-// 画棋盘
-function drawBoard() {
+// 画棋盘（复用 225 个格子 DOM 节点，不再每手销毁重建 225 个节点与监听）
+let optimisticMove = null;
+let boardCells = null;
+
+function ensureBoardCells() {
+  if (boardCells && boardCells.length === SIZE * SIZE && boardEl.childElementCount === SIZE * SIZE) {
+    return boardCells;
+  }
   boardEl.innerHTML = "";
-  let blackCount = 0, whiteCount = 0;
+  boardCells = new Array(SIZE * SIZE);
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
       const cell = document.createElement("div");
       cell.className = "cell";
-      if (lastMove && lastMove.row === r && lastMove.col === c) cell.classList.add("last-move");
-      // 触屏待确认：半透明预览
-      if (sameCell(pendingCell, { row: r, col: c })) {
-        cell.classList.add("pending");
-        const ghost = document.createElement("div");
-        ghost.className = "piece ghost " + (myPlayer === 1 ? "black" : "white");
-        cell.appendChild(ghost);
-      }
-      if (board[r][c] !== 0) {
-        if (board[r][c] === 1) blackCount++; else whiteCount++;
-        const piece = document.createElement("div");
-        piece.className = "piece " + (board[r][c] === 1 ? "black" : "white");
-        const idx = winLine.findIndex(([wr, wc]) => wr === r && wc === c);
-        if (idx >= 0) {
-          piece.classList.add("win");
-          // 五颗棋子依次点亮，形成"连线扫过"的效果
-          piece.style.animationDelay = (idx * 110) + "ms";
-        }
-        cell.appendChild(piece);
-      }
       cell.addEventListener("click", () => sendMove(r, c));
       boardEl.appendChild(cell);
+      boardCells[r * SIZE + c] = cell;
+    }
+  }
+  return boardCells;
+}
+
+function drawBoard() {
+  const cells = ensureBoardCells();
+  let blackCount = 0, whiteCount = 0;
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      const cell = cells[r * SIZE + c];
+      const isLast = !!(lastMove && lastMove.row === r && lastMove.col === c);
+      const isPending = sameCell(pendingCell, { row: r, col: c });
+      const val = board[r][c];
+      cell.classList.toggle("last-move", isLast);
+      cell.classList.toggle("pending", isPending);
+
+      let wantKey = "0";
+      let winIdx = -1;
+      if (val !== 0) {
+        if (val === 1) blackCount++; else whiteCount++;
+        winIdx = winLine.length ? winLine.findIndex(([wr, wc]) => wr === r && wc === c) : -1;
+        wantKey = `${val}:${winIdx}`;
+      } else if (isPending) {
+        wantKey = `g:${myPlayer}`;
+      }
+      if (cell.dataset.k !== wantKey) {
+        cell.dataset.k = wantKey;
+        cell.textContent = "";
+        if (val !== 0) {
+          const piece = document.createElement("div");
+          piece.className = "piece " + (val === 1 ? "black" : "white");
+          if (winIdx >= 0) {
+            piece.classList.add("win");
+            piece.style.animationDelay = (winIdx * 110) + "ms";
+          }
+          cell.appendChild(piece);
+        } else if (isPending) {
+          const ghost = document.createElement("div");
+          ghost.className = "piece ghost " + (myPlayer === 1 ? "black" : "white");
+          cell.appendChild(ghost);
+        }
+      }
     }
   }
   blackMovesEl.textContent = blackCount;
@@ -731,7 +776,19 @@ function drawBoard() {
   renderClocks();
 }
 
-// 落子：发给服务器（服务器权威判定）
+// 落子：本地零延迟乐观落子 + 服务端权威确认（若被拒则自动回滚）
+function commitMove(row, col) {
+  optimisticMove = { row, col, player: myPlayer, prevLast: lastMove };
+  board[row][col] = myPlayer;
+  lastMove = { row, col };
+  currentPlayer = myPlayer === 1 ? 2 : 1;
+  pendingCell = null;
+  MiniArcadeSound.stone(optimisticMove.player);
+  updateStatus();
+  drawBoard();
+  ws.send(JSON.stringify({ type: "move", row, col }));
+}
+
 function sendMove(row, col) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   if (phase !== "playing") return;
@@ -746,9 +803,7 @@ function sendMove(row, col) {
   const needConfirm = IS_COARSE_POINTER && (!window.MiniArcadeSettings || MiniArcadeSettings.tapConfirm());
   if (needConfirm) {
     if (sameCell(pendingCell, { row, col })) {
-      pendingCell = null;
-      ws.send(JSON.stringify({ type: "move", row, col }));
-      drawBoard();
+      commitMove(row, col);
     } else {
       pendingCell = { row, col };
       statusEl.textContent = "再点一次确认落子";
@@ -757,7 +812,7 @@ function sendMove(row, col) {
     return;
   }
 
-  ws.send(JSON.stringify({ type: "move", row, col }));
+  commitMove(row, col);
 }
 
 // 独立提示条：不覆盖状态栏

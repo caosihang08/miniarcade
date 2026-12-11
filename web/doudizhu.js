@@ -361,12 +361,21 @@ function handleMessage(data) {
       applyHint(data.cards || []);
       break;
     case "error":
+      if (optimisticDdz) {
+        myHand = optimisticDdz.myHand;
+        lastPlays = optimisticDdz.lastPlays;
+        turn = optimisticDdz.turn;
+        optimisticDdz = null;
+        renderHand();
+        renderTable();
+      }
       showNotice(data.text, "error");
       break;
   }
 }
 
 function applySnapshot(data) {
+  optimisticDdz = null;
   phase = data.phase || phase;
   actSeq = Number(data.actSeq) || 0;
   turn = Number(data.turn) || 0;
@@ -407,6 +416,7 @@ function seatName(seat) {
 
 function onPlayed(data) {
   const seat = Number(data.seat) || 0;
+  const optMatched = !!(optimisticDdz && seat === myPlayer);
   lastPlays[seat] = { cards: data.cards || [], typeLabel: data.typeLabel || "" };
   // 自己打出的牌从本地手牌里去掉
   if (seat === myPlayer) {
@@ -416,13 +426,13 @@ function onPlayed(data) {
     renderHand();
   }
   if (data.playType === "rocket") {
-    MiniArcadeSound.uno();
+    if (!optMatched) MiniArcadeSound.uno();
     if (feed) feed.push("doudizhu_rocket", `${seatName(seat)} 打出王炸！`);
   } else if (data.playType === "bomb") {
-    MiniArcadeSound.penalty();
+    if (!optMatched) MiniArcadeSound.penalty();
     if (feed) feed.push("doudizhu_bomb", `${seatName(seat)} 打出炸弹！`);
   } else {
-    MiniArcadeSound.card();
+    if (!optMatched) MiniArcadeSound.card();
     if (feed) feed.push("doudizhu_play", `${seatName(seat)} ${data.typeLabel || "出牌"}`);
   }
   renderTable();
@@ -437,8 +447,11 @@ function cardNode(card, opts = {}) {
     b.dataset.id = String(card.id);
     b.addEventListener("click", () => {
       const id = String(card.id);
-      if (selected.has(id)) selected.delete(id); else selected.add(id);
-      renderHand();
+      const nextSel = !selected.has(id);
+      if (nextSel) selected.add(id); else selected.delete(id);
+      // 原地切换选中态，不再整排销毁重建 20 张手牌 DOM
+      b.classList.toggle("is-selected", nextSel);
+      updateControlsUI();
     });
   } else {
     b.disabled = true;
@@ -683,23 +696,44 @@ function selectedCards() {
   return myHand.filter((c) => selected.has(String(c.id)));
 }
 
+let optimisticDdz = null;
 if (playBtn) {
   playBtn.addEventListener("click", () => {
     const cards = selectedCards();
     if (!cards.length) { showNotice("先点选要出的牌", "error"); return; }
     // 前端先做一次合法性提示（最终以服务端为准）
+    let info = null;
     if (D) {
       const prev = freePlay ? null : (lastPlay ? { type: lastPlay.type, rank: lastPlay.rank, len: lastPlay.len } : null);
       const v = D.validatePlay(myHand, cards, prev);
       if (!v.ok) { showNotice(v.reason + "（服务端会再校验一次）", "error"); return; }
+      info = v.info;
     }
-    send({ type: "play", cards: cards.map((c) => c.id), seq: actSeq });
+    const ids = cards.map((c) => c.id);
+    // 本地零延迟出牌：立刻离手进桌并播音效，服务端拒单时自动回滚
+    optimisticDdz = { myHand: myHand.slice(), lastPlays: { ...lastPlays }, turn };
+    const used = new Set(ids.map(String));
+    myHand = myHand.filter((c) => !used.has(String(c.id)));
+    lastPlays[myPlayer] = { cards, typeLabel: "" };
+    selected.clear();
+    turn = 0;
+    if (info && info.type === "rocket") MiniArcadeSound.uno();
+    else if (info && info.type === "bomb") MiniArcadeSound.penalty();
+    else MiniArcadeSound.card();
+    renderHand();
+    renderTable();
+    send({ type: "play", cards: ids, seq: actSeq });
   });
 }
 
 if (passBtn) {
   passBtn.addEventListener("click", () => {
     if (freePlay) { showNotice("这一轮由你自由出牌，不能不出", "error"); return; }
+    optimisticDdz = { myHand: myHand.slice(), lastPlays: { ...lastPlays }, turn };
+    lastPlays[myPlayer] = { pass: true };
+    turn = 0;
+    renderTable();
+    updateControlsUI();
     send({ type: "pass", seq: actSeq });
   });
 }
@@ -1069,7 +1103,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    D = await import("/doudizhu-core.js?v=20261211a");
+    D = await import("/doudizhu-core.js?v=20261211b");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

@@ -59,11 +59,45 @@ export class SnakeRoom extends RoomCore {
   // 贪吃蛇的 state 里塞着 12 条蛇的完整身体，是全站最大的 DO 状态之一。
   // 读：开局后走内存，不再每次读存储；写：最多 5 次/秒（< 200ms 跳过）。
   clearCache() {
+    this.stopFastTick();
     super.clearCache();
     this._snakeState = null;
     this._persistAt = 0;
     this._pendingFoodAdded = null;
     this._pendingFoodRemoved = null;
+  }
+
+  stopFastTick() {
+    if (this._fastTickTimer) {
+      clearTimeout(this._fastTickTimer);
+      this._fastTickTimer = null;
+    }
+  }
+
+  // 有活跃连接时用内存态自校正 setTimeout 驱动 66ms 节拍，彻底避开 DO Alarm 的 20–150ms 调度抖动；
+  // 无人连接或非对局阶段立刻停掉，保证空闲房间照常零成本休眠。
+  armFastTick(state, force = false) {
+    if (state.phase !== PHASE.PLAYING || !state.game) {
+      this.stopFastTick();
+      return false;
+    }
+    if (!this.ctx.getWebSockets().length) {
+      this.stopFastTick();
+      return false;
+    }
+    if (this._fastTickTimer) {
+      if (!force) return true;
+      clearTimeout(this._fastTickTimer);
+      this._fastTickTimer = null;
+    }
+    const now = Date.now();
+    const base = Math.max(state.playAt || 0, state.lastTickAt || now);
+    const delay = Math.max(1, base + S.TICK_MS - now);
+    this._fastTickTimer = setTimeout(() => {
+      this._fastTickTimer = null;
+      this.runExclusive(() => this.onTickTimer()).catch(() => {});
+    }, delay);
+    return true;
   }
 
   async getState() {
@@ -266,7 +300,11 @@ export class SnakeRoom extends RoomCore {
     this.emitGameEvent(state, "start", 0, { seats: seated, practice: state.practice });
     // **必须 await**：queueTimer 是「读列表 → 写列表」，两个定时器并发会互相覆盖，
     // tick 被 match 挤掉就整局不推进（本地实测过这个坑）
-    await this.queueTimer("tick", state.playAt + S.TICK_MS);
+    if (this.armFastTick(state, true)) {
+      await this.queueTimer("tick", state.playAt + S.TICK_MS + 1500);
+    } else {
+      await this.queueTimer("tick", state.playAt + S.TICK_MS);
+    }
     await this.queueTimer("match", state.matchAt);
   }
 
@@ -485,10 +523,10 @@ export class SnakeRoom extends RoomCore {
       await this.broadcastState(state);
       return;
     }
-    // 强制允许这一 tick 补发死亡食物帧
+    // 强制允许这一 tick 补发死亡食物帧（先广播再落盘，绕过 DO Output Gate）
     state.frameSentTick = -1;
-    await this.persistSoon(state);
     this.broadcastFrame(state);
+    await this.persistSoon(state);
   }
 
   // dir 每帧最多 2 条
@@ -516,19 +554,28 @@ export class SnakeRoom extends RoomCore {
   // ===== tick 自驱 =====
   async onTickTimer() {
     const state = await this.getState();
-    if (state.phase !== PHASE.PLAYING) return;
+    if (state.phase !== PHASE.PLAYING) {
+      this.stopFastTick();
+      return;
+    }
     const now = Date.now();
     const changed = this.advanceTo(state, now);
     if (state.phase === PHASE.PLAYING) {
-      await this.persistSoon(state);
+      // 先广播再落盘：绕过 Cloudflare DO Output Gate，零存储等待推送 WS 帧
       if (changed) this.broadcastFrame(state);
+      await this.persistSoon(state);
       if (!this.hasTimer("bot")) await this.kickBotIfTurn(state);
-      // tick 已由 takeDueTimers 弹出，无需再调 cancelTimer("tick")；按 lastTickAt 固定节拍续排
-      const nextAt = (state.lastTickAt || Date.now()) + S.TICK_MS;
-      await this.queueTimer("tick", Math.max(nextAt, Date.now() + 1));
+      const nextAt = Math.max(state.playAt || 0, state.lastTickAt || Date.now()) + S.TICK_MS;
+      if (this.armFastTick(state, true)) {
+        // DO alarm 仅作 1.5s 休眠/故障兜底，消除每 66ms 一次的 Alarm 调度抖动
+        await this.queueTimer("tick", Math.max(nextAt, Date.now()) + 1500);
+      } else {
+        await this.queueTimer("tick", Math.max(nextAt, Date.now() + 1));
+      }
     } else {
-      await this.setState(state);
+      this.stopFastTick();
       await this.broadcastState(state);
+      await this.setState(state);
     }
   }
 
@@ -579,8 +626,8 @@ export class SnakeRoom extends RoomCore {
       if (d !== sn.dir) S.queueTurn(sn, d);
       any = true;
     }
-    await this.persistSoon(state);
     if (changed) this.broadcastFrame(state);
+    await this.persistSoon(state);
     if (any) await this.kickBotIfTurn(state);
   }
 
@@ -1001,14 +1048,18 @@ export class SnakeRoom extends RoomCore {
 
   async afterAction(state) {
     if (state.phase === PHASE.FINISHED) {
-      await this.setState(state);
+      this.stopFastTick();
       await this.broadcastState(state);
+      await this.setState(state);
       return;
     }
-    await this.persistSoon(state);
     if (state.phase === PHASE.PLAYING && state.game) {
       this.broadcastFrame(state);
+      this.armFastTick(state);
+      await this.persistSoon(state);
       if (!this.hasTimer("bot")) await this.kickBotIfTurn(state);
+    } else {
+      await this.persistSoon(state);
     }
   }
 }

@@ -1014,12 +1014,13 @@ export class DoudizhuRoom extends RoomCore {
   }
 
   async afterAction(state) {
-    await this.setState(state);
     if (state.phase === PHASE.FINISHED) {
       await this.broadcastState(state);
+      await this.setState(state);
       return;
     }
     await this.broadcastState(state);
+    await this.setState(state);
     await this.kickBotIfTurn(state);
   }
 

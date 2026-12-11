@@ -277,10 +277,10 @@ export class LudoRoom extends RoomCore {
       state.lastAction = `${this.seatName(state, a.player)} 连掷三个 6，回合作废`;
       this.recordEvent(state, { t: "burn", seat: a.player });
       this.advanceTurn(state, a.player);
-      await this.setState(state);
       this.broadcast({ type: "rolled", seat: a.player, value, needPass: false, burned: true });
       this.broadcast({ type: "system", text: `${this.seatName(state, a.player)} 连掷三个 6，回合作废` });
       await this.broadcastState(state);
+      await this.setState(state);
       this.kickBot();
       return;
     }
@@ -288,10 +288,10 @@ export class LudoRoom extends RoomCore {
     const moves = this.legalMoves(state, a.player, value);
     state.needPass = moves.length === 0;
 
-    await this.setState(state);
     this.broadcast({ type: "rolled", seat: a.player, value, needPass: state.needPass });
     this.broadcast({ type: "system", text: `${this.seatName(state, a.player)} 掷出 ${value}` });
     await this.broadcastState(state);
+    await this.setState(state);
     this.kickBot();
   }
 
@@ -396,14 +396,14 @@ export class LudoRoom extends RoomCore {
 
     // 掷 6 / 吃子 → 再来一次
     if (state.sixStreak > 0 || captured) {
-      await this.setState(state);
       await this.broadcastState(state);
+      await this.setState(state);
       this.kickBot();
       return;
     }
     this.advanceTurn(state, seat);
-    await this.setState(state);
     await this.broadcastState(state);
+    await this.setState(state);
     this.kickBot();
   }
 
@@ -416,8 +416,8 @@ export class LudoRoom extends RoomCore {
     state.needPass = false;
     state.lastAction = `${this.seatName(state, a.player)} 无棋可走，过牌`;
     this.advanceTurn(state, a.player);
-    await this.setState(state);
     await this.broadcastState(state);
+    await this.setState(state);
     this.kickBot();
   }
 

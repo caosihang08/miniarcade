@@ -8,7 +8,7 @@
 const MiniArcadeDrawBoard = (() => {
   const REF_WIDTH = 800;        // 画笔粗细的参考画布宽度（CSS 像素），保证各端粗细比例一致
   const MAX_POINTS = 120;       // 单条笔画事件的点数上限（与 worker/draw-rules.js 的 MAX_POINTS_PER_EVENT 对齐）
-  const FLUSH_MS = 60;          // 本地笔画分批发送间隔（服务端每秒最多 60 条，留足余量）
+  const FLUSH_MS = 25;          // 本地笔画分批发送间隔（25ms≈40包/秒，猜者端几乎无分块感，仍低于服务端 60 条上限）
   const MIN_WIDTH = 1;
   const MAX_WIDTH = 40;
   const DEFAULT_COLOR = "#1f2937";

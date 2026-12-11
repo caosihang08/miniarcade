@@ -274,8 +274,8 @@ export class GoRoom extends RoomCore {
       return;
     }
 
-    await this.setState(state);
     this.broadcast(payload);
+    await this.setState(state);
     if (isBot(state, go.current)) this.scheduleBotMove();
   }
 

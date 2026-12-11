@@ -342,7 +342,8 @@ function handleMessage(data) {
       closePeek();
       break;
     case "played": {
-      MiniArcadeSound.flip();
+      const optMatched = optimisticUno && Number(data.seat) === Number(mySeat);
+      if (!optMatched) MiniArcadeSound.flip();
       const who = nameOf(data.seat);
       const v = data.card && data.card.v;
       if (v === "skip") MiniArcadeSound.skip();
@@ -412,12 +413,21 @@ function handleMessage(data) {
       showNotice("战绩写入失败，排行榜可能未更新", "error");
       break;
     case "error":
+      if (optimisticUno) {
+        hand = optimisticUno.hand;
+        topCard = optimisticUno.topCard;
+        currentColor = optimisticUno.currentColor;
+        turn = optimisticUno.turn;
+        optimisticUno = null;
+        render();
+      }
       showNotice(data.text, "error");
       break;
   }
 }
 
 function applyState(s) {
+  optimisticUno = null;
   mySeat = s.you;
   if (s.hostUid !== undefined) hostUid = s.hostUid || "";
   phase = s.phase;
@@ -722,15 +732,30 @@ function onCardClick(card) {
     colorPanel.classList.remove("hidden");
     return;
   }
+  playOptimisticUno(card, card.c);
   send({ type: "play", cardId: card.i });
+}
+
+let optimisticUno = null;
+function playOptimisticUno(card, chosenColor) {
+  optimisticUno = { hand: hand.slice(), topCard, currentColor, turn };
+  hand = hand.filter((c) => c && c.i !== card.i);
+  topCard = card;
+  currentColor = chosenColor || card.c || currentColor;
+  turn = 0;   // 等待服务端确认轮转，防止手快连点两张
+  MiniArcadeSound.flip();
+  render();
 }
 
 document.querySelectorAll(".color-choice").forEach((btn) => {
   btn.addEventListener("click", () => {
     if (!pendingWildCard) return;
-    send({ type: "play", cardId: pendingWildCard.i, color: btn.dataset.color });
+    const card = pendingWildCard;
+    const color = btn.dataset.color;
     pendingWildCard = null;
     colorPanel.classList.add("hidden");
+    playOptimisticUno(card, color);
+    send({ type: "play", cardId: card.i, color });
   });
 });
 cancelColorBtn.addEventListener("click", () => {

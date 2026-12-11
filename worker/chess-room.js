@@ -326,8 +326,8 @@ export class ChessRoom extends RoomCore {
       return;
     }
 
-    await this.setState(state);
     this.broadcast(payload);
+    await this.setState(state);
     this.kickBotIfTurn(state);
   }
 

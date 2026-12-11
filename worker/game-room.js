@@ -269,12 +269,12 @@ export class GameRoom extends RoomCore {
       await this.recordResult(state, 0, 1, "draw");
     } else {
       state.currentPlayer = player === 1 ? 2 : 1;
-      await this.setState(state);
       this.broadcast({
         type: "move", row, col, player,
         board: state.board, currentPlayer: state.currentPlayer,
         elapsed: state.elapsed, turnStartedAt: state.turnStartedAt, serverNow: Date.now()
       });
+      await this.setState(state);
       if (isBot(state, state.currentPlayer)) this.scheduleBotMove();
     }
   }
@@ -345,10 +345,10 @@ export class GameRoom extends RoomCore {
       return;
     }
     state.currentPlayer = other;
-    await this.setState(state);
     this.broadcast({ type: "move", row: step.row, col: step.col, player: seat,
       board: state.board, currentPlayer: other, elapsed: state.elapsed,
       turnStartedAt: state.turnStartedAt, serverNow: Date.now() });
+    await this.setState(state);
   }
 
   async onTimer(t) {

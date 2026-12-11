@@ -139,38 +139,110 @@ let wasKicked = false;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 
-// ===== 操作队列：本地即时预测 + 滑动窗口管线（最多 4 条在途，消除逐条等 RTT 的粘滞感）=====
+// ===== 操作队列：全量本地即时预测（含硬降/存块）+ 滑动窗口管线（最多 4 条在途）=====
 const opQueue = [];
 const MAX_IN_FLIGHT = 4;
 let inFlightCount = 0;
 let nextSendSeq = 0;
 let barrierInFlight = false;
 let inFlightTimer = null;
+let predBoard = null;
+let predQueue = null;
+let predHold = null;
+let predHoldUsed = false;
+let predLockSounds = 0;
+let boardDirty = true;
+let cachedBoardW = 0;
+
+if (typeof ResizeObserver === "function" && boardCanvas && boardCanvas.parentElement) {
+  new ResizeObserver(() => { cachedBoardW = 0; boardDirty = true; }).observe(boardCanvas.parentElement);
+}
+window.addEventListener("resize", () => { cachedBoardW = 0; boardDirty = true; });
+
+function syncPredFromMe() {
+  if (me && me.board) {
+    predBoard = T.cloneBoard(me.board);
+    predQueue = Array.isArray(me.queue) ? me.queue.slice() : [];
+    predHold = me.hold || null;
+    predHoldUsed = !!me.holdUsed;
+    localCur = me.cur ? { ...me.cur } : null;
+    localDropAt = Date.now();
+  } else {
+    predBoard = null;
+    predQueue = null;
+    predHold = null;
+    predHoldUsed = false;
+    localCur = null;
+  }
+  boardDirty = true;
+}
 
 function send(msg) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
 function predictLocalOp(type, extra) {
-  if (!me || !me.board || !localCur) return;
+  const b = predBoard || (me && me.board);
+  if (!b || !localCur) return true;
   if (type === "move") {
-    const m = T.tryMove(me.board, localCur, Number(extra && extra.dir) < 0 ? -1 : 1, 0);
-    if (m) { localCur = m; renderBoard(); }
-  } else if (type === "rotate") {
-    const r = T.tryRotate(me.board, localCur, Number(extra && extra.dir) < 0 ? -1 : 1);
-    if (r) { localCur = r; renderBoard(); }
-  } else if (type === "softdrop") {
-    const m = T.tryMove(me.board, localCur, 0, 1);
-    if (m) { localCur = m; localDropAt = Date.now(); renderBoard(); }
+    const m = T.tryMove(b, localCur, Number(extra && extra.dir) < 0 ? -1 : 1, 0);
+    if (m) { localCur = m; boardDirty = true; renderBoard(); }
+    return true;
   }
+  if (type === "rotate") {
+    const r = T.tryRotate(b, localCur, Number(extra && extra.dir) < 0 ? -1 : 1);
+    if (r) { localCur = r; boardDirty = true; renderBoard(); }
+    return true;
+  }
+  if (type === "softdrop") {
+    const m = T.tryMove(b, localCur, 0, 1);
+    if (m) { localCur = m; localDropAt = Date.now(); boardDirty = true; renderBoard(); }
+    return true;
+  }
+  if (type === "harddrop") {
+    const d = T.hardDrop(b, localCur);
+    const locked = T.lockPiece(b, d.cur);
+    const cleared = T.clearLines(locked);
+    predBoard = cleared.board;
+    predHoldUsed = false;
+    const nextType = predQueue && predQueue.length ? predQueue.shift() : null;
+    localCur = nextType && !T.isTopOut(predBoard, nextType) ? T.spawnPiece(predBoard, nextType) : null;
+    localDropAt = Date.now();
+    predLockSounds++;
+    if (cleared.cleared >= 4) MiniArcadeSound.count();
+    else if (cleared.cleared > 0) MiniArcadeSound.take();
+    else MiniArcadeSound.stone(1);
+    boardDirty = true;
+    renderBoard();
+    renderSide();
+    return true;
+  }
+  if (type === "hold") {
+    if (predHoldUsed) {
+      showNotice("这一块已经存过了，落地后才能再存", "error");
+      return false;
+    }
+    const swap = predHold;
+    const nextType = swap || (predQueue && predQueue.length ? predQueue.shift() : null);
+    if (!nextType) return true;
+    predHold = localCur.type;
+    predHoldUsed = true;
+    localCur = T.isTopOut(b, nextType) ? null : T.spawnPiece(b, nextType);
+    localDropAt = Date.now();
+    boardDirty = true;
+    renderBoard();
+    renderSide();
+    return true;
+  }
+  return true;
 }
 
 function enqueueOp(type, extra) {
   if (phase !== "playing" || myPlayer === 0) return;
+  if (!predictLocalOp(type, extra)) return;
   if (opQueue.length >= 8) opQueue.shift();   // 堆积太多就丢最旧的，避免越按越滞后
   const payload = { type, ...(extra || {}) };
   opQueue.push(payload);
-  predictLocalOp(type, extra);
   pumpOps();
 }
 
@@ -181,6 +253,7 @@ function resetOpPipeline(seq) {
   inFlightCount = 0;
   barrierInFlight = false;
   nextSendSeq = seq;
+  predLockSounds = 0;
   clearTimeout(inFlightTimer);
   inFlightTimer = null;
 }
@@ -197,7 +270,10 @@ function pumpOps() {
     const op = opQueue.shift();
     const sendSeq = nextSendSeq++;
     inFlightCount++;
-    if (op.type === "harddrop" || op.type === "hold") barrierInFlight = true;
+    // 只有本地预测队列见底时才设屏障；平时硬降/存块后可立刻连打下一块，彻底消除停顿
+    if ((op.type === "harddrop" || op.type === "hold") && (!predQueue || !predQueue.length)) {
+      barrierInFlight = true;
+    }
     send(sendSeq === actSeq ? { ...op, seq: actSeq } : { ...op, seq: sendSeq });
     sent = true;
   }
@@ -207,8 +283,9 @@ function pumpOps() {
       inFlightCount = 0;
       barrierInFlight = false;
       nextSendSeq = actSeq;
-      if (me && me.cur) localCur = { ...me.cur };
-      renderBoard();
+      predLockSounds = 0;
+      syncPredFromMe();
+      renderAll();
       pumpOps();
     }, 700);
   }
@@ -404,8 +481,8 @@ function handleMessage(data) {
     case "error":
       showNotice(data.text, "error");
       resetOpPipeline(actSeq);
-      if (me && me.cur) localCur = { ...me.cur };
-      renderBoard();
+      syncPredFromMe();
+      renderAll();
       break;
   }
 }
@@ -439,13 +516,10 @@ function applySnapshot(data) {
   } else {
     nextSendSeq = actSeq;
   }
-  if (me && me.cur) {
-    if (inFlightCount === 0 || !localCur || localCur.type !== me.cur.type || Math.abs(localCur.y - me.cur.y) > 4) {
-      localCur = { ...me.cur };
-      localDropAt = Date.now();
-    }
+  if (inFlightCount === 0 || !predBoard || !localCur || phase !== "playing") {
+    syncPredFromMe();
   } else {
-    localCur = null;
+    boardDirty = true;
   }
   pumpOps();
   updatePlayersBar();
@@ -466,16 +540,20 @@ function seatName(seat) {
 function onLocked(data) {
   const who = seatName(data.seat);
   const mine = Number(data.seat) === Number(myPlayer);
+  const alreadySounded = mine && predLockSounds > 0;
+  if (alreadySounded) predLockSounds--;
   if (data.lines > 0) {
-    if (data.lines >= 4) MiniArcadeSound.count();
-    else MiniArcadeSound.take();
+    if (!alreadySounded) {
+      if (data.lines >= 4) MiniArcadeSound.count();
+      else MiniArcadeSound.take();
+    }
     const bits = [`${who} ${data.tspin ? "T-Spin " : ""}消 ${data.lines} 行`];
     if (data.attack > 0) bits.push(`送出 ${data.attack} 行`);
     if (data.combo > 0) bits.push(`${data.combo + 1} 连击`);
     if (data.b2b) bits.push("B2B");
     if (feed) feed.push("tetris_clear", bits.join("，"));
     if (data.pc && feed) feed.push("tetris_pc", `${who} 全消！`);
-  } else if (mine) {
+  } else if (mine && !alreadySounded) {
     MiniArcadeSound.stone(1);
   }
 }
@@ -550,15 +628,19 @@ function drawPiece(ctx, type, rot, x, y, cell, alpha) {
 }
 
 function renderBoard() {
-  const wrap = boardCanvas.parentElement;
-  const cssW = Math.max(160, Math.min(wrap.clientWidth || 260, 320));
+  boardDirty = false;
+  if (!cachedBoardW) {
+    const wrap = boardCanvas.parentElement;
+    cachedBoardW = Math.max(160, Math.min((wrap && wrap.clientWidth) || 260, 320));
+  }
+  const cssW = cachedBoardW;
   const cell = cssW / T.COLS;
   const cssH = cell * (T.ROWS - T.HIDDEN_ROWS);
   const ctx = sizeCanvas(boardCanvas, cssW, cssH);
   ctx.fillStyle = "#0b1220";
   ctx.fillRect(0, 0, cssW, cssH);
 
-  const board = (me && me.board) || null;
+  const board = (phase === "playing" && predBoard) || (me && me.board) || null;
   if (board) {
     for (let r = T.HIDDEN_ROWS; r < T.ROWS; r++) {
       for (let c = 0; c < T.COLS; c++) {
@@ -569,21 +651,19 @@ function renderBoard() {
       }
     }
   }
-  // 网格线
+  // 网格线合并为单次 stroke（省掉 28 次 GPU 路径提交）
   ctx.strokeStyle = "rgba(255,255,255,.06)";
   ctx.lineWidth = 1;
+  ctx.beginPath();
   for (let c = 1; c < T.COLS; c++) {
-    ctx.beginPath();
     ctx.moveTo(c * cell, 0);
     ctx.lineTo(c * cell, cssH);
-    ctx.stroke();
   }
   for (let r = 1; r < T.ROWS - T.HIDDEN_ROWS; r++) {
-    ctx.beginPath();
     ctx.moveTo(0, r * cell);
     ctx.lineTo(cssW, r * cell);
-    ctx.stroke();
   }
+  ctx.stroke();
   // 当前块（本地预测）+ 落点预览
   if (board && localCur && phase === "playing") {
     const ghost = T.hardDrop(board, localCur).cur;
@@ -616,20 +696,22 @@ function drawPreviewPiece(ctx, type, boxW, boxH, offsetY, maxCell, alpha) {
 }
 
 function renderSide() {
-  // 存块（按实际包围盒缩放居中，竖排 I 块不裁切）
+  // 存块（按实际包围盒缩放居中，竖排 I 块不裁切；在途时优先显示本地预测）
+  const usePred = phase === "playing" && inFlightCount > 0 && predQueue;
   {
     const ctx = sizeCanvas(holdCanvas, 80, 60);
     ctx.fillStyle = "#0b1220";
     ctx.fillRect(0, 0, 80, 60);
-    const type = me && me.hold;
-    if (type) drawPreviewPiece(ctx, type, 80, 60, 0, 14, me && me.holdUsed ? 0.45 : 1);
+    const type = usePred ? predHold : (me && me.hold);
+    const used = usePred ? predHoldUsed : (me && me.holdUsed);
+    if (type) drawPreviewPiece(ctx, type, 80, 60, 0, 14, used ? 0.45 : 1);
   }
   // Next 5（每格 52px 居中，5 块全部完整展示）
   {
     const ctx = sizeCanvas(nextCanvas, 80, 260);
     ctx.fillStyle = "#0b1220";
     ctx.fillRect(0, 0, 80, 260);
-    const queue = (me && me.queue) || [];
+    const queue = (usePred ? predQueue : (me && me.queue)) || [];
     queue.slice(0, T.NEXT_COUNT).forEach((type, i) => {
       drawPreviewPiece(ctx, type, 80, 50, i * 52 + 1, 11, 1);
     });
@@ -783,17 +865,42 @@ function updateResultVisibility() {
   }
 }
 
-// ===== 输入：键盘 + 触屏按钮（客户端只发意图）=====
+// ===== 输入：键盘（原生 DAS 125ms + ARR 30ms，彻底告别系统 500ms 重复卡顿）+ 触屏 =====
 const KEY_OPS = {
-  ArrowLeft: { type: "move", dir: -1 },
-  ArrowRight: { type: "move", dir: 1 },
+  ArrowLeft: { type: "move", dir: -1, repeat: true },
+  ArrowRight: { type: "move", dir: 1, repeat: true },
   ArrowUp: { type: "rotate", dir: 1 },
-  ArrowDown: { type: "softdrop" },
+  ArrowDown: { type: "softdrop", repeat: true },
   " ": { type: "harddrop" },
   c: { type: "hold" },
   C: { type: "hold" },
   Shift: { type: "hold" }
 };
+const DAS_MS = 125;
+const ARR_MS = 30;
+const heldRepeatKeys = [];
+let keyDasTimer = null;
+let keyArrTimer = null;
+
+function stopKeyRepeat() {
+  if (keyDasTimer) { clearTimeout(keyDasTimer); keyDasTimer = null; }
+  if (keyArrTimer) { clearInterval(keyArrTimer); keyArrTimer = null; }
+}
+
+function startKeyRepeat(key) {
+  stopKeyRepeat();
+  const op = KEY_OPS[key];
+  if (!op || !op.repeat) return;
+  const fire = () => {
+    if (phase !== "playing" || myPlayer === 0) { stopKeyRepeat(); return; }
+    enqueueOp(op.type, op.dir === undefined ? {} : { dir: op.dir });
+  };
+  keyDasTimer = setTimeout(() => {
+    keyDasTimer = null;
+    fire();
+    keyArrTimer = setInterval(fire, ARR_MS);
+  }, DAS_MS);
+}
 
 document.addEventListener("keydown", (e) => {
   if (phase !== "playing" || myPlayer === 0) return;
@@ -801,7 +908,26 @@ document.addEventListener("keydown", (e) => {
   const op = KEY_OPS[e.key];
   if (!op) return;
   e.preventDefault();
+  if (e.repeat) return;   // 交由自定义 DAS/ARR 控制，跳过操作系统慢速重复
   enqueueOp(op.type, op.dir === undefined ? {} : { dir: op.dir });
+  if (op.repeat) {
+    const idx = heldRepeatKeys.indexOf(e.key);
+    if (idx >= 0) heldRepeatKeys.splice(idx, 1);
+    heldRepeatKeys.push(e.key);
+    startKeyRepeat(e.key);
+  }
+});
+
+document.addEventListener("keyup", (e) => {
+  const idx = heldRepeatKeys.indexOf(e.key);
+  if (idx < 0) return;
+  heldRepeatKeys.splice(idx, 1);
+  if (heldRepeatKeys.length) startKeyRepeat(heldRepeatKeys[heldRepeatKeys.length - 1]);
+  else stopKeyRepeat();
+});
+window.addEventListener("blur", () => { heldRepeatKeys.length = 0; stopKeyRepeat(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { heldRepeatKeys.length = 0; stopKeyRepeat(); }
 });
 
 if (touchBar) {
@@ -838,21 +964,23 @@ if (touchBar) {
   });
 }
 
-// 本地重力预测 + 每帧重绘（观感由客户端负责，判定由服务端负责）
+// 本地重力预测 + 按需重绘（仅状态变化或重力落格时画板，避免 60fps 空转强制布局）
 function tick() {
-  if (!gameRoom.classList.contains("hidden") && phase !== "waiting") {
-    if (phase === "playing" && me && me.board && localCur) {
-      const interval = T.gravityInterval(me.lines || 0);
+  if (!document.hidden && !gameRoom.classList.contains("hidden") && phase !== "waiting") {
+    const b = predBoard || (me && me.board);
+    if (phase === "playing" && b && localCur) {
+      const interval = T.gravityInterval((me && me.lines) || 0);
       const now = Date.now();
       let guard = 0;
       while (now - localDropAt >= interval && guard++ < 40) {
         localDropAt += interval;
-        const m = T.tryMove(me.board, localCur, 0, 1);
+        const m = T.tryMove(b, localCur, 0, 1);
         if (!m) { localDropAt = now; break; }
         localCur = m;
+        boardDirty = true;
       }
     }
-    renderBoard();
+    if (boardDirty) renderBoard();
     updateStats();
   }
   requestAnimationFrame(tick);
@@ -1210,7 +1338,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    T = await import("/tetris-core.js?v=20261211a");
+    T = await import("/tetris-core.js?v=20261211b");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

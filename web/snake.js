@@ -414,6 +414,7 @@ function makeSnake(id, body, len, alive, boost) {
     head: [head[0], head[1]],
     lastAt: Date.now(),
     dirX: 0, dirY: -1,            // 头部朝向（画眼睛用），由身体相邻两格推出
+    visualDirX: 0, visualDirY: -1, predTurnAt: 0,
     predictedDir: 0, predictedAt: 0,   // 本地预测：只动自己的头
     ghost: null,                  // 死亡后淡出用的残影
     ptsBuf: null, ptsLen: 0,      // 插值结果缓冲（复用，避免每帧新建数组）
@@ -421,20 +422,25 @@ function makeSnake(id, body, len, alive, boost) {
     smBuf2: null,                 // 长蛇（>120 段）拼接缓冲
     // 最近 3 帧的身体快照。缓冲插值的时间轴用「到达时间」：
     // 网络抖动只会让某一段走得快/慢一点，不会出现「冲过头再弹回来」的抖动。
-    hist: []
+    hist: [],
+    histExt: []                   // 扩展 8 帧历史：防止 frameDelayMs>132ms 时目标时刻落到 hist[0] 左侧导致停顿跳帧
   };
 }
 
 function pushHist(sn, at) {
   if (!sn.hist) sn.hist = [];
-  sn.hist.push({ at, body: sn.body });
+  const entry = { at, body: sn.body };
+  sn.hist.push(entry);
   while (sn.hist.length > 3) sn.hist.shift();
+  if (!sn.histExt) sn.histExt = [];
+  sn.histExt.push(entry);
+  while (sn.histExt.length > 8) sn.histExt.shift();
 }
 
 // 完整快照（重连用）：全量食物 + 每条蛇的完整身体
 function applyFull(data) {
   food = new Map();
-  for (const f of data.f || []) food.set(`${f[0]},${f[1]}`, f[2]);
+  for (const f of data.f || []) food.set(`${f[0]},${f[1]}`, [f[0], f[1], f[2] || 0]);
   snakes.clear();
   for (const row of data.s || []) {
     const [id, x, y, len, alive, boost] = row;
@@ -526,15 +532,15 @@ function applyFrame(data) {
   if (Array.isArray(data.f)) {
     // 观战降频帧直接下发全量食物，避免跳过帧导致幽灵食物残留
     food = new Map();
-    for (const f of data.f) food.set(`${f[0]},${f[1]}`, f[2] || 0);
+    for (const f of data.f) food.set(`${f[0]},${f[1]}`, [f[0], f[1], f[2] || 0]);
   } else {
-    for (const f of data.fa || []) food.set(`${f[0]},${f[1]}`, f[2] || 0);
+    for (const f of data.fa || []) food.set(`${f[0]},${f[1]}`, [f[0], f[1], f[2] || 0]);
     for (const f of data.fr || []) food.delete(`${f[0]},${f[1]}`);
   }
   // 死亡的蛇：身体转食物（客户端画成食物）+ 留一份残影做 200ms 淡出
   for (const d of data.d || []) {
     const [id, body] = d;
-    for (const c of body || []) food.set(`${c[0]},${c[1]}`, 0);
+    for (const c of body || []) food.set(`${c[0]},${c[1]}`, [c[0], c[1], 0]);
     const sn = snakes.get(Number(id));
     if (sn) {
       sn.alive = false;
@@ -708,11 +714,10 @@ function drawFood(ctx, cell, now, lite) {
       haloCache[kind] = g;
     }
   }
-  for (const [key, kind] of food) {
-    const comma = key.indexOf(",");
-    const x = Number(key.slice(0, comma));
-    const y = Number(key.slice(comma + 1));
-    const k = kind ? 1 : 0;
+  for (const item of food.values()) {
+    const x = item[0];
+    const y = item[1];
+    const k = item[2] ? 1 : 0;
     const st = FOOD_STYLE[k];
     const cx = (x + 0.5) * cell;
     const cy = (y + 0.5) * cell;
@@ -744,21 +749,21 @@ function drawFood(ctx, cell, now, lite) {
 // 缓冲插值采样：target = now - 延迟。在最近 3 帧里找夹住 target 的一对快照，
 // 按「到达时间」做线性插值 —— 网络抖动只让某一段走得快/慢一点，不会冲过头再弹回来。
 function sampleBody(sn, target) {
-  const h = sn.hist || [];
+  const h = (sn.histExt && sn.histExt.length) ? sn.histExt : (sn.hist || []);
   const n = h.length;
-  if (!n) return { a: sn.body, b: sn.body, t: 1 };
-  if (n === 1 || target <= h[0].at) return { a: h[0].body, b: h[0].body, t: 1 };
+  if (!n) return { a: sn.body, b: sn.body, t: 1, overMs: 0 };
+  if (n === 1 || target <= h[0].at) return { a: h[0].body, b: h[0].body, t: 1, overMs: 0 };
   const last = h[n - 1];
-  if (target >= last.at) return { a: last.body, b: last.body, t: 1 };
+  if (target >= last.at) return { a: last.body, b: last.body, t: 1, overMs: target - last.at };
   for (let i = n - 1; i >= 1; i--) {
     const a = h[i - 1];
     const b = h[i];
     if (target >= a.at && target <= b.at) {
       const span = b.at - a.at;
-      return { a: a.body, b: b.body, t: span > 0 ? (target - a.at) / span : 1 };
+      return { a: a.body, b: b.body, t: span > 0 ? (target - a.at) / span : 1, overMs: 0 };
     }
   }
-  return { a: last.body, b: last.body, t: 1 };
+  return { a: last.body, b: last.body, t: 1, overMs: 0 };
 }
 
 // 两帧身体之间按索引插值（长度变化时用边界点兜底）。
@@ -988,6 +993,7 @@ function roundRectPath(ctx, x, y, w, h, r) {
 }
 
 // 自己的蛇：头部脉冲光圈 + 头顶倒三角 + 「你」标签（全部用普通描边/填充，不依赖滤镜）
+let mineLabelCache = { fsKey: 0, tw: 0 };
 function drawMineMarker(ctx, cell, hx, hy, now, cssW, cssH) {
   const cx = (hx + 0.5) * cell;
   const cy = (hy + 0.5) * cell;
@@ -1013,7 +1019,11 @@ function drawMineMarker(ctx, cell, hx, hy, now, cssW, cssH) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const label = "你";
-  const tw = ctx.measureText(label).width + fs * 1.1;
+  const fsKey = Math.round(fs * 10);
+  if (mineLabelCache.fsKey !== fsKey) {
+    mineLabelCache = { fsKey, tw: ctx.measureText(label).width + fs * 1.1 };
+  }
+  const tw = mineLabelCache.tw;
   const th = fs * 1.55;
   const lx = Math.max(tw / 2 + 2, Math.min(cssW - tw / 2 - 2, cx));
   let ly = ty + (above ? -1 : 1) * (th * 0.85);
@@ -1057,9 +1067,21 @@ function drawOneSnake(ctx, sn, cell, now, target, prep, lite, cssW, cssH) {
   if (sn.ghost) drawGhost(ctx, cell, sn, now);
   if (!sn.alive || !sn.body.length) return;
   const mine = myPlayer > 0 && sn.id === myPlayer;
-  const sample = sampleBody(sn, target);
+  // 自己的蛇采用紧缓冲（仅落后约 45–52ms），比全员缓冲快 60–160ms，手感无粘滞
+  const effTarget = (mine && !prep) ? (now - Math.min(frameDelayMs * 0.42, 52)) : target;
+  const sample = sampleBody(sn, effTarget);
   const pts = lerpBody(sn, sample.a, sample.b, sample.t);
   const n = sn.ptsLen;
+  // 自己的蛇帧间平滑前推：避免在紧缓冲到达最新帧时产生半帧停顿
+  const predFresh = mine && !prep && sn.predTurnAt && (now - sn.predTurnAt) < 200;
+  if (mine && !prep && sample.overMs > 0) {
+    const stepMs = sn.boost ? 33 : 66;
+    const lead = Math.min(0.75, sample.overMs / stepMs);
+    const lx = predFresh ? sn.visualDirX : sn.dirX;
+    const ly = predFresh ? sn.visualDirY : sn.dirY;
+    pts[0][0] += lx * lead;
+    pts[0][1] += ly * lead;
+  }
   // 本地预测：只动自己的头，偏移最多 0.5 格，120ms 内回落到 0。
   // 缓冲插值会晚 1.3 个 tick 显示，这点预测用来补回「按键到看见转向」的延迟。
   if (mine && sn.predictedAt) {
@@ -1085,7 +1107,9 @@ function drawOneSnake(ctx, sn, cell, now, target, prep, lite, cssW, cssH) {
   const alpha = ctx.globalAlpha;
   if (prep && !mine) ctx.globalAlpha = alpha * 0.35;
   drawSnake(ctx, cell, smooth, sn.smLen, skin, { mine, boost: sn.boost, now, lite, highlight: true });
-  drawHead(ctx, cell, smooth[0][0], smooth[0][1], sn.dirX, sn.dirY, skin, true);
+  const eyeDx = predFresh ? sn.visualDirX : sn.dirX;
+  const eyeDy = predFresh ? sn.visualDirY : sn.dirY;
+  drawHead(ctx, cell, smooth[0][0], smooth[0][1], eyeDx, eyeDy, skin, true);
   ctx.globalAlpha = alpha;
   if (mine) drawMineMarker(ctx, cell, smooth[0][0], smooth[0][1], now, cssW, cssH);
 }
@@ -1286,8 +1310,19 @@ const KEY_DIR = {
 function predictDir(d) {
   const me = snakes.get(Number(myPlayer));
   if (!me || !me.alive) return;
-  me.predictedDir = Number(d);
-  me.predictedAt = Date.now();
+  const dir = Number(d);
+  const vx = dir === 1 ? 1 : dir === 3 ? -1 : 0;
+  const vy = dir === 2 ? 1 : dir === 0 ? -1 : 0;
+  // 禁止对 180° 掉头做视觉预测（服务端会拒）
+  const curX = (me.predTurnAt && Date.now() - me.predTurnAt < 200) ? me.visualDirX : me.dirX;
+  const curY = (me.predTurnAt && Date.now() - me.predTurnAt < 200) ? me.visualDirY : me.dirY;
+  if (me.body.length >= 2 && vx + curX === 0 && vy + curY === 0) return;
+  const now = Date.now();
+  me.predictedDir = dir;
+  me.predictedAt = now;
+  me.visualDirX = vx;
+  me.visualDirY = vy;
+  me.predTurnAt = now;
 }
 
 let localBoost = false;
@@ -1705,7 +1740,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    S = await import("/snake-core.js?v=20261211a");
+    S = await import("/snake-core.js?v=20261211b");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

@@ -358,8 +358,8 @@ export class UnoRoom extends RoomCore {
     });
     this.noteUnoHands(state);   // T1：只统计手牌落后幅度，不改判定
     this.broadcast({ type: "played", seat, card: { c: card.c, v: card.v }, color: state.currentColor, effect: card.v });
-    await this.setState(state);
     await this.broadcastState(state);
+    await this.setState(state);
     this.kickBot();
   }
 
@@ -434,8 +434,8 @@ export class UnoRoom extends RoomCore {
     this.emitGameEvent(state, "move", seat, { kind: "draw", seat, playable: !!playable, turn: state.turn });
     this.noteUnoHands(state);   // T1：只统计手牌落后幅度，不改判定
     this.broadcast({ type: "drew", seat, playable: !!playable });
-    await this.setState(state);
     await this.broadcastState(state);
+    await this.setState(state);
     this.kickBot();
   }
 
@@ -459,8 +459,8 @@ export class UnoRoom extends RoomCore {
     // T0 埋点：主动过牌
     this.emitGameEvent(state, "move", seat, { kind: "pass", seat, turn: state.turn });
     this.broadcast({ type: "passed", seat });
-    await this.setState(state);
     await this.broadcastState(state);
+    await this.setState(state);
     this.kickBot();
   }
 
@@ -486,8 +486,8 @@ export class UnoRoom extends RoomCore {
     // T1：喊 UNO 是服务端已判定的事实 → 解锁「UNO 喊出口」
     this.unlockForSeat(state, seat, ["first_uno_call"]);
     this.broadcast({ type: "unoCalled", seat });
-    await this.setState(state);
     await this.broadcastState(state);
+    await this.setState(state);
     this.kickBot();
   }
 

@@ -341,6 +341,14 @@ function handleMessage(data) {
       showNotice("战绩写入失败，排行榜可能未更新", "error");
       break;
     case "error":
+      if (optimisticChess) {
+        board = optimisticChess.board;
+        turn = optimisticChess.turn;
+        lastMove = optimisticChess.lastMove;
+        inCheck = optimisticChess.inCheck;
+        optimisticChess = null;
+        updateStatus();
+      }
       showNotice(data.text, "error");
       clearSelection();
       renderBoard();
@@ -350,6 +358,7 @@ function handleMessage(data) {
 
 // 应用服务器下发的完整状态快照
 function applySnapshot(data) {
+  optimisticChess = null;
   if (data.hostUid !== undefined) hostUid = data.hostUid || "";
   board = data.board || [];
   phase = data.phase;
@@ -381,6 +390,12 @@ function applyMoveMessage(data) {
     feedSeeded = true;
     feed.push("info", "对局进行中，从这一刻开始记录战报");
   }
+  const matchedOpt = optimisticChess
+    && data.from && data.to
+    && optimisticChess.from.r === data.from.r && optimisticChess.from.c === data.from.c
+    && optimisticChess.to.r === data.to.r && optimisticChess.to.c === data.to.c;
+  const optCaptured = !!(matchedOpt && optimisticChess.captured);
+  optimisticChess = null;
   const movedPiece = data.from && board[data.from.r] ? board[data.from.r][data.from.c] : null;
   board = data.board || board;
   turn = data.turn;
@@ -402,9 +417,9 @@ function applyMoveMessage(data) {
   clearSelection();
   syncClock(data);
   const side = data.side || RED;
-  MiniArcadeSound.stone(side === RED ? 1 : 2);
+  if (!matchedOpt) MiniArcadeSound.stone(side === RED ? 1 : 2);
   if (data.captured) {
-    MiniArcadeSound.capture();
+    if (!optCaptured) MiniArcadeSound.capture();
     if (feed) {
       feed.push("capture", `${sideLabel(side)} ${data.notation || "走子"}，吃掉${Chess.pieceName(data.captured) || "一子"}`);
     }
@@ -800,12 +815,28 @@ function onCell(r, c) {
   }
 }
 
-// 走子：发给服务器（服务器权威判定）
+// 走子：本地零延迟乐观走子（targets 已由同源 Chess.legalMovesFrom 校验）+ 服务端权威确认
+let optimisticChess = null;
 function sendMove(from, to) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   const seq = Array.isArray(moves) ? moves.length : 0;
+  const piece = board[from.r] && board[from.r][from.c];
+  const captured = board[to.r] && board[to.r][to.c];
+  if (piece) {
+    optimisticChess = { board, turn, lastMove, inCheck, from, to, captured };
+    const nextBoard = board.map((row) => row.slice());
+    nextBoard[to.r][to.c] = piece;
+    nextBoard[from.r][from.c] = null;
+    board = nextBoard;
+    lastMove = { from, to };
+    turn = turn === RED ? BLACK : RED;
+    inCheck = "";
+    MiniArcadeSound.stone(piece.side === RED ? 1 : 2);
+    if (captured) MiniArcadeSound.capture();
+  }
   clearSelection();
   ws.send(JSON.stringify({ type: "chess_move", from, to, seq }));
+  updateStatus();
   renderBoard();
 }
 

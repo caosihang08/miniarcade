@@ -580,24 +580,25 @@ export class TetrisRoom extends RoomCore {
   }
 
   // 纯游标操作（左右移 / 旋转 / 软降）：只改当前块位置，不改已锁定盘面；
-  // 节流落盘 + 仅单发回本人，省掉向对手与观战者高频重发整张 40×10 盘面
+  // 先单发回本人（绕过 DO Output Gate 零等待落线），再节流落盘
   async afterCursorOp(ws, state) {
     if (state.phase !== PHASE.PLAYING) {
-      await this.setState(state);
       await this.broadcastState(state);
+      await this.setState(state);
       return;
     }
-    await this.persistSoon(state);
     this.sendStateTo(ws, state);
+    await this.persistSoon(state);
   }
 
   async afterOp(state) {
-    await this.setState(state);
     if (state.phase === PHASE.PLAYING) {
       await this.broadcastBoards(state);
+      await this.setState(state);
       if (!this.hasTimer("bot")) await this.kickBotIfTurn(state);
     } else {
       await this.broadcastState(state);
+      await this.setState(state);
     }
   }
 
@@ -630,14 +631,14 @@ export class TetrisRoom extends RoomCore {
     const now = Date.now();
     const changed = this.advanceAll(state, now);
     if (state.phase === PHASE.PLAYING) {
-      await this.persistSoon(state);
       if (changed) await this.broadcastBoards(state);
+      await this.persistSoon(state);
       if (!this.hasTimer("bot")) await this.kickBotIfTurn(state);
       // 自驱循环：仅在对局仍进行时续排下一次（gravity 已由 takeDueTimers 弹出，无需 cancelTimer）
       await this.queueTimer("gravity", Date.now() + T.ALARM_FALLBACK_MS);
     } else {
-      await this.setState(state);
       await this.broadcastState(state);
+      await this.setState(state);
     }
   }
 
