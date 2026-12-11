@@ -91,28 +91,44 @@ export function newState(opts = {}) {
   };
 }
 
-// 生成一条蛇：长度 3，出生在随机空格，朝向随机；周围 3×3 内不能有别的蛇
+// 生成一条蛇：长度 3，出生在随机空格，朝向随机；整条初始蛇身及周围 1 格内不能有别的蛇或食物
 export function spawnSnake(state, id, rnd) {
-  const occupied = new Set();
+  const occupied = new Uint8Array(COLS * ROWS);
   for (const s of Object.values(state.snakes)) {
     if (!s) continue;
-    for (const [x, y] of s.body) occupied.add(`${x},${y}`);
+    for (const [x, y] of s.body) {
+      if (inBounds(x, y)) occupied[y * COLS + x] = 1;
+    }
   }
-  for (const f of state.food) occupied.add(`${f.x},${f.y}`);
+  for (const f of state.food) {
+    if (inBounds(f.x, f.y)) occupied[f.y * COLS + f.x] = 1;
+  }
   let best = null;
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const x = 2 + randomInt(COLS - 4, rnd);
-    const y = 2 + randomInt(ROWS - 4, rnd);
+  let bestDir = 0;
+  for (let attempt = 0; attempt < 250; attempt++) {
+    const x = 3 + randomInt(COLS - 6, rnd);
+    const y = 3 + randomInt(ROWS - 6, rnd);
+    const dir = randomInt(4, rnd);
+    const [bx, by] = DIRS[opposite(dir)];
     let clash = false;
-    for (let dy = -1; dy <= 1 && !clash; dy++) {
-      for (let dx = -1; dx <= 1 && !clash; dx++) {
-        if (occupied.has(`${x + dx},${y + dy}`)) clash = true;
+    for (let i = 0; i < START_LEN && !clash; i++) {
+      const cx = x + bx * i;
+      const cy = y + by * i;
+      for (let dy = -1; dy <= 1 && !clash; dy++) {
+        for (let dx = -1; dx <= 1 && !clash; dx++) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (!inBounds(nx, ny) || occupied[ny * COLS + nx]) clash = true;
+        }
       }
     }
-    if (!clash) { best = [x, y]; break; }
+    if (!clash) { best = [x, y]; bestDir = dir; break; }
   }
-  if (!best) best = [2 + randomInt(COLS - 4, rnd), 2 + randomInt(ROWS - 4, rnd)];
-  const dir = randomInt(4, rnd);
+  if (!best) {
+    best = [3 + randomInt(COLS - 6, rnd), 3 + randomInt(ROWS - 6, rnd)];
+    bestDir = randomInt(4, rnd);
+  }
+  const dir = bestDir;
   const body = [];
   for (let i = 0; i < START_LEN; i++) {
     const [dx, dy] = DIRS[opposite(dir)];      // 身体朝反方向排开
@@ -223,43 +239,41 @@ export function step(state, now = Date.now(), rnd) {
     heads.set(s.id, m.heads);
   }
 
-  // 2) 判定：新头出界 → 死；新头撞到任何蛇的身体（含自己，不含本帧所有蛇的旧头）→ 死
+  // 2) 判定：新头出界 → 死；新头撞到任何存活蛇的整条身体（含旧头 body[0]，因为旧头在本帧成为新颈部）→ 死
+  // 含 body[0] 可彻底杜绝「垂直穿颈形成交叉」「面对面擦身对穿」「加速跨过对手蛇头」三类幽灵穿身 bug。
   // 用平铺整数表直接存 ownerId（零字符串分配，碰撞与找击杀者均 O(1)）
   const bodyOwner = new Int16Array(COLS * ROWS);
   for (const s of alive) {
-    // 旧头不算身体（否则「头对头」和「追尾」会被误判）
-    for (let i = 1; i < s.body.length; i++) {
+    for (let i = 0; i < s.body.length; i++) {
       const [bx, by] = s.body[i];
       if (inBounds(bx, by) && !bodyOwner[by * COLS + bx]) bodyOwner[by * COLS + bx] = s.id;
     }
   }
   const dead = new Map();     // id -> killer
+  const headCell = new Map(); // key -> [snakeIds]（记录撞墙/撞身之前经过的新头格，供第 3 步头对头同归于尽判定）
   for (const s of alive) {
     for (const [x, y] of heads.get(s.id)) {
       if (!inBounds(x, y)) { dead.set(s.id, 0); break; }
-      const owner = bodyOwner[y * COLS + x];
+      const key = y * COLS + x;
+      const owner = bodyOwner[key];
       if (owner) {
         dead.set(s.id, owner);
         break;
       }
-    }
-  }
-
-  // 3) 两个及以上蛇的新头落在同一格 → 这几条同归于尽
-  // 加速时一条蛇一帧走 2 格，每一格都要参与判定（与第 2 步的身体碰撞口径一致）：
-  // 只取最后一格会让「加速第一格撞上对手头」漏判 —— 撞身体死、撞头不死。
-  const headCell = new Map();
-  for (const s of alive) {
-    if (dead.has(s.id)) continue;
-    for (const [x, y] of heads.get(s.id)) {
-      const key = y * COLS + x;
       let list = headCell.get(key);
       if (!list) { list = []; headCell.set(key, list); }
       if (!list.includes(s.id)) list.push(s.id);   // 同一条蛇的多格不能算「两条蛇」
     }
   }
+
+  // 3) 两个及以上蛇的新头落在同一格 → 这几条同归于尽
+  // 加速时一条蛇一帧走 2 格，每一格都要参与判定（即便其中一方在第 2 格才撞到旧头，第 1 格对撞依然成立）
   for (const list of headCell.values()) {
-    if (list.length >= 2) for (const id of list) dead.set(id, list.find((o) => o !== id) || id);
+    if (list.length >= 2) {
+      for (const id of list) {
+        if (!dead.has(id)) dead.set(id, list.find((o) => o !== id) || id);
+      }
+    }
   }
 
   // 4) 存活蛇的新头写入盘面，尾部按是否吃到食物决定是否弹出

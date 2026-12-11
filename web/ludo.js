@@ -373,7 +373,7 @@ function handleMessage(data) {
       break;
     case "rolled":
       if (window.MiniArcadeSound && !(optimisticRoll && data.seat === mySeat)) MiniArcadeSound.dice();
-      optimisticRoll = false;
+      clearOptimisticRoll();
       if (data.burned) {
         showNotice("连掷三个 6，本回合作废", "error");
         if (feed) feed.push("info", `${nameOf(data.seat)} 连掷三个 6，回合作废`);
@@ -521,11 +521,7 @@ function handleMessage(data) {
       lobbyMsg.textContent = data.text || "该账号已在其他窗口进入房间";
       break;
     case "error":
-      if (optimisticRoll) {
-        optimisticRoll = false;
-        rollBtn.disabled = false;
-        diceEl.classList.remove("rolling");
-      }
+      rollbackOptimisticRoll();
       showNotice(data.text || "操作失败", "error");
       break;
     case "system":
@@ -567,7 +563,7 @@ if (window.MiniArcadeSettings && MiniArcadeSettings.subscribe) {
 }
 
 function applyState(s) {
-  optimisticRoll = false;
+  clearOptimisticRoll();
   rollBtn.disabled = false;
   const wasPlaying = phase === "playing";
   mySeat = s.you;
@@ -780,9 +776,22 @@ function openHostLeave() {
 // ===== 按钮 =====
 startBtn.addEventListener("click", () => send({ type: "start" }));
 let optimisticRoll = false;
+let optimisticRollTimer = null;
+function clearOptimisticRoll() {
+  optimisticRoll = false;
+  if (optimisticRollTimer) { clearTimeout(optimisticRollTimer); optimisticRollTimer = null; }
+}
+function rollbackOptimisticRoll() {
+  if (!optimisticRoll) return;
+  clearOptimisticRoll();
+  rollBtn.disabled = false;
+  diceEl.classList.remove("rolling");
+}
 rollBtn.addEventListener("click", () => {
   if (phase !== "playing" || turn !== mySeat || dice || optimisticRoll) return;
+  clearOptimisticRoll();
   optimisticRoll = true;
+  optimisticRollTimer = setTimeout(rollbackOptimisticRoll, 2000);
   rollBtn.disabled = true;
   diceEl.classList.add("rolling");
   if (window.MiniArcadeSound) MiniArcadeSound.dice();

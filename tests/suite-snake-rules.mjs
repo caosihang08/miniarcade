@@ -136,10 +136,10 @@ export default async function run() {
       `body=${r1.deaths.map((d) => d.id)} head=${r2.deaths.map((d) => d.id)}`);
   }
 
-  // ===== 6. 一帧内两蛇交叉 → 不算撞（只判新头格子）=====
+  // ===== 6. 一帧内两蛇交叉 → 仅当新头与所有蛇身均不相交才存活；穿颈 / 对穿 / 加速跨头一律判死 =====
   {
     const st = blank();
-    // A 在 (10,10) 向右，B 在 (11,9) 向下：两条路径交叉但新头不在同一格
+    // A 在 (10,10) 向右，B 在 (11,8) 向下：新头 (11,10) 与 (11,9) 都不踩对方任何一格
     const a = mkSnake(st, 1, [10, 10], 1, 3);
     const b = mkSnake(st, 2, [11, 8], 2, 3);
     const r = S.step(st, 0);
@@ -149,6 +149,37 @@ export default async function run() {
     check("交叉：A 的新头是 (11,10)、B 的新头是 (11,9)",
       a.body[0][0] === 11 && a.body[0][1] === 10 && b.body[0][0] === 11 && b.body[0][1] === 9,
       `${JSON.stringify(a.body[0])} / ${JSON.stringify(b.body[0])}`);
+  }
+  {
+    // 回归：垂直穿颈（A 新头正好踩到 B 的旧头 = B 本帧的新颈部）→ 必须判 A 死，绝不能形成交叉共存
+    const st = blank();
+    const b = mkSnake(st, 2, [10, 10], 1, 4);   // B 向右：旧头 (10,10) 本帧变为颈部
+    const a = mkSnake(st, 1, [10, 9], 2, 4);    // A 向下：新头正好踩到 (10,10)
+    const r = S.step(st, 0);
+    check("防穿身：垂直切入对手旧头（新颈部）→ 切入方必死、绝不交叉共存",
+      a.alive === false && b.alive === true && r.deaths.length === 1 && r.deaths[0].id === 1 && r.deaths[0].killer === 2,
+      JSON.stringify(r.deaths));
+  }
+  {
+    // 回归：相邻面对面对穿换位（A 在 (10,10) 向右、B 在 (11,10) 向左）→ 同归于尽，绝不幽灵对穿
+    const st = blank();
+    const a = mkSnake(st, 1, [10, 10], 1, 3);
+    const b = mkSnake(st, 2, [11, 10], 3, 3);
+    const r = S.step(st, 0);
+    check("防穿身：相邻蛇头对冲换位 → 同归于尽、绝不对穿",
+      a.alive === false && b.alive === false && r.deaths.length === 2,
+      JSON.stringify(r.deaths));
+  }
+  {
+    // 回归：加速蛇单步跨过横向蛇旧头（A 加速向右 (11,10)->(12,10)，B 在 (11,10) 向下）→ A 必死
+    const st = blank();
+    const a = mkSnake(st, 1, [10, 10], 1, 6);
+    a.boost = true;
+    const b = mkSnake(st, 2, [11, 10], 2, 4);
+    const r = S.step(st, 0);
+    check("防穿身：加速跨过对手旧头 → 加速方必死、绝不穿身",
+      a.alive === false && b.alive === true && r.deaths.length === 1 && r.deaths[0].id === 1,
+      JSON.stringify(r.deaths));
   }
 
   // ===== 7. 死亡蛇身体转食物、不再阻挡 =====

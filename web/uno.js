@@ -413,21 +413,14 @@ function handleMessage(data) {
       showNotice("战绩写入失败，排行榜可能未更新", "error");
       break;
     case "error":
-      if (optimisticUno) {
-        hand = optimisticUno.hand;
-        topCard = optimisticUno.topCard;
-        currentColor = optimisticUno.currentColor;
-        turn = optimisticUno.turn;
-        optimisticUno = null;
-        render();
-      }
+      rollbackOptimisticUno();
       showNotice(data.text, "error");
       break;
   }
 }
 
 function applyState(s) {
-  optimisticUno = null;
+  clearOptimisticUno();
   mySeat = s.you;
   if (s.hostUid !== undefined) hostUid = s.hostUid || "";
   phase = s.phase;
@@ -737,8 +730,24 @@ function onCardClick(card) {
 }
 
 let optimisticUno = null;
+let optimisticUnoTimer = null;
+function clearOptimisticUno() {
+  optimisticUno = null;
+  if (optimisticUnoTimer) { clearTimeout(optimisticUnoTimer); optimisticUnoTimer = null; }
+}
+function rollbackOptimisticUno() {
+  if (!optimisticUno) return;
+  hand = optimisticUno.hand;
+  topCard = optimisticUno.topCard;
+  currentColor = optimisticUno.currentColor;
+  turn = optimisticUno.turn;
+  clearOptimisticUno();
+  render();
+}
 function playOptimisticUno(card, chosenColor) {
+  clearOptimisticUno();
   optimisticUno = { hand: hand.slice(), topCard, currentColor, turn };
+  optimisticUnoTimer = setTimeout(rollbackOptimisticUno, 2000);
   hand = hand.filter((c) => c && c.i !== card.i);
   topCard = card;
   currentColor = chosenColor || card.c || currentColor;

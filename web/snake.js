@@ -508,24 +508,30 @@ function applyFrame(data) {
     // unshift 把 prevBody 一起改掉，插值永远等于「现在」，看起来完全没效果而且极难查。
     const prev = sn.body;
     sn.prevBody = prev;
+    const authBody = data.bodies && data.bodies[String(id)];
     const next = new Array(prev.length + 1);
-    next[0] = [x, y];
-    for (let i = 1; i < next.length; i++) next[i] = prev[i - 1] || prev[prev.length - 1] || [x, y];
-    // 加速帧单步跨 2 格：补上中间格，避免蛇身链出现 1 格断层
-    if (prev.length > 0) {
-      const dx2 = x - prev[0][0];
-      const dy2 = y - prev[0][1];
-      if ((Math.abs(dx2) === 2 && dy2 === 0) || (Math.abs(dy2) === 2 && dx2 === 0)) {
-        next.splice(1, 0, [prev[0][0] + dx2 / 2, prev[0][1] + dy2 / 2]);
+    if (Array.isArray(authBody) && authBody.length) {
+      sn.body = authBody.map((c) => [c[0], c[1]]);
+    } else {
+      next[0] = [x, y];
+      for (let i = 1; i < next.length; i++) next[i] = prev[i - 1] || prev[prev.length - 1] || [x, y];
+      // 加速帧单步跨 2 格：补上中间格，避免蛇身链出现 1 格断层
+      if (prev.length > 0) {
+        const dx2 = x - prev[0][0];
+        const dy2 = y - prev[0][1];
+        if ((Math.abs(dx2) === 2 && dy2 === 0) || (Math.abs(dy2) === 2 && dx2 === 0)) {
+          next.splice(1, 0, [prev[0][0] + dx2 / 2, prev[0][1] + dy2 / 2]);
+        }
       }
+      while (next.length > Math.max(1, len)) next.pop();
+      sn.body = next;
     }
-    while (next.length > Math.max(1, len)) next.pop();
-    sn.body = next;
+    const curBody = sn.body;
     pushHist(sn, now);
     // 头部朝向：身体相邻两格之差（长度 1 时沿用上一次的方向）
-    if (next.length >= 2) {
-      const dx = next[0][0] - next[1][0];
-      const dy = next[0][1] - next[1][1];
+    if (curBody.length >= 2) {
+      const dx = curBody[0][0] - curBody[1][0];
+      const dy = curBody[0][1] - curBody[1][1];
       if (dx || dy) { sn.dirX = dx; sn.dirY = dy; }
     }
   }
@@ -1067,21 +1073,12 @@ function drawOneSnake(ctx, sn, cell, now, target, prep, lite, cssW, cssH) {
   if (sn.ghost) drawGhost(ctx, cell, sn, now);
   if (!sn.alive || !sn.body.length) return;
   const mine = myPlayer > 0 && sn.id === myPlayer;
-  // 自己的蛇采用紧缓冲（仅落后约 45–52ms），比全员缓冲快 60–160ms，手感无粘滞
-  const effTarget = (mine && !prep) ? (now - Math.min(frameDelayMs * 0.42, 52)) : target;
-  const sample = sampleBody(sn, effTarget);
+  // 所有蛇必须严格对齐同一条时间轴 target！若己方蛇比别人超前 1–2 帧渲染，
+  // 视觉上就会直接穿过对方尚未离开的身体，造成「明显交叉却没淘汰」的严重错觉。
+  const sample = sampleBody(sn, target);
   const pts = lerpBody(sn, sample.a, sample.b, sample.t);
   const n = sn.ptsLen;
-  // 自己的蛇帧间平滑前推：避免在紧缓冲到达最新帧时产生半帧停顿
-  const predFresh = mine && !prep && sn.predTurnAt && (now - sn.predTurnAt) < 200;
-  if (mine && !prep && sample.overMs > 0) {
-    const stepMs = sn.boost ? 33 : 66;
-    const lead = Math.min(0.75, sample.overMs / stepMs);
-    const lx = predFresh ? sn.visualDirX : sn.dirX;
-    const ly = predFresh ? sn.visualDirY : sn.dirY;
-    pts[0][0] += lx * lead;
-    pts[0][1] += ly * lead;
-  }
+  const predFresh = mine && !prep && sn.predTurnAt && (now - sn.predTurnAt) < 160;
   // 本地预测：只动自己的头，偏移最多 0.5 格，120ms 内回落到 0。
   // 缓冲插值会晚 1.3 个 tick 显示，这点预测用来补回「按键到看见转向」的延迟。
   if (mine && sn.predictedAt) {
@@ -1740,7 +1737,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    S = await import("/snake-core.js?v=20261211b");
+    S = await import("/snake-core.js?v=20261211c");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

@@ -320,6 +320,7 @@ export class SnakeRoom extends RoomCore {
       return false;
     }
     let changed = false;
+    let stepped = 0;
     for (let i = 0; i < steps; i++) {
       state.lastTickAt += S.TICK_MS;
       const before = new Map();
@@ -327,9 +328,11 @@ export class SnakeRoom extends RoomCore {
       const r = S.step(state.game, state.lastTickAt);
       if (!r.changed) break;
       changed = true;
+      stepped += 1;
       this.afterStep(state, r, before);
       if (state.game.over) break;
     }
+    if (stepped > 1) this._needFullSync = true;
     return changed;
   }
 
@@ -411,6 +414,12 @@ export class SnakeRoom extends RoomCore {
     // 同一 tick 重复发帧对客户端毫无用处（旧帧会被直接丢弃），
     // 但服务端要为 12 个连接各序列化发送一遍 —— 人越多越亏。
     if (state.frameSentTick === g.tick) return;
+    // 罕见的多帧补算（steps > 1）：直接发全量蛇身，防止客户端缺中间拐点画斜线穿身
+    if (this._needFullSync) {
+      this._needFullSync = false;
+      this.broadcastFull(state);
+      return;
+    }
     state.frameSentTick = g.tick;
     const addedMap = this._pendingFoodAdded || new Map();
     const removedSet = this._pendingFoodRemoved || new Set();
@@ -438,9 +447,14 @@ export class SnakeRoom extends RoomCore {
       if (!a) continue;
       if (a.player === 0) {
         if (!spectatorOk) continue;      // 观战者降频
-        // 观战者每 SPECTATE_EVERY 帧收一次：下发当前全量食物，避免跳过帧导致幽灵食物残留
+        // 观战者每 SPECTATE_EVERY 帧收一次：下发当前全量食物 + 完整蛇身，避免隔帧转向出现斜线断层
         if (!spectatorData) {
-          const specMsg = { type: "snake", t: snap.t, s: snap.s, f: S.snapshot(g, { food: true }).f };
+          const bodies = {};
+          for (const id of Object.keys(g.snakes)) {
+            const sn = g.snakes[id];
+            if (sn && sn.alive) bodies[id] = sn.body;
+          }
+          const specMsg = { type: "snake", t: snap.t, s: snap.s, f: S.snapshot(g, { food: true }).f, bodies };
           if (snap.d) specMsg.d = snap.d;
           spectatorData = JSON.stringify(specMsg);
         }

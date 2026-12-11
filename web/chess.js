@@ -341,14 +341,7 @@ function handleMessage(data) {
       showNotice("战绩写入失败，排行榜可能未更新", "error");
       break;
     case "error":
-      if (optimisticChess) {
-        board = optimisticChess.board;
-        turn = optimisticChess.turn;
-        lastMove = optimisticChess.lastMove;
-        inCheck = optimisticChess.inCheck;
-        optimisticChess = null;
-        updateStatus();
-      }
+      rollbackOptimisticChess();
       showNotice(data.text, "error");
       clearSelection();
       renderBoard();
@@ -358,7 +351,7 @@ function handleMessage(data) {
 
 // 应用服务器下发的完整状态快照
 function applySnapshot(data) {
-  optimisticChess = null;
+  clearOptimisticChess();
   if (data.hostUid !== undefined) hostUid = data.hostUid || "";
   board = data.board || [];
   phase = data.phase;
@@ -395,8 +388,9 @@ function applyMoveMessage(data) {
     && optimisticChess.from.r === data.from.r && optimisticChess.from.c === data.from.c
     && optimisticChess.to.r === data.to.r && optimisticChess.to.c === data.to.c;
   const optCaptured = !!(matchedOpt && optimisticChess.captured);
-  optimisticChess = null;
-  const movedPiece = data.from && board[data.from.r] ? board[data.from.r][data.from.c] : null;
+  const optPiece = matchedOpt ? optimisticChess.piece : null;
+  clearOptimisticChess();
+  const movedPiece = optPiece || (data.from && board[data.from.r] ? board[data.from.r][data.from.c] : null);
   board = data.board || board;
   turn = data.turn;
   lastMove = { from: data.from, to: data.to };
@@ -817,13 +811,29 @@ function onCell(r, c) {
 
 // 走子：本地零延迟乐观走子（targets 已由同源 Chess.legalMovesFrom 校验）+ 服务端权威确认
 let optimisticChess = null;
+let optimisticChessTimer = null;
+function clearOptimisticChess() {
+  optimisticChess = null;
+  if (optimisticChessTimer) { clearTimeout(optimisticChessTimer); optimisticChessTimer = null; }
+}
+function rollbackOptimisticChess() {
+  if (!optimisticChess) return;
+  board = optimisticChess.board;
+  turn = optimisticChess.turn;
+  lastMove = optimisticChess.lastMove;
+  inCheck = optimisticChess.inCheck;
+  clearOptimisticChess();
+  updateStatus();
+  renderBoard();
+}
 function sendMove(from, to) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   const seq = Array.isArray(moves) ? moves.length : 0;
   const piece = board[from.r] && board[from.r][from.c];
   const captured = board[to.r] && board[to.r][to.c];
   if (piece) {
-    optimisticChess = { board, turn, lastMove, inCheck, from, to, captured };
+    clearOptimisticChess();
+    optimisticChess = { board, turn, lastMove, inCheck, from, to, piece, captured };
     const nextBoard = board.map((row) => row.slice());
     nextBoard[to.r][to.c] = piece;
     nextBoard[from.r][from.c] = null;
@@ -833,6 +843,7 @@ function sendMove(from, to) {
     inCheck = "";
     MiniArcadeSound.stone(piece.side === RED ? 1 : 2);
     if (captured) MiniArcadeSound.capture();
+    optimisticChessTimer = setTimeout(rollbackOptimisticChess, 2000);
   }
   clearSelection();
   ws.send(JSON.stringify({ type: "chess_move", from, to, seq }));

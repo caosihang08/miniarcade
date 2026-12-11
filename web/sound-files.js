@@ -7,11 +7,11 @@ window.MiniArcadeSoundFiles = (() => {
   // 放在 web/audio/ 下，同源加载，不需要改 CSP。
   // 想换成自己的录音：直接覆盖同名文件即可，不用改代码。
   const VOICE_FILES = {
-    didao: "audio/didao.wav?v=20261211b"
+    didao: "audio/didao.wav?v=20261211c"
   };
   // 背景音乐按顺序尝试：第一个能解码的才会用（mp3 兼容性最好，m4a 留给个别环境）
   const BGM_SOURCES = {
-    ludo: ["audio/ludo-bgm.mp3?v=20261211b", "audio/ludo-bgm.m4a?v=20261211b"]
+    ludo: ["audio/ludo-bgm.mp3?v=20261211c", "audio/ludo-bgm.m4a?v=20261211c"]
   };
   const fileState = {};   // key -> { ok: boolean, why?: string }
   const bgm = { el: null, key: "", srcIndex: 0, want: "", blocked: false, disarm: null, failed: {} };

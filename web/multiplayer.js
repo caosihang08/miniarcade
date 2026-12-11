@@ -295,7 +295,7 @@ function handleMessage(data) {
         && optimisticMove.row === data.row
         && optimisticMove.col === data.col
         && optimisticMove.player === data.player;
-      optimisticMove = null;
+      clearOptimisticMove();
       board = data.board;
       currentPlayer = data.currentPlayer;
       lastMove = { row: data.row, col: data.col };
@@ -313,6 +313,7 @@ function handleMessage(data) {
       break;
     }
     case "result":
+      clearOptimisticMove();
       winner = data.winner;
       winLine = data.winLine || [];
       lastResultReason = data.reason || "five";
@@ -398,14 +399,7 @@ function handleMessage(data) {
       showNotice("战绩写入失败，排行榜可能未更新", "error");
       break;
     case "error":
-      if (optimisticMove) {
-        if (board[optimisticMove.row]) board[optimisticMove.row][optimisticMove.col] = 0;
-        currentPlayer = optimisticMove.player;
-        lastMove = optimisticMove.prevLast;
-        optimisticMove = null;
-        updateStatus();
-        drawBoard();
-      }
+      rollbackOptimisticMove();
       showNotice(data.text, "error");
       break;
   }
@@ -413,7 +407,7 @@ function handleMessage(data) {
 
 // 应用服务器下发的完整状态快照
 function applySnapshot(data) {
-  optimisticMove = null;
+  clearOptimisticMove();
   if (data.hostUid !== undefined) hostUid = data.hostUid || "";
   board = data.board;
   phase = data.phase;
@@ -709,6 +703,20 @@ function updateControlsUI() {
 
 // 画棋盘（复用 225 个格子 DOM 节点，不再每手销毁重建 225 个节点与监听）
 let optimisticMove = null;
+let optimisticMoveTimer = null;
+function clearOptimisticMove() {
+  optimisticMove = null;
+  if (optimisticMoveTimer) { clearTimeout(optimisticMoveTimer); optimisticMoveTimer = null; }
+}
+function rollbackOptimisticMove() {
+  if (!optimisticMove) return;
+  if (board[optimisticMove.row]) board[optimisticMove.row][optimisticMove.col] = 0;
+  currentPlayer = optimisticMove.player;
+  lastMove = optimisticMove.prevLast;
+  clearOptimisticMove();
+  updateStatus();
+  drawBoard();
+}
 let boardCells = null;
 
 function ensureBoardCells() {
@@ -778,7 +786,9 @@ function drawBoard() {
 
 // 落子：本地零延迟乐观落子 + 服务端权威确认（若被拒则自动回滚）
 function commitMove(row, col) {
+  clearOptimisticMove();
   optimisticMove = { row, col, player: myPlayer, prevLast: lastMove };
+  optimisticMoveTimer = setTimeout(rollbackOptimisticMove, 2000);
   board[row][col] = myPlayer;
   lastMove = { row, col };
   currentPlayer = myPlayer === 1 ? 2 : 1;

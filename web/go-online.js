@@ -306,7 +306,7 @@ function handleMessage(data) {
         && optimisticGo.row === data.row
         && optimisticGo.col === data.col
         && optimisticGo.player === data.player;
-      optimisticGo = null;
+      clearOptimisticGo();
       go = data.go;
       syncClock(data);
       pendingCell = null;
@@ -417,13 +417,7 @@ function handleMessage(data) {
       showNotice("战绩写入失败，排行榜可能未更新", "error");
       break;
     case "error":
-      if (optimisticGo) {
-        go = optimisticGo.backup;
-        optimisticGo = null;
-        updateStatus();
-        drawBoard();
-        updateControlsUI();
-      }
+      rollbackOptimisticGo();
       showNotice(data.text, "error");
       break;
   }
@@ -431,7 +425,7 @@ function handleMessage(data) {
 
 // 应用服务器下发的完整状态快照
 function applySnapshot(data) {
-  optimisticGo = null;
+  clearOptimisticGo();
   if (data.hostUid !== undefined) hostUid = data.hostUid || "";
   if (data.go) go = data.go;
   phase = data.phase || phase;
@@ -807,6 +801,19 @@ function drawBoard() {
 
 // 落子：本地用同源 go-core 做即时合法性校验 + 零延迟预览落子/提子，服务端权威确认（拒则回滚）
 let optimisticGo = null;
+let optimisticGoTimer = null;
+function clearOptimisticGo() {
+  optimisticGo = null;
+  if (optimisticGoTimer) { clearTimeout(optimisticGoTimer); optimisticGoTimer = null; }
+}
+function rollbackOptimisticGo() {
+  if (!optimisticGo) return;
+  go = optimisticGo.backup;
+  clearOptimisticGo();
+  updateStatus();
+  drawBoard();
+  updateControlsUI();
+}
 function commitGoMove(row, col) {
   if (Go && typeof Go.play === "function" && go && Array.isArray(go.board)) {
     const clone = {
@@ -820,7 +827,9 @@ function commitGoMove(row, col) {
       showNotice(res.reason || "这里不能落子", "error");
       return;
     }
+    clearOptimisticGo();
     optimisticGo = { backup: go, row, col, player: myPlayer };
+    optimisticGoTimer = setTimeout(rollbackOptimisticGo, 2000);
     go = clone;
     pendingCell = null;
     MiniArcadeSound.stone(myPlayer);

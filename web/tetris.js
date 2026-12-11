@@ -212,6 +212,8 @@ function predictLocalOp(type, extra) {
     if (cleared.cleared >= 4) MiniArcadeSound.count();
     else if (cleared.cleared > 0) MiniArcadeSound.take();
     else MiniArcadeSound.stone(1);
+    // 待落垃圾行会在本次锁定时抬升盘面（洞口随机由服务端决定）：加屏障等服务端回包再发下一块操作，避免误操作
+    if (me && me.pending > 0 && cleared.cleared === 0) barrierInFlight = true;
     boardDirty = true;
     renderBoard();
     renderSide();
@@ -229,6 +231,8 @@ function predictLocalOp(type, extra) {
     predHoldUsed = true;
     localCur = T.isTopOut(b, nextType) ? null : T.spawnPiece(b, nextType);
     localDropAt = Date.now();
+    // 待落垃圾行会在本次锁定时抬升盘面（洞口随机由服务端决定）：加屏障等服务端回包再发下一块操作，避免误操作
+    if (me && me.pending > 0 && cleared.cleared === 0) barrierInFlight = true;
     boardDirty = true;
     renderBoard();
     renderSide();
@@ -489,6 +493,7 @@ function handleMessage(data) {
 
 function applySnapshot(data) {
   const prevActSeq = actSeq;
+  const prevBoardRows = me && me.board ? JSON.stringify(me.board) : "";
   phase = data.phase || phase;
   actSeq = Number(data.actSeq) || 0;
   winner = Number(data.winner) || 0;
@@ -516,7 +521,8 @@ function applySnapshot(data) {
   } else {
     nextSendSeq = actSeq;
   }
-  if (inFlightCount === 0 || !predBoard || !localCur || phase !== "playing") {
+  const serverBoardChanged = actSeq === prevActSeq && me && me.board && JSON.stringify(me.board) !== prevBoardRows;
+  if (inFlightCount === 0 || !predBoard || !localCur || phase !== "playing" || serverBoardChanged) {
     syncPredFromMe();
   } else {
     boardDirty = true;
@@ -1338,7 +1344,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    T = await import("/tetris-core.js?v=20261211b");
+    T = await import("/tetris-core.js?v=20261211c");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;
