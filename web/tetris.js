@@ -139,43 +139,79 @@ let wasKicked = false;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 
-// ===== 操作队列：一次只发一条，等服务端 ack（state 推进）再发下一条 =====
+// ===== 操作队列：本地即时预测 + 滑动窗口管线（最多 4 条在途，消除逐条等 RTT 的粘滞感）=====
 const opQueue = [];
-let inFlight = false;
+const MAX_IN_FLIGHT = 4;
+let inFlightCount = 0;
+let nextSendSeq = 0;
+let barrierInFlight = false;
 let inFlightTimer = null;
 
 function send(msg) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
+function predictLocalOp(type, extra) {
+  if (!me || !me.board || !localCur) return;
+  if (type === "move") {
+    const m = T.tryMove(me.board, localCur, Number(extra && extra.dir) < 0 ? -1 : 1, 0);
+    if (m) { localCur = m; renderBoard(); }
+  } else if (type === "rotate") {
+    const r = T.tryRotate(me.board, localCur, Number(extra && extra.dir) < 0 ? -1 : 1);
+    if (r) { localCur = r; renderBoard(); }
+  } else if (type === "softdrop") {
+    const m = T.tryMove(me.board, localCur, 0, 1);
+    if (m) { localCur = m; localDropAt = Date.now(); renderBoard(); }
+  }
+}
+
 function enqueueOp(type, extra) {
   if (phase !== "playing" || myPlayer === 0) return;
-  if (opQueue.length >= 6) opQueue.shift();   // 堆积太多就丢最旧的，避免越按越滞后
-  opQueue.push({ type, ...(extra || {}) });
+  if (opQueue.length >= 8) opQueue.shift();   // 堆积太多就丢最旧的，避免越按越滞后
+  const payload = { type, ...(extra || {}) };
+  opQueue.push(payload);
+  predictLocalOp(type, extra);
   pumpOps();
 }
 
-let inFlightSeq = -1;
 let joinedRoomId = "";
 
-function pumpOps() {
-  if (inFlight || !opQueue.length) return;
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  const op = opQueue.shift();
-  inFlight = true;
-  inFlightSeq = actSeq;
-  send({ ...op, seq: actSeq });
-  clearTimeout(inFlightTimer);
-  inFlightTimer = setTimeout(() => { inFlight = false; inFlightSeq = -1; pumpOps(); }, 700);
-}
-
-function ackOps() {
-  if (!inFlight) return;
-  inFlight = false;
-  inFlightSeq = -1;
+function resetOpPipeline(seq) {
+  opQueue.length = 0;
+  inFlightCount = 0;
+  barrierInFlight = false;
+  nextSendSeq = seq;
   clearTimeout(inFlightTimer);
   inFlightTimer = null;
-  pumpOps();
+}
+
+function pumpOps() {
+  if (!opQueue.length) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (inFlightCount === 0) {
+    nextSendSeq = actSeq;
+    barrierInFlight = false;
+  }
+  let sent = false;
+  while (opQueue.length && inFlightCount < MAX_IN_FLIGHT && !barrierInFlight) {
+    const op = opQueue.shift();
+    const sendSeq = nextSendSeq++;
+    inFlightCount++;
+    if (op.type === "harddrop" || op.type === "hold") barrierInFlight = true;
+    send(sendSeq === actSeq ? { ...op, seq: actSeq } : { ...op, seq: sendSeq });
+    sent = true;
+  }
+  if (sent) {
+    clearTimeout(inFlightTimer);
+    inFlightTimer = setTimeout(() => {
+      inFlightCount = 0;
+      barrierInFlight = false;
+      nextSendSeq = actSeq;
+      if (me && me.cur) localCur = { ...me.cur };
+      renderBoard();
+      pumpOps();
+    }, 700);
+  }
 }
 
 // ===== 连接房间 =====
@@ -278,8 +314,7 @@ function handleMessage(data) {
       break;
     case "started":
       MiniArcadeSound.start();
-      opQueue.length = 0;
-      inFlight = false;
+      resetOpPipeline(0);
       if (window.MiniArcadeOdds) MiniArcadeOdds.reset();
       if (window.MiniArcadeCheer) MiniArcadeCheer.reset();
       if (feed) {
@@ -368,12 +403,15 @@ function handleMessage(data) {
       break;
     case "error":
       showNotice(data.text, "error");
-      if (!inFlight || phase !== "playing" || actSeq > inFlightSeq) ackOps();
+      resetOpPipeline(actSeq);
+      if (me && me.cur) localCur = { ...me.cur };
+      renderBoard();
       break;
   }
 }
 
 function applySnapshot(data) {
+  const prevActSeq = actSeq;
   phase = data.phase || phase;
   actSeq = Number(data.actSeq) || 0;
   winner = Number(data.winner) || 0;
@@ -386,13 +424,30 @@ function applySnapshot(data) {
   matchLeftAt = Date.now();
   if (data.gameId) gameId = data.gameId;
   if (Array.isArray(data.players)) playersList = data.players;
+  if (phase !== "playing") {
+    resetOpPipeline(actSeq);
+  } else if (inFlightCount > 0) {
+    if (actSeq >= nextSendSeq) {
+      inFlightCount = 0;
+      barrierInFlight = false;
+      nextSendSeq = actSeq;
+      clearTimeout(inFlightTimer);
+      inFlightTimer = null;
+    } else if (actSeq > prevActSeq) {
+      inFlightCount = Math.max(0, nextSendSeq - actSeq);
+    }
+  } else {
+    nextSendSeq = actSeq;
+  }
   if (me && me.cur) {
-    localCur = { ...me.cur };
-    localDropAt = Date.now();
+    if (inFlightCount === 0 || !localCur || localCur.type !== me.cur.type || Math.abs(localCur.y - me.cur.y) > 4) {
+      localCur = { ...me.cur };
+      localDropAt = Date.now();
+    }
   } else {
     localCur = null;
   }
-  if (!inFlight || phase !== "playing" || actSeq > inFlightSeq) ackOps();
+  pumpOps();
   updatePlayersBar();
   updateStatus();
   updateControlsUI();
@@ -439,8 +494,7 @@ function applyResult(data) {
   resultReason = data.reason || "";
   if (data.gameId) gameId = data.gameId;
   phase = "finished";
-  opQueue.length = 0;
-  inFlight = false;
+  resetOpPipeline(actSeq);
   if (winner === 0) MiniArcadeSound.resign();
   else if (winner === myPlayer) MiniArcadeSound.win();
   else MiniArcadeSound.lose();
@@ -614,18 +668,25 @@ function renderFoe() {
   }
 }
 
+let lastStatsSig = "";
 function updateStats() {
   const my = me || (both && myPlayer === 0 ? both["1"] : null);
   const other = foe || (both && myPlayer === 0 ? both["2"] : null);
-  if (myLinesEl) myLinesEl.textContent = String((my && my.lines) || 0);
-  if (myComboEl) myComboEl.textContent = my && my.combo >= 0 ? String(my.combo + 1) : "-";
-  if (foeLinesEl) foeLinesEl.textContent = String((other && other.lines) || 0);
-  if (garbageCountEl) garbageCountEl.textContent = String((my && my.pending) || 0);
-  if (foeTitle) {
-    foeTitle.textContent = myPlayer === 0 ? "双方" : `对手（${seatName(myPlayer === 1 ? 2 : 1)}）`;
-  }
+  const myLines = (my && my.lines) || 0;
+  const myCombo = my && my.combo >= 0 ? String(my.combo + 1) : "-";
+  const foeLines = (other && other.lines) || 0;
+  const pending = (my && my.pending) || 0;
+  const titleText = myPlayer === 0 ? "双方" : `对手（${seatName(myPlayer === 1 ? 2 : 1)}）`;
   const left = Math.max(0, matchLeftMs - (Date.now() - matchLeftAt));
   const sec = Math.ceil(left / 1000);
+  const sig = `${myLines}|${myCombo}|${foeLines}|${pending}|${titleText}|${sec}`;
+  if (sig === lastStatsSig) return;
+  lastStatsSig = sig;
+  if (myLinesEl) myLinesEl.textContent = String(myLines);
+  if (myComboEl) myComboEl.textContent = myCombo;
+  if (foeLinesEl) foeLinesEl.textContent = String(foeLines);
+  if (garbageCountEl) garbageCountEl.textContent = String(pending);
+  if (foeTitle) foeTitle.textContent = titleText;
   if (matchLeftEl) matchLeftEl.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 }
 
@@ -640,17 +701,21 @@ function updateStatus() {
   }
 }
 
+let lastPlayersSig = "";
 function updatePlayersBar() {
   if (!playersBar) return;
-  playersBar.textContent = "";
   const seated = playersList.filter((p) => Number(p.player) > 0);
+  const specs = playersList.length - seated.length;
+  const sig = `${myPlayer}|${specs}|` + seated.map((p) => `${p.player}:${p.name}:${p.isBot ? 1 : 0}`).join(",");
+  if (sig === lastPlayersSig) return;
+  lastPlayersSig = sig;
+  playersBar.textContent = "";
   for (const p of seated) {
     const chip = document.createElement("span");
     chip.className = "player-chip" + (Number(p.player) === Number(myPlayer) ? " mine" : "");
     chip.textContent = `${p.player} 号位 ${p.name}${p.isBot ? "（电脑）" : ""}`;
     playersBar.appendChild(chip);
   }
-  const specs = playersList.filter((p) => Number(p.player) === 0).length;
   if (spectatorsBtn) spectatorsBtn.classList.toggle("hidden", specs === 0);
   if (spectatorsLabel) spectatorsLabel.textContent = `观战 ${specs} 人`;
 }
@@ -1145,7 +1210,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    T = await import("/tetris-core.js?v=20261210g");
+    T = await import("/tetris-core.js?v=20261211a");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

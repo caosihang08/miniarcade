@@ -50,13 +50,27 @@ export class RoomCore extends DurableObject {
     return next;
   }
 
-  // ===== 状态存取 =====
+  // ===== 状态存取（内存热缓存 + 按需节流落盘，避免每次消息都读/写 DO 存储）=====
   async getState() {
-    return (await this.ctx.storage.get("state")) || this.defaultState();
+    if (this._stateCache) return this._stateCache;
+    const st = (await this.ctx.storage.get("state")) || this.defaultState();
+    this._stateCache = st;
+    return st;
   }
 
   async setState(state) {
+    this._stateCache = state;
+    this._persistAt = Date.now();
     await this.ctx.storage.put("state", state);
+  }
+
+  // 高频操作节流落盘：内存态立即可见，存储写最多每 intervalMs 一次（关键节点仍调 setState 立刻落盘）
+  persistSoon(state, intervalMs = 200) {
+    this._stateCache = state;
+    const now = Date.now();
+    if (now - (this._persistAt || 0) < intervalMs) return Promise.resolve();
+    this._persistAt = now;
+    return this.ctx.storage.put("state", state);
   }
 
   // ===== T0 事件底座：只加记录，不改任何判定 =====
@@ -692,8 +706,16 @@ export class RoomCore extends DurableObject {
     return true;
   }
 
-  // 钩子：清空存储后顺手清子类内存缓存（例如 SnakeRoom._snakeState）
-  clearCache() { /* 子类按需覆盖 */ }
+  // 钩子：清空存储后顺手清内存缓存（状态 / 定时器 / alarm / 同步节流）
+  clearCache() {
+    this._stateCache = null;
+    this._timers = null;
+    this._alarmAt = null;
+    this._nextReclaimAt = 0;
+    this._persistAt = 0;
+    this._syncKey = "";
+    this._syncAt = 0;
+  }
 
   // 解散：清在局标记 → 通知所有人 → 关连接 → 删房间号 → 清 DO 存储
   async dissolveRoom(state, text) {
@@ -856,13 +878,18 @@ export class RoomCore extends DurableObject {
     await this.armAlarmAt(Date.now() + this.cfg().graceMs + 5000);
   }
 
-  // 一个 DO 同时只能有一个 alarm：只把时间往前提，不覆盖更早的排程
+  // 一个 DO 同时只能有一个 alarm：用内存缓存避免高频 tick 反复 storage.getAlarm()
   async armAlarmAt(t) {
-    const cur = await this.ctx.storage.getAlarm();
-    if (cur == null || t < cur) await this.ctx.storage.setAlarm(t);
+    if (this._alarmAt === undefined) {
+      this._alarmAt = await this.ctx.storage.getAlarm();
+    }
+    if (this._alarmAt == null || t < this._alarmAt) {
+      this._alarmAt = t;
+      await this.ctx.storage.setAlarm(t);
+    }
   }
 
-  // 串行化对 storage["timers"] 的读改写，防止并发/未 await 的 queueTimer/cancelTimer 互相覆盖
+  // 串行化对 timers 的读改写，防止并发/未 await 的 queueTimer/cancelTimer 互相覆盖
   _withTimersLock(fn) {
     const prev = this._timerChain || Promise.resolve();
     const next = prev.catch(() => {}).then(fn);
@@ -870,17 +897,32 @@ export class RoomCore extends DurableObject {
     return next;
   }
 
-  // ===== 持久化定时器（alarm 驱动）=====
-  // setTimeout 在 DO 休眠后会被丢弃（四个 DO 都用了 hibernation WebSocket，
-  // 玩家在线时也可能休眠），所以待触发的定时器放在 storage 里，由 alarm 统一触发。
-  // 同类定时器只保留最早的一个：到点时子类重新读状态确认再动手，不会重复执行。
+  async _loadTimers() {
+    if (!Array.isArray(this._timers)) {
+      this._timers = (await this.ctx.storage.get("timers")) || [];
+    }
+    return this._timers;
+  }
+
+  hasTimer(kind) {
+    return Array.isArray(this._timers) && this._timers.some((t) => t.kind === kind);
+  }
+
+  // ===== 持久化定时器（alarm 驱动 + 内存热缓存）=====
+  // setTimeout 在 DO 休眠后会被丢弃，所以待触发的定时器放在 storage 里，由 alarm 统一触发；
+  // 内存镜像 this._timers 消除高频 tick 下每次重复 storage.get("timers") 的开销。
   async queueTimer(kind, at, payload = null) {
     return this._withTimersLock(async () => {
-      const list = (await this.ctx.storage.get("timers")) || [];
+      const list = await this._loadTimers();
       const cur = list.find((t) => t.kind === kind);
-      if (cur && cur.at <= at) return;
+      if (cur && cur.at <= at) {
+        // 已排了更早的同类定时器：无需写盘，只确保 alarm 不晚于它
+        await this.armAlarmAt(cur.at);
+        return;
+      }
       const kept = list.filter((t) => t.kind !== kind);
       kept.push({ kind, at, payload });
+      this._timers = kept;
       await this.ctx.storage.put("timers", kept);
       await this.armAlarmAt(Math.min(...kept.map((t) => t.at)));
     });
@@ -888,25 +930,30 @@ export class RoomCore extends DurableObject {
 
   async cancelTimer(kind) {
     return this._withTimersLock(async () => {
-      const list = (await this.ctx.storage.get("timers")) || [];
+      const list = await this._loadTimers();
       const kept = list.filter((t) => t.kind !== kind);
-      if (kept.length !== list.length) await this.ctx.storage.put("timers", kept);
+      if (kept.length !== list.length) {
+        this._timers = kept;
+        await this.ctx.storage.put("timers", kept);
+      }
     });
   }
 
   async takeDueTimers(now = Date.now()) {
     return this._withTimersLock(async () => {
-      const list = (await this.ctx.storage.get("timers")) || [];
+      const list = await this._loadTimers();
       const due = list.filter((t) => t.at <= now);
       if (!due.length) return [];
-      await this.ctx.storage.put("timers", list.filter((t) => t.at > now));
+      const rest = list.filter((t) => t.at > now);
+      this._timers = rest;
+      await this.ctx.storage.put("timers", rest);
       return due;
     });
   }
 
   async nextTimerAt() {
     return this._withTimersLock(async () => {
-      const list = (await this.ctx.storage.get("timers")) || [];
+      const list = await this._loadTimers();
       return list.length ? Math.min(...list.map((t) => t.at)) : null;
     });
   }
@@ -914,18 +961,38 @@ export class RoomCore extends DurableObject {
   // 子类按需覆盖：处理到点的定时器（人机落子、自动同意重开、结算重试）
   async onTimer() { /* 默认什么都不做 */ }
 
+  _needsReclaimNow(now) {
+    if (this.ctx.getWebSockets().length === 0) return true;
+    if (now >= (this._nextReclaimAt || 0)) return true;
+    const st = this._stateCache;
+    if (!st || !st.seats) return false;
+    const grace = this.cfg().graceMs;
+    for (const n of this.seatNumbers()) {
+      const s = st.seats[String(n)];
+      if (s && !s.connected && s.disconnectedAt && now - s.disconnectedAt > grace) return true;
+    }
+    return false;
+  }
+
   async alarm() {
+    // 醒来时当前 alarm 已经触发消耗掉，清空缓存让后续 armAlarmAt 重新排程
+    this._alarmAt = null;
+    const now = Date.now();
     // 1) 先触发到点的定时器
-    for (const t of await this.takeDueTimers()) {
+    for (const t of await this.takeDueTimers(now)) {
       try { await this.onTimer(t); } catch (e) { /* 定时任务不能让房间崩溃 */ }
     }
 
-    // 2) 再做座位过期与房间号回收
-    await this.reclaim();
+    // 2) 座位过期与房间号回收：对局高频 tick 期间节流为每 5 秒检查一次，避免 15Hz 重复抢锁与扫描
+    if (this._needsReclaimNow(Date.now())) {
+      this._nextReclaimAt = Date.now() + 5000;
+      await this.reclaim();
+    }
 
-    // 3) 还有定时器在排队：把 alarm 排到最早那个（回收检查已经排过，armAlarmAt 不会把它推后）
+    // 3) 还有定时器在排队：把 alarm 排到最早那个；若无定时器则确保至少有一次回收兜底
     const nextAt = await this.nextTimerAt();
     if (nextAt != null) await this.armAlarmAt(nextAt);
+    else if (this._alarmAt == null) await this.scheduleReclaim();
   }
 
   // 原 alarm 主体：清理过期座位 + 决定是否回收房间号
@@ -1001,10 +1068,18 @@ export class RoomCore extends DurableObject {
     await clearLiveDb(this.env, this.cfg().game, ids);
   }
 
-  // 把人数与阶段同步到 rooms 表（15 秒节流）
+  // 把人数与阶段同步到 rooms 表：人数/阶段变化时立刻同步，15 秒周期续活走 waitUntil 不阻塞对局串行锁
   async syncRoomRow(state) {
     const c = this.cfg();
-    await syncRoomRowDb(this.env, state.roomId, this.seatedCount(state), state.phase, c.maxPlayers, this);
+    const count = this.seatedCount(state);
+    const key = `${count}|${state.phase}`;
+    if (this._syncKey === key) {
+      const now = Date.now();
+      if (now - (this._syncAt || 0) < 15000) return;
+      this.ctx.waitUntil(syncRoomRowDb(this.env, state.roomId, count, state.phase, c.maxPlayers, this));
+      return;
+    }
+    await syncRoomRowDb(this.env, state.roomId, count, state.phase, c.maxPlayers, this);
   }
 
   // ===== 局内快捷发言：只允许白名单内容，带防刷屏 =====

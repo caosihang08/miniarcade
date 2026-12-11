@@ -125,18 +125,27 @@ export function spawnSnake(state, id, rnd) {
   return state.snakes[String(id)];
 }
 
-// 在随机空格补一个食物（避开所有蛇身与已有食物）
-export function spawnFood(state, kind = 0, now = 0, rnd) {
-  const occupied = new Set();
-  for (const s of Object.values(state.snakes)) {
-    if (!s || !s.alive) continue;
-    for (const [x, y] of s.body) occupied.add(`${x},${y}`);
+// 在随机空格补一个食物（避开所有蛇身与已有食物）；可复用调用方的整数占用表避免每颗食物重建 Set
+export function spawnFood(state, kind = 0, now = 0, rnd, occupiedBuf = null) {
+  let occupied = occupiedBuf;
+  if (!occupied) {
+    occupied = new Uint8Array(COLS * ROWS);
+    for (const s of Object.values(state.snakes)) {
+      if (!s || !s.alive) continue;
+      for (const [x, y] of s.body) {
+        if (inBounds(x, y)) occupied[y * COLS + x] = 1;
+      }
+    }
+    for (const f of state.food) {
+      if (inBounds(f.x, f.y)) occupied[f.y * COLS + f.x] = 1;
+    }
   }
-  for (const f of state.food) occupied.add(`${f.x},${f.y}`);
   for (let attempt = 0; attempt < 400; attempt++) {
     const x = randomInt(COLS, rnd);
     const y = randomInt(ROWS, rnd);
-    if (occupied.has(`${x},${y}`)) continue;
+    const idx = y * COLS + x;
+    if (occupied[idx]) continue;
+    occupied[idx] = 1;
     const f = { x, y, kind: kind ? 1 : 0, bornAt: now };
     state.food.push(f);
     return f;
@@ -155,7 +164,14 @@ export function initMatch(state, seats, now = Date.now(), rnd) {
   state.ranking = [];
   state.deaths = [];
   for (const seat of seats) spawnSnake(state, seat, rnd);
-  for (let i = 0; i < FOOD_TARGET; i++) spawnFood(state, 0, now, rnd);
+  const occupied = new Uint8Array(COLS * ROWS);
+  for (const s of Object.values(state.snakes)) {
+    if (!s || !s.alive) continue;
+    for (const [x, y] of s.body) {
+      if (inBounds(x, y)) occupied[y * COLS + x] = 1;
+    }
+  }
+  for (let i = 0; i < FOOD_TARGET; i++) spawnFood(state, 0, now, rnd, occupied);
   return state;
 }
 
@@ -208,24 +224,22 @@ export function step(state, now = Date.now(), rnd) {
   }
 
   // 2) 判定：新头出界 → 死；新头撞到任何蛇的身体（含自己，不含本帧所有蛇的旧头）→ 死
-  const bodies = new Set();
+  // 用平铺整数表直接存 ownerId（零字符串分配，碰撞与找击杀者均 O(1)）
+  const bodyOwner = new Int16Array(COLS * ROWS);
   for (const s of alive) {
     // 旧头不算身体（否则「头对头」和「追尾」会被误判）
-    for (let i = 1; i < s.body.length; i++) bodies.add(`${s.body[i][0]},${s.body[i][1]}`);
+    for (let i = 1; i < s.body.length; i++) {
+      const [bx, by] = s.body[i];
+      if (inBounds(bx, by) && !bodyOwner[by * COLS + bx]) bodyOwner[by * COLS + bx] = s.id;
+    }
   }
   const dead = new Map();     // id -> killer
   for (const s of alive) {
     for (const [x, y] of heads.get(s.id)) {
       if (!inBounds(x, y)) { dead.set(s.id, 0); break; }
-      if (bodies.has(`${x},${y}`)) {
-        // 找出是谁的身体
-        let killer = 0;
-        for (const o of alive) {
-          if (o.id === s.id) {
-            if (o.body.slice(1).some(([bx, by]) => bx === x && by === y)) { killer = o.id; break; }
-          } else if (o.body.slice(1).some(([bx, by]) => bx === x && by === y)) { killer = o.id; break; }
-        }
-        dead.set(s.id, killer || s.id);
+      const owner = bodyOwner[y * COLS + x];
+      if (owner) {
+        dead.set(s.id, owner);
         break;
       }
     }
@@ -238,9 +252,9 @@ export function step(state, now = Date.now(), rnd) {
   for (const s of alive) {
     if (dead.has(s.id)) continue;
     for (const [x, y] of heads.get(s.id)) {
-      const key = `${x},${y}`;
-      if (!headCell.has(key)) headCell.set(key, []);
-      const list = headCell.get(key);
+      const key = y * COLS + x;
+      let list = headCell.get(key);
+      if (!list) { list = []; headCell.set(key, list); }
       if (!list.includes(s.id)) list.push(s.id);   // 同一条蛇的多格不能算「两条蛇」
     }
   }
@@ -250,16 +264,19 @@ export function step(state, now = Date.now(), rnd) {
 
   // 4) 存活蛇的新头写入盘面，尾部按是否吃到食物决定是否弹出
   const foodAt = new Map();
-  for (const f of state.food) foodAt.set(`${f.x},${f.y}`, f);
+  for (const f of state.food) foodAt.set(f.y * COLS + f.x, f);
+  let ateAny = false;
   for (const s of alive) {
     if (dead.has(s.id)) continue;
     const h = heads.get(s.id);
     for (const [x, y] of h) {
       s.body.unshift([x, y]);
-      const f = foodAt.get(`${x},${y}`);
+      const fKey = y * COLS + x;
+      const f = foodAt.get(fKey);
       if (f) {
-        state.food = state.food.filter((x2) => x2 !== f);
-        foodAt.delete(`${x},${y}`);
+        f._eaten = true;
+        ateAny = true;
+        foodAt.delete(fKey);
         s.len += f.kind ? GOLD_LEN : 1;
         out.ate.push({ id: s.id, kind: f.kind });
       } else if (s.body.length > s.len) {
@@ -279,6 +296,7 @@ export function step(state, now = Date.now(), rnd) {
     s.frames += 1;
     if (s.len > s.maxLen) s.maxLen = s.len;
   }
+  if (ateAny) state.food = state.food.filter((f) => !f._eaten);
 
   // 5) 本帧死亡的蛇：身体立刻转为食物、不再阻挡
   for (const [id, killer] of dead.entries()) {
@@ -299,13 +317,23 @@ export function step(state, now = Date.now(), rnd) {
   }
   out.changed = true;
 
-  // 补食物 + 金色食物
-  const normal = state.food.filter((f) => f.kind === 0).length;
-  for (let i = normal; i < FOOD_TARGET; i++) spawnFood(state, 0, now, rnd);
-  if (now >= (state.nextGoldAt || 0)) {
-    const g = spawnFood(state, 1, now, rnd);
-    if (g) out.gold = g;
-    state.nextGoldAt = now + GOLD_EVERY_MS;
+  // 补食物 + 金色食物（共享一份平铺占用表，不逐颗重建 Set）
+  let normal = 0;
+  for (const f of state.food) if (f.kind === 0) normal++;
+  const needGold = now >= (state.nextGoldAt || 0);
+  if (normal < FOOD_TARGET || needGold) {
+    const occupied = new Uint8Array(COLS * ROWS);
+    for (const s of alive) {
+      if (!s.alive) continue;
+      for (const [x, y] of s.body) if (inBounds(x, y)) occupied[y * COLS + x] = 1;
+    }
+    for (const f of state.food) if (inBounds(f.x, f.y)) occupied[f.y * COLS + f.x] = 1;
+    for (let i = normal; i < FOOD_TARGET; i++) spawnFood(state, 0, now, rnd, occupied);
+    if (needGold) {
+      const g = spawnFood(state, 1, now, rnd, occupied);
+      if (g) out.gold = g;
+      state.nextGoldAt = now + GOLD_EVERY_MS;
+    }
   }
   state.food = state.food.filter((f) => f.kind === 0 || now - f.bornAt < GOLD_LIFE_MS);
 

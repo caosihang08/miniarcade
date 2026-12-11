@@ -613,35 +613,45 @@ function renderActions() {
   if (canCatch) catchBtn.textContent = `抓 ${nameOf(unoPending.seat)} 没喊 UNO`;
 }
 
+let lastPlayersSig = "";
 function renderPlayersBar() {
-  playersBar.innerHTML = "";
-  for (const p of playersList.filter((x) => x.player !== 0)) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "player-chip" + (p.player === turn && phase === "playing" ? " active-turn" : "");
-    const role = document.createElement("span");
-    role.className = "chip-role spec";
-    role.textContent = p.player;
-    const nm = document.createElement("span");
-    nm.className = "chip-name";
-    nm.textContent = p.name + (p.connected === false ? "（掉线）" : "") + (p.player === mySeat ? "（你）" : "");
-    chip.append(role, nm);
-    if (p.isHost) {
-      const host = document.createElement("i");
-      host.className = "chip-host";
-      host.textContent = "房主";
-      chip.appendChild(host);
+  const seated = playersList.filter((x) => x.player !== 0);
+  const specs = playersList.length - seated.length;
+  const sig = `${phase}|${turn}|${mySeat}|${specs}|` + seated.map((p) => `${p.player}:${p.name}:${p.connected === false ? 0 : 1}:${p.isHost ? 1 : 0}:${p.uid || ""}`).join(",");
+  if (sig !== lastPlayersSig) {
+    lastPlayersSig = sig;
+    playersBar.innerHTML = "";
+    for (const p of seated) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "player-chip" + (p.player === turn && phase === "playing" ? " active-turn" : "");
+      const role = document.createElement("span");
+      role.className = "chip-role spec";
+      role.textContent = p.player;
+      const nm = document.createElement("span");
+      nm.className = "chip-name";
+      nm.textContent = p.name + (p.connected === false ? "（掉线）" : "") + (p.player === mySeat ? "（你）" : "");
+      chip.append(role, nm);
+      if (p.isHost) {
+        const host = document.createElement("i");
+        host.className = "chip-host";
+        host.textContent = "房主";
+        chip.appendChild(host);
+      }
+      if (p.uid) chip.addEventListener("click", () => { location.href = "profile.html?uid=" + encodeURIComponent(p.uid); });
+      playersBar.appendChild(chip);
     }
-    if (p.uid) chip.addEventListener("click", () => { location.href = "profile.html?uid=" + encodeURIComponent(p.uid); });
-    playersBar.appendChild(chip);
+    spectatorsBtn.classList.toggle("hidden", specs === 0);
+    spectatorsLabel.textContent = `观战 ${specs} 人`;
   }
-  const specs = playersList.filter((x) => x.player === 0);
-  spectatorsBtn.classList.toggle("hidden", specs.length === 0);
-  spectatorsLabel.textContent = `观战 ${specs.length} 人`;
   renderPeopleList();
 }
 
+let lastPeopleSig = "";
 function renderPeopleList() {
+  const sig = `${mySeat}|` + playersList.map((p) => `${p.player}:${p.name}:${p.connected === false ? 0 : 1}:${p.cards ?? ""}:${p.uid || ""}`).join(",");
+  if (sig === lastPeopleSig) return;
+  lastPeopleSig = sig;
   peopleList.innerHTML = "";
   const order = (p) => (p.player === 0 ? 99 : p.player);
   for (const p of [...playersList].sort((a, b) => order(a) - order(b))) {

@@ -1,7 +1,7 @@
 // 页面自检：主脚本没跑起来时，把原因直接显示在页面上
 // 用途：远程排查"页面卡在加载中"这类看不到控制台的问题
 (function () {
-  var BUILD = "20261210g";
+  var BUILD = "20261211a";
   var errors = [];
   window.__bootAt = Date.now();
 

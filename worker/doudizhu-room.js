@@ -940,11 +940,15 @@ export class DoudizhuRoom extends RoomCore {
     return out;
   }
 
-  snapshotFor(state, seat) {
+  snapshotFor(state, seat, shared = null) {
     const me = (seat === 1 || seat === 2 || seat === 3) ? seat : 0;
+    if (shared) {
+      return { ...shared, seat: me };
+    }
     const remain = {};
     for (const n of SEATS) remain[String(n)] = (state.hands[String(n)] || []).length;
     const landlordKnown = state.phase === PHASE.PLAYING || state.phase === PHASE.FINISHED;
+    const host = hostInfo(state);
     return {
       type: "state",
       phase: state.phase,
@@ -980,20 +984,32 @@ export class DoudizhuRoom extends RoomCore {
       rematchBy: state.rematchBy || 0,
       seats: this.seatSnapshot(state),
       players: this.getPlayerList(state),
-      host: hostInfo(state),
-      ...hostInfo(state)
+      host,
+      ...host
     };
   }
 
-  sendStateTo(ws, state) {
+  sendStateTo(ws, state, shared = null) {
     const a = ws.deserializeAttachment();
     const seat = a ? a.player : 0;
-    try { ws.send(JSON.stringify(this.snapshotFor(state, seat))); } catch (e) { /* 已断 */ }
+    try { ws.send(JSON.stringify(this.snapshotFor(state, seat, shared))); } catch (e) { /* 已断 */ }
   }
 
   async broadcastState(stateArg) {
     const state = stateArg || (await this.getState());
-    for (const ws of this.ctx.getWebSockets()) this.sendStateTo(ws, state);
+    // 公共快照循环外只拼一次，所有观战者复用同一份序列化字符串（消除 O(N^2)）
+    const base = this.snapshotFor(state, 0);
+    let spectatorJson = null;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      const seat = a ? a.player : 0;
+      if (seat !== 1 && seat !== 2 && seat !== 3) {
+        if (spectatorJson === null) spectatorJson = JSON.stringify(base);
+        try { ws.send(spectatorJson); } catch (e) { /* 已断 */ }
+      } else {
+        try { ws.send(JSON.stringify({ ...base, seat })); } catch (e) { /* 已断 */ }
+      }
+    }
     await this.syncRoomRow(state);
   }
 

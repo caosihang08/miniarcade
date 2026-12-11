@@ -521,10 +521,14 @@ export class TetrisRoom extends RoomCore {
       const m = T.tryMove(state.boards[seat], cur, Number(data.dir) < 0 ? -1 : 1, 0);
       if (m) { state.cur[seat] = m; state.lastRotate[seat] = false; refreshLockDelay(); }
       recordOp();
+      await this.afterCursorOp(ws, state);
+      return;
     } else if (kind === "rotate") {
       const r = T.tryRotate(state.boards[seat], cur, Number(data.dir) < 0 ? -1 : 1);
       if (r) { state.cur[seat] = r; state.lastRotate[seat] = true; refreshLockDelay(); }
       recordOp();
+      await this.afterCursorOp(ws, state);
+      return;
     } else if (kind === "softdrop") {
       const m = T.tryMove(state.boards[seat], cur, 0, 1);
       if (m) {
@@ -538,6 +542,8 @@ export class TetrisRoom extends RoomCore {
         if (!state.lockAt[seat]) state.lockAt[seat] = now;
       }
       recordOp();
+      await this.afterCursorOp(ws, state);
+      return;
     } else if (kind === "harddrop") {
       const d = T.hardDrop(state.boards[seat], cur);
       state.cur[seat] = d.cur;
@@ -573,11 +579,23 @@ export class TetrisRoom extends RoomCore {
     await this.afterOp(state);
   }
 
+  // 纯游标操作（左右移 / 旋转 / 软降）：只改当前块位置，不改已锁定盘面；
+  // 节流落盘 + 仅单发回本人，省掉向对手与观战者高频重发整张 40×10 盘面
+  async afterCursorOp(ws, state) {
+    if (state.phase !== PHASE.PLAYING) {
+      await this.setState(state);
+      await this.broadcastState(state);
+      return;
+    }
+    await this.persistSoon(state);
+    this.sendStateTo(ws, state);
+  }
+
   async afterOp(state) {
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) {
       await this.broadcastBoards(state);
-      await this.kickBotIfTurn(state);
+      if (!this.hasTimer("bot")) await this.kickBotIfTurn(state);
     } else {
       await this.broadcastState(state);
     }
@@ -612,11 +630,10 @@ export class TetrisRoom extends RoomCore {
     const now = Date.now();
     const changed = this.advanceAll(state, now);
     if (state.phase === PHASE.PLAYING) {
-      await this.setState(state);
+      await this.persistSoon(state);
       if (changed) await this.broadcastBoards(state);
-      await this.kickBotIfTurn(state);
-      // 自驱循环：仅在对局仍进行时续排下一次
-      await this.cancelTimer("gravity");
+      if (!this.hasTimer("bot")) await this.kickBotIfTurn(state);
+      // 自驱循环：仅在对局仍进行时续排下一次（gravity 已由 takeDueTimers 弹出，无需 cancelTimer）
       await this.queueTimer("gravity", Date.now() + T.ALARM_FALLBACK_MS);
     } else {
       await this.setState(state);
@@ -1066,10 +1083,44 @@ export class TetrisRoom extends RoomCore {
     };
   }
 
-  snapshotFor(state, seat) {
+  buildSharedSnapshot(state) {
+    const playing = state.phase !== PHASE.WAITING;
+    const host = hostInfo(state);
+    return {
+      playing,
+      now: Date.now(),
+      seats: this.seatSnapshot(state),
+      players: this.getPlayerList(state),
+      host,
+      mini1: playing ? this.sideSnapshot(state, 1, false) : null,
+      mini2: playing ? this.sideSnapshot(state, 2, false) : null,
+      full1: null,
+      full2: null
+    };
+  }
+
+  snapshotFor(state, seat, shared = null) {
     const me = (seat === 1 || seat === 2) ? seat : 0;
     const foe = me === 1 ? 2 : (me === 2 ? 1 : 0);
-    const playing = state.phase !== PHASE.WAITING;
+    const playing = shared ? shared.playing : (state.phase !== PHASE.WAITING);
+    const now = shared ? shared.now : Date.now();
+    const host = shared ? shared.host : hostInfo(state);
+    let meSide = null;
+    if (me && playing) {
+      if (shared) {
+        const k = me === 1 ? "full1" : "full2";
+        if (!shared[k]) shared[k] = this.sideSnapshot(state, me, true);
+        meSide = shared[k];
+      } else {
+        meSide = this.sideSnapshot(state, me, true);
+      }
+    }
+    const foeSide = foe && playing
+      ? (shared ? (foe === 1 ? shared.mini1 : shared.mini2) : this.sideSnapshot(state, foe, false))
+      : null;
+    const both = (!me && playing)
+      ? (shared ? { 1: shared.mini1, 2: shared.mini2 } : { 1: this.sideSnapshot(state, 1, false), 2: this.sideSnapshot(state, 2, false) })
+      : null;
     return {
       type: "state",
       phase: state.phase,
@@ -1081,40 +1132,51 @@ export class TetrisRoom extends RoomCore {
       winner: state.winner || 0,
       reason: state.reason || "",
       rematchBy: state.rematchBy || 0,
-      matchLeftMs: state.matchAt ? Math.max(0, state.matchAt - Date.now()) : 0,
-      seats: this.seatSnapshot(state),
-      players: this.getPlayerList(state),
-      host: hostInfo(state),
-      ...hostInfo(state),
-      me: me && playing ? this.sideSnapshot(state, me, true) : null,
-      foe: foe && playing ? this.sideSnapshot(state, foe, false) : null,
+      matchLeftMs: state.matchAt ? Math.max(0, state.matchAt - now) : 0,
+      seats: shared ? shared.seats : this.seatSnapshot(state),
+      players: shared ? shared.players : this.getPlayerList(state),
+      host,
+      ...host,
+      me: meSide,
+      foe: foeSide,
       // 观战者：两边都给摘要（能看到双方盘面进度，但拿不到完整 40×10 矩阵）
-      both: (!me && playing) ? { 1: this.sideSnapshot(state, 1, false), 2: this.sideSnapshot(state, 2, false) } : null
+      both
     };
   }
 
-  sendStateTo(ws, state) {
+  sendStateTo(ws, state, shared = null) {
     const a = ws.deserializeAttachment();
     const seat = a ? a.player : 0;
-    try { ws.send(JSON.stringify(this.snapshotFor(state, seat))); } catch (e) { /* 已断 */ }
+    try { ws.send(JSON.stringify(this.snapshotFor(state, seat, shared))); } catch (e) { /* 已断 */ }
+  }
+
+  _sendAllSnapshots(state) {
+    const shared = this.buildSharedSnapshot(state);
+    let spectatorJson = null;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      const seat = a ? a.player : 0;
+      if (seat !== 1 && seat !== 2) {
+        if (spectatorJson === null) spectatorJson = JSON.stringify(this.snapshotFor(state, 0, shared));
+        try { ws.send(spectatorJson); } catch (e) { /* 已断 */ }
+      } else {
+        try { ws.send(JSON.stringify(this.snapshotFor(state, seat, shared))); } catch (e) { /* 已断 */ }
+      }
+    }
   }
 
   async broadcastState(stateArg) {
     const state = stateArg || (await this.getState());
-    for (const ws of this.ctx.getWebSockets()) this.sendStateTo(ws, state);
+    this._sendAllSnapshots(state);
     await this.syncRoomRow(state);
   }
 
-  // 对局中：自己收完整盘面、对手收摘要；观战者收两边摘要
+  // 对局中：自己收完整盘面、对手收摘要；观战者收两边摘要（循环外预计算，避免 O(N^2)）
   async broadcastBoards(stateArg) {
     const state = stateArg || (await this.getState());
     const now = Date.now();
     const force = now - (state.lastFoeSyncAt || 0) >= FOE_SYNC_MS;
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      const seat = a ? a.player : 0;
-      try { ws.send(JSON.stringify(this.snapshotFor(state, seat))); } catch (e) { /* 已断 */ }
-    }
+    this._sendAllSnapshots(state);
     if (force) state.lastFoeSyncAt = now;
   }
 }

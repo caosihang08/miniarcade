@@ -570,16 +570,21 @@ function updateStatus() {
   }
 }
 
+let lastPlayersSig = "";
 function updatePlayersBar() {
   if (!playersBar) return;
+  const seated = playersList.filter((x) => Number(x.player) > 0);
+  const specs = playersList.length - seated.length;
+  const sig = `${myPlayer}|${landlord}|${specs}|` + seated.map((p) => `${p.player}:${p.name}:${p.isBot ? 1 : 0}`).join(",");
+  if (sig === lastPlayersSig) return;
+  lastPlayersSig = sig;
   playersBar.textContent = "";
-  for (const p of playersList.filter((x) => Number(x.player) > 0)) {
+  for (const p of seated) {
     const chip = document.createElement("span");
     chip.className = "player-chip" + (Number(p.player) === Number(myPlayer) ? " mine" : "");
     chip.textContent = `${p.player} 号位 ${p.name}${p.isBot ? "（电脑）" : ""}${Number(p.player) === landlord ? " · 地主" : ""}`;
     playersBar.appendChild(chip);
   }
-  const specs = playersList.filter((p) => Number(p.player) === 0).length;
   if (spectatorsBtn) spectatorsBtn.classList.toggle("hidden", specs === 0);
   if (spectatorsLabel) spectatorsLabel.textContent = `观战 ${specs} 人`;
 }
@@ -1064,7 +1069,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    D = await import("/doudizhu-core.js?v=20261210g");
+    D = await import("/doudizhu-core.js?v=20261211a");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

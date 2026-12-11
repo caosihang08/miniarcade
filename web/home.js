@@ -365,7 +365,7 @@ if (catTabs) {
 
 // 每 20 秒刷新一次房间列表，页面回到前台也刷新
 loadRooms();
-setInterval(loadRooms, 20000);
+setInterval(() => { if (!document.hidden) loadRooms(); }, 20000);
 // 排行榜里的"观战"必须在房间解散后立刻消失，单独 15 秒轮询一次
 setInterval(() => { if (!document.hidden) loadLeaderboard(); }, 15000);
 document.addEventListener("visibilitychange", () => {

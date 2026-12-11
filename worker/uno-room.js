@@ -1247,11 +1247,14 @@ export class UnoRoom extends RoomCore {
     seats.forEach((n, i) => this.noteDeficit(state, n, counts[i] - least));
   }
 
-  snapshotFor(state, seat) {
-    const hand = seat ? (state.hands?.[String(seat)] || []) : [];
+  buildSharedSnapshot(state) {
+    const seatedLen = this.seatedSeats(state).length;
+    const handCounts = {};
+    for (const n of SEATS) {
+      if (state.seats[String(n)]) handCounts[n] = (state.hands?.[String(n)] || []).length;
+    }
     return {
       type: "state",
-      you: seat,              // 告诉每个连接自己坐在几号位
       phase: state.phase,
       players: this.getPlayerList(state),
       rematchBy: state.rematchBy || 0,
@@ -1260,22 +1263,27 @@ export class UnoRoom extends RoomCore {
       currentColor: state.currentColor,
       top: state.discard[state.discard.length - 1] || null,
       deckCount: (state.deck || []).length,
-      hand,
-      handCounts: Object.fromEntries(
-        SEATS
-          .filter((n) => state.seats[String(n)])
-          .map((n) => [n, (state.hands?.[String(n)] || []).length])
-      ),
+      handCounts,
       unoPending: state.unoPending ? { seat: state.unoPending.seat, called: !!state.unoPending.called } : null,
-      hasDrawn: state.hasDrawn === seat && seat !== 0,
       winner: state.winner,
       lastAction: state.lastAction || "",
-      seatedCount: this.seatedSeats(state).length,
-      canStart: state.phase !== PHASE.PLAYING && this.seatedSeats(state).length >= 2,
+      seatedCount: seatedLen,
+      canStart: state.phase !== PHASE.PLAYING && seatedLen >= 2,
       maxSeats: MAX_SEATS,
       scoreboard: state.scoreboard || [],
       ...hostInfo(state),
       roomId: state.roomId
+    };
+  }
+
+  snapshotFor(state, seat, shared = null) {
+    const base = shared || this.buildSharedSnapshot(state);
+    const hand = seat ? (state.hands?.[String(seat)] || []) : [];
+    return {
+      ...base,
+      you: seat,              // 告诉每个连接自己坐在几号位
+      hand,
+      hasDrawn: state.hasDrawn === seat && seat !== 0
     };
   }
 
@@ -1289,8 +1297,19 @@ export class UnoRoom extends RoomCore {
 
   async broadcastState(stateArg) {
     const state = stateArg || (await this.getState());
+    const shared = this.buildSharedSnapshot(state);
+    let spectatorJson = null;
     for (const ws of this.ctx.getWebSockets()) {
-      this.sendStateTo(ws, state);
+      const a = ws.deserializeAttachment();
+      const seat = a ? a.player : 0;
+      try {
+        if (!seat) {
+          if (spectatorJson === null) spectatorJson = JSON.stringify(this.snapshotFor(state, 0, shared));
+          ws.send(spectatorJson);
+        } else {
+          ws.send(JSON.stringify(this.snapshotFor(state, seat, shared)));
+        }
+      } catch (e) { /* 已断 */ }
     }
     await this.syncRoomRow(state);
   }

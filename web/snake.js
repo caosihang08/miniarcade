@@ -451,12 +451,21 @@ function applyFull(data) {
   updateControlsUI();
 }
 
+let lastAliveCount = -1;
+let lastMyLen = -1;
 function updateMyHud() {
   let alive = 0;
   for (const sn of snakes.values()) if (sn.alive) alive++;
-  if (aliveCountEl) aliveCountEl.textContent = String(alive);
+  if (aliveCountEl && alive !== lastAliveCount) {
+    lastAliveCount = alive;
+    aliveCountEl.textContent = String(alive);
+  }
   const me = snakes.get(Number(myPlayer));
-  if (myLenEl) myLenEl.textContent = String(me ? me.len : 0);
+  const len = me ? me.len : 0;
+  if (myLenEl && len !== lastMyLen) {
+    lastMyLen = len;
+    myLenEl.textContent = String(len);
+  }
 }
 
 // 一帧：头部坐标 + 长度 + 状态；食物只发增删；死亡蛇带完整身体
@@ -591,6 +600,10 @@ function seatName(seat) {
 // ===== 渲染（Canvas + 全身插值 + 程序化皮肤）=====
 // 坐标约定：规则里 (x, y) 是格子左上角；画的时候统一 +0.5 换成格子中心，
 // 否则整条蛇会偏半格、与食物对不齐。
+let dprCap = 2;
+let perfFramePrev = 0;
+let slowFrames = 0;
+
 function sizeCanvas() {
   // 尺寸没变就直接复用上次的结果。每帧读 clientWidth 会强制同步布局：
   // 上面刚更新过计时文字，再读布局就会把主线程卡在 style/layout 上（手机上尤其明显）。
@@ -613,8 +626,9 @@ function sizeCanvas() {
   const cell = cssW / cols;
   const cssH = cell * rows;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const pxW = Math.round(cssW * dpr);
-  const pxH = Math.round(cssH * dpr);
+  const effDpr = Math.min(dpr, dprCap);
+  const pxW = Math.round(cssW * effDpr);
+  const pxH = Math.round(cssH * effDpr);
   // 尺寸没变就复用：给 canvas 赋 width/height 会清空画布并重置上下文状态
   if (canvasMeta && canvasMeta.pxW === pxW && canvasMeta.pxH === pxH) {
     canvasMeta.view = { ctx: ctx2d, cell, cssW, cssH };
@@ -626,8 +640,8 @@ function sizeCanvas() {
   boardCanvas.width = pxW;
   boardCanvas.height = pxH;
   if (!ctx2d) ctx2d = boardCanvas.getContext("2d", { alpha: false, desynchronized: true });
-  ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-  canvasMeta = { pxW, pxH, dpr, view: { ctx: ctx2d, cell, cssW, cssH } };
+  ctx2d.setTransform(effDpr, 0, 0, effDpr, 0, 0);
+  canvasMeta = { pxW, pxH, dpr: effDpr, view: { ctx: ctx2d, cell, cssW, cssH } };
   bgGradient = null;        // 尺寸变了才重建这些缓存
   noisePattern = null;
   bgCanvas = null;
@@ -1077,9 +1091,29 @@ function drawOneSnake(ctx, sn, cell, now, target, prep, lite, cssW, cssH) {
 }
 
 function draw() {
-  if (!S) { requestAnimationFrame(draw); return; }
-  const { ctx, cell, cssW, cssH } = sizeCanvas();
+  if (!S || document.hidden || gameRoom.classList.contains("hidden") || (phase === "waiting" && snakes.size === 0)) {
+    perfFramePrev = 0;
+    requestAnimationFrame(draw);
+    return;
+  }
   const now = Date.now();
+  if (phase === "playing" && dprCap > 1) {
+    if (perfFramePrev) {
+      const dt = now - perfFramePrev;
+      if (dt > 24 && dt < 250) {
+        if (++slowFrames >= 30) {
+          dprCap = 1;
+          sizeDirty = true;
+        }
+      } else if (dt <= 20 && slowFrames > 0) {
+        slowFrames--;
+      }
+    }
+    perfFramePrev = now;
+  } else {
+    perfFramePrev = 0;
+  }
+  const { ctx, cell, cssW, cssH } = sizeCanvas();
   // 人越多，每帧要描边的蛇身总段数越多。超过阈值自动降级：
   // 去掉高光/光晕/别人的眼睛、把平滑限制在头部 —— 先保住 60fps 的流畅感。
   let aliveN = 0;
@@ -1116,29 +1150,31 @@ function draw() {
   requestAnimationFrame(draw);
 }
 
+let lastRankSig = "";
 function renderRank(list) {
   if (!rankList) return;
-  rankList.textContent = "";
-  for (const row of list.slice(0, 5)) {
-    const [id, rank, len, alive] = row;
-    const li = document.createElement("li");
-    li.className = "snake-rank-item" + (Number(id) === Number(myPlayer) ? " mine" : "");
-    const dot = document.createElement("span");
-    dot.className = "snake-dot";
-    dot.style.background = COLORS[(Number(id) - 1) % COLORS.length];
-    const name = document.createElement("span");
-    name.textContent = `${rank}. ${seatName(id)}`;
-    const lenEl = document.createElement("b");
-    lenEl.textContent = String(len);
-    li.append(dot, name, lenEl);
-    if (!alive) li.classList.add("is-dead");
-    rankList.appendChild(li);
+  const top5 = list.slice(0, 5);
+  const sig = `${myPlayer}|` + top5.map((r) => `${r[0]}:${r[1]}:${r[2]}:${r[3] ? 1 : 0}:${seatName(r[0])}`).join(",");
+  if (sig !== lastRankSig) {
+    lastRankSig = sig;
+    rankList.textContent = "";
+    for (const row of top5) {
+      const [id, rank, len, alive] = row;
+      const li = document.createElement("li");
+      li.className = "snake-rank-item" + (Number(id) === Number(myPlayer) ? " mine" : "");
+      const dot = document.createElement("span");
+      dot.className = "snake-dot";
+      dot.style.background = COLORS[(Number(id) - 1) % COLORS.length];
+      const name = document.createElement("span");
+      name.textContent = `${rank}. ${seatName(id)}`;
+      const lenEl = document.createElement("b");
+      lenEl.textContent = String(len);
+      li.append(dot, name, lenEl);
+      if (!alive) li.classList.add("is-dead");
+      rankList.appendChild(li);
+    }
   }
-  let alive = 0;
-  for (const sn of snakes.values()) if (sn.alive) alive++;
-  if (aliveCountEl) aliveCountEl.textContent = String(alive);
-  const me = snakes.get(Number(myPlayer));
-  if (myLenEl) myLenEl.textContent = String(me ? me.len : 0);
+  updateMyHud();
 }
 
 function updateStatus() {
@@ -1152,16 +1188,21 @@ function updateStatus() {
   }
 }
 
+let lastPlayersSig = "";
 function updatePlayersBar() {
   if (!playersBar) return;
+  const seated = playersList.filter((x) => Number(x.player) > 0);
+  const specs = playersList.length - seated.length;
+  const sig = `${myPlayer}|${specs}|` + seated.map((p) => `${p.player}:${p.name}:${p.isBot ? 1 : 0}`).join(",");
+  if (sig === lastPlayersSig) return;
+  lastPlayersSig = sig;
   playersBar.textContent = "";
-  for (const p of playersList.filter((x) => Number(x.player) > 0)) {
+  for (const p of seated) {
     const chip = document.createElement("span");
     chip.className = "player-chip" + (Number(p.player) === Number(myPlayer) ? " mine" : "");
     chip.textContent = `${p.player} 号位 ${p.name}${p.isBot ? "（电脑）" : ""}`;
     playersBar.appendChild(chip);
   }
-  const specs = playersList.filter((p) => Number(p.player) === 0).length;
   if (spectatorsBtn) spectatorsBtn.classList.toggle("hidden", specs === 0);
   if (spectatorsLabel) spectatorsLabel.textContent = `观战 ${specs} 人`;
 }
@@ -1170,17 +1211,23 @@ function isHost() {
   return !!hostUid && !!currentUser && String(hostUid) === String(currentUser.uid);
 }
 
+let lastCtrlSig = "";
 function updateControlsUI() {
   const seated = playersList.filter((p) => Number(p.player) > 0).length;
   const me = myPlayer > 0 ? snakes.get(Number(myPlayer)) : null;
   const aliveMe = phase === "playing" && myPlayer > 0 && (!me || me.alive);
-  if (startBtn) startBtn.classList.toggle("hidden", !(phase === "waiting" && isHost() && seated >= 2));
+  const hostNow = isHost();
+  const sig = `${phase}|${myPlayer}|${seated >= 2 ? 1 : 0}|${hostNow ? 1 : 0}|${aliveMe ? 1 : 0}|${rematchBy}|${resignArmed ? 1 : 0}`;
+  if (sig === lastCtrlSig) return;
+  lastCtrlSig = sig;
+  if (startBtn) startBtn.classList.toggle("hidden", !(phase === "waiting" && hostNow && seated >= 2));
   if (resignBtn) {
     resignBtn.classList.toggle("hidden", !aliveMe);
     if (!aliveMe && resignArmed) {
       resignArmed = false;
       clearTimeout(resignTimer);
       resignBtn.textContent = "退出本局";
+      lastCtrlSig = "";
     }
   }
   if (restartBtn) {
@@ -1658,7 +1705,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    S = await import("/snake-core.js?v=20261210g");
+    S = await import("/snake-core.js?v=20261211a");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

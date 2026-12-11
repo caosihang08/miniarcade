@@ -334,29 +334,35 @@ export class DrawRoom extends RoomCore {
     const ev = v.event;
 
     if (ev.op === "clear") {
-      await this.clearStrokes(state.round);
       state.strokeEvents = 0;
       state.strokePoints = 0;
-    } else {
-      const events = (Number(state.strokeEvents) || 0) + 1;
-      const points = (Number(state.strokePoints) || 0) + ev.points.length;
-      if (events > MAX_STROKE_EVENTS || points > MAX_TOTAL_POINTS) {
-        return this.err(ws, "画板已经画满啦，清空一下再画");
-      }
-      state.strokeEvents = events;
-      state.strokePoints = points;
-      await this.ctx.storage.put(this.strokeKey(state.round, seq), {
-        seq, op: ev.op, points: ev.points, color: ev.color, width: ev.width
-      });
+      state.strokeSeq = seq;
+      // 先广播再落盘：猜词者 0ms 等待存储延迟
+      this.broadcast({
+        type: "stroke", round: state.round, seq, op: ev.op, points: ev.points,
+        color: ev.color, width: ev.width, seat: a.player
+      }, ws);
+      await this.clearStrokes(state.round);
+      await this.setState(state);
+      return;
     }
+    const events = (Number(state.strokeEvents) || 0) + 1;
+    const points = (Number(state.strokePoints) || 0) + ev.points.length;
+    if (events > MAX_STROKE_EVENTS || points > MAX_TOTAL_POINTS) {
+      return this.err(ws, "画板已经画满啦，清空一下再画");
+    }
+    state.strokeEvents = events;
+    state.strokePoints = points;
     state.strokeSeq = seq;
-    await this.setState(state);
-
-    // 只广播给房间里的其他人（含观战者）；画者本地已经画过了
+    // 先把笔画推给猜词者与观战者，再写存储（高频作画免受双次 storage.put 阻塞）
     this.broadcast({
       type: "stroke", round: state.round, seq, op: ev.op, points: ev.points,
       color: ev.color, width: ev.width, seat: a.player
     }, ws);
+    await this.ctx.storage.put(this.strokeKey(state.round, seq), {
+      seq, op: ev.op, points: ev.points, color: ev.color, width: ev.width
+    });
+    await this.persistSoon(state);
   }
 
   takeStrokeQuota(a, now) {

@@ -832,7 +832,24 @@ export class GoRoom extends RoomCore {
 
   async broadcastState(stateArg) {
     const state = stateArg || (await this.getState());
-    for (const ws of this.ctx.getWebSockets()) this.sendStateTo(ws, state);
+    const base = {
+      type: "state",
+      ...this.snapshotFor(state, 0),
+      players: this.getPlayerList(state)
+    };
+    let spectatorJson = null;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      const seat = a ? a.player : 0;
+      try {
+        if (!seat) {
+          if (spectatorJson === null) spectatorJson = JSON.stringify(base);
+          ws.send(spectatorJson);
+        } else {
+          ws.send(JSON.stringify({ ...base, you: seat }));
+        }
+      } catch (e) { /* 已断 */ }
+    }
     await this.syncRoomRow(state);
   }
 

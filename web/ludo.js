@@ -597,7 +597,15 @@ function applyState(s) {
   }
 }
 
+let lastPlayersSig = "";
 function renderPlayers() {
+  const sig = `${phase}|${turn}|${mySeat}|` + playersList.map((p) => {
+    const fleet = p.player > 0 ? (pieces[String(p.player)] || []) : null;
+    const homeN = fleet ? fleet.filter((x) => x && x.z === "home").length : 0;
+    return `${p.player}:${p.faction ?? 0}:${p.name}:${p.connected === false ? 0 : 1}:${p.isHost ? 1 : 0}:${homeN}`;
+  }).join(",");
+  if (sig === lastPlayersSig) return;
+  lastPlayersSig = sig;
   playersBar.textContent = "";
   for (const p of playersList) {
     const chip = document.createElement("div");

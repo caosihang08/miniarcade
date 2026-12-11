@@ -51,18 +51,15 @@ export class SnakeRoom extends RoomCore {
       startedAt: 0, playAt: 0, matchAt: 0, finishedAt: 0,
       winner: 0, reason: "", settledAt: 0, rematchBy: 0,
       practice: false,     // 1 人练习局：不写战绩、不计 Elo、不记周赛
-      maxLen: {}, kills: {}, gold: {}, frames: {},
-      foodSent: []         // 上一次广播给客户端的食物键（用于算增删）
+      maxLen: {}, kills: {}, gold: {}, frames: {}
     };
   }
 
   // ===== 状态读写的内存缓存 + 落盘节流 =====
   // 贪吃蛇的 state 里塞着 12 条蛇的完整身体，是全站最大的 DO 状态之一。
-  // 旧实现每 tick（15Hz）都 getState + setState，人一多身体一长，
-  // 存储读写就会把 tick 拖慢 —— 玩家看到的就是「人多就卡」。
-  // 读：开局后走内存，不再每次读存储；写：最多 5 次/秒。
-  // DO 若被回收，最多回放 3 帧（200ms），下一次 advanceTo 会按墙钟追平。
+  // 读：开局后走内存，不再每次读存储；写：最多 5 次/秒（< 200ms 跳过）。
   clearCache() {
+    super.clearCache();
     this._snakeState = null;
     this._persistAt = 0;
     this._pendingFoodAdded = null;
@@ -266,7 +263,6 @@ export class SnakeRoom extends RoomCore {
       state.gold[String(n)] = 0;
       state.frames[String(n)] = 0;
     }
-    state.foodSent = state.game.food.map((f) => `${f.x},${f.y}`);
     this.emitGameEvent(state, "start", 0, { seats: seated, practice: state.practice });
     // **必须 await**：queueTimer 是「读列表 → 写列表」，两个定时器并发会互相覆盖，
     // tick 被 match 挤掉就整局不推进（本地实测过这个坑）
@@ -288,7 +284,8 @@ export class SnakeRoom extends RoomCore {
     let changed = false;
     for (let i = 0; i < steps; i++) {
       state.lastTickAt += S.TICK_MS;
-      const before = new Map(state.game.food.map((f) => [`${f.x},${f.y}`, f.kind || 0]));
+      const before = new Map();
+      for (const f of state.game.food) before.set(f.y * S.COLS + f.x, f.kind || 0);
       const r = S.step(state.game, state.lastTickAt);
       if (!r.changed) break;
       changed = true;
@@ -326,8 +323,9 @@ export class SnakeRoom extends RoomCore {
       });
       this.broadcast({ type: "dead", id: d.id, killer: d.killer });
     }
-    // 食物增删（保留 kind，并累积到下一次广播，避免多步追帧或 bot 推进丢失食物变更）
-    const after = new Map(g.food.map((f) => [`${f.x},${f.y}`, f.kind || 0]));
+    // 食物增删（用整数键 y*COLS+x 零字符串分配，并累积到下一次广播）
+    const after = new Map();
+    for (const f of g.food) after.set(f.y * S.COLS + f.x, f.kind || 0);
     if (!this._pendingFoodAdded) this._pendingFoodAdded = new Map();
     if (!this._pendingFoodRemoved) this._pendingFoodRemoved = new Set();
     for (const [k, kind] of after.entries()) {
@@ -389,11 +387,8 @@ export class SnakeRoom extends RoomCore {
     }
     const snap = S.snapshot(g, { deaths });
     const msg = { type: "snake", t: snap.t, s: snap.s };
-    if (addedMap.size) msg.fa = [...addedMap.entries()].map(([k, kind]) => {
-      const [x, y] = k.split(",").map(Number);
-      return [x, y, kind];
-    });
-    if (removedSet.size) msg.fr = [...removedSet].map((k) => k.split(",").map(Number));
+    if (addedMap.size) msg.fa = [...addedMap.entries()].map(([k, kind]) => [k % S.COLS, Math.floor(k / S.COLS), kind]);
+    if (removedSet.size) msg.fr = [...removedSet].map((k) => [k % S.COLS, Math.floor(k / S.COLS)]);
     if (snap.d) msg.d = snap.d;
     this._pendingFoodAdded = new Map();
     this._pendingFoodRemoved = new Set();
@@ -472,7 +467,7 @@ export class SnakeRoom extends RoomCore {
     for (const [x, y] of sn.body || []) {
       if (S.inBounds(x, y)) {
         state.game.food.push({ x, y, kind: 0, bornAt: now });
-        this._pendingFoodAdded.set(`${x},${y}`, 0);
+        this._pendingFoodAdded.set(y * S.COLS + x, 0);
       }
     }
     state.maxLen[String(seat)] = Math.max(state.maxLen[String(seat)] || 0, sn.maxLen || sn.len);
@@ -527,10 +522,8 @@ export class SnakeRoom extends RoomCore {
     if (state.phase === PHASE.PLAYING) {
       await this.persistSoon(state);
       if (changed) this.broadcastFrame(state);
-      await this.kickBotIfTurn(state);
-      await this.cancelTimer("tick");
-      // 按 lastTickAt 的固定节拍续排，而不是「从当前时刻再等 66ms」：
-      // 否则每次都把 alarm 的延迟累积进去，实际 tick 会越来越慢（对局计时也会漂）
+      if (!this.hasTimer("bot")) await this.kickBotIfTurn(state);
+      // tick 已由 takeDueTimers 弹出，无需再调 cancelTimer("tick")；按 lastTickAt 固定节拍续排
       const nextAt = (state.lastTickAt || Date.now()) + S.TICK_MS;
       await this.queueTimer("tick", Math.max(nextAt, Date.now() + 1));
     } else {
@@ -613,7 +606,7 @@ export class SnakeRoom extends RoomCore {
         for (const [x, y] of sn.body || []) {
           if (S.inBounds(x, y)) {
             state.game.food.push({ x, y, kind: 0, bornAt: now });
-            this._pendingFoodAdded.set(`${x},${y}`, 0);
+            this._pendingFoodAdded.set(y * S.COLS + x, 0);
           }
         }
         this.broadcast({ type: "dead", id: a.player, killer: 0 });
@@ -991,7 +984,18 @@ export class SnakeRoom extends RoomCore {
 
   async broadcastState(stateArg) {
     const state = stateArg || (await this.getState());
-    for (const ws of this.ctx.getWebSockets()) this.sendStateTo(ws, state);
+    const base = this.snapshotFor(state, 0);
+    let spectatorJson = null;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      const seat = a ? a.player : 0;
+      if (seat <= 0) {
+        if (spectatorJson === null) spectatorJson = JSON.stringify(base);
+        try { ws.send(spectatorJson); } catch (e) { /* 已断 */ }
+      } else {
+        try { ws.send(JSON.stringify({ ...base, seat })); } catch (e) { /* 已断 */ }
+      }
+    }
     await this.syncRoomRow(state);
   }
 
@@ -1004,7 +1008,7 @@ export class SnakeRoom extends RoomCore {
     await this.persistSoon(state);
     if (state.phase === PHASE.PLAYING && state.game) {
       this.broadcastFrame(state);
-      await this.kickBotIfTurn(state);
+      if (!this.hasTimer("bot")) await this.kickBotIfTurn(state);
     }
   }
 }
