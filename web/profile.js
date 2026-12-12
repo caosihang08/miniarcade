@@ -99,6 +99,8 @@ let achFilterMode = "all";
 let achCatFilter = "all";
 let achTierFilter = "all";
 let achSearchQuery = "";
+let achTabActive = false;
+let achGridDirty = true;
 
 const TIER_ORDER = { legendary: 5, epic: 4, rare: 3, uncommon: 2, common: 1 };
 const TIER_NAMES = { common: "灰铅", uncommon: "松青", rare: "奇珍", epic: "稀世", legendary: "典藏" };
@@ -271,12 +273,14 @@ function renderAchievements(data) {
   updateRankAndTitle();
   renderShowcase();
   renderRadar();
-  paintAchievements();
+  achGridDirty = true;
+  if (achTabActive) paintAchievements();
 }
 
 function paintAchievements() {
   const grid = el("achGrid");
   if (!grid) return;
+  achGridDirty = false;
   const q = achSearchQuery.trim().toLowerCase();
   const filtered = cachedAchList.filter((a) => {
     if (achFilterMode === "unlocked" && !a.unlocked) return false;
@@ -302,6 +306,7 @@ function paintAchievements() {
   const pinned = isSelf ? getPinnedKeys() : [];
   const equipped = isSelf ? getCustomTitle() : "";
 
+  const frag = document.createDocumentFragment();
   for (const a of filtered) {
     const card = document.createElement("div");
     card.className = "ach-card tier-" + (a.tier || "common") + (a.unlocked ? " is-unlocked" : " is-locked");
@@ -369,8 +374,9 @@ function paintAchievements() {
 
     body.append(head, desc, meta);
     card.append(badge, body);
-    grid.appendChild(card);
+    frag.appendChild(card);
   }
+  grid.appendChild(frag);
 }
 
 // ===== 纯 SVG 复古羊皮纸六维能力雷达图 =====
@@ -1167,6 +1173,48 @@ function recentRow(g) {
     return row;
   }
 
+  // 行动代号：双阵营词盘推理
+  if (g.game === "codenames") {
+    let rows = [];
+    try { rows = JSON.parse(g.score_json || "[]"); } catch (e) { rows = []; }
+    const mine = rows.find((r) => r && r.uid === (profile && profile.uid)) || null;
+    const won = !!mine && !!mine.isWinner;
+    badge.className = "recent-result " + (won ? "win" : "lose");
+    badge.textContent = won ? "胜" : "负";
+    const teamTxt = mine ? (mine.team === "red" ? "红队" : "蓝队") : (g.winner === 1 ? "红队胜" : "蓝队胜");
+    l1.textContent = `行动代号 · ${teamTxt}${mine && mine.delta ? ` · 积分 ${mine.delta > 0 ? "+" : ""}${mine.delta}` : ""}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count || 0} 条记录 · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "行动代号";
+    row.append(badge, info, tag);
+    return row;
+  }
+
+  // 霓虹桌面冰球：2 人物理对决
+  if (g.game === "hockey") {
+    const mySeat = g.black_user_id === (profile && profile.userId) ? 1
+      : g.white_user_id === (profile && profile.userId) ? 2 : 0;
+    let rows = [];
+    try { rows = JSON.parse(g.score_json || "[]"); } catch (e) { rows = []; }
+    const s1 = rows[0]?.score ?? 0;
+    const s2 = rows[1]?.score ?? 0;
+    const won = Number(g.winner) > 0 && Number(g.winner) === mySeat;
+    const draw = Number(g.winner) === 0;
+    badge.className = "recent-result " + (draw ? "draw" : (won ? "win" : "lose"));
+    badge.textContent = draw ? "平" : (won ? "胜" : "负");
+    const opp = mySeat === 1 ? g.white_name : g.black_name;
+    l1.textContent = `桌面冰球 · ${s1} : ${s2} 对 ${opp || "对手"}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "桌面冰球";
+    row.append(badge, info, tag);
+    return row;
+  }
+
   // 五子棋：保留棋盘复盘
   l1.textContent = (isBlack ? "执黑 对 " : "执白 对 ") + (oppName || "对手");
   l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)} · ${REASON_LABEL[g.reason] || "结束"}`;
@@ -1281,6 +1329,8 @@ function initProfileTabs() {
     Object.entries(panels).forEach(([k, p]) => {
       if (p) p.classList.toggle("hidden", k !== targetKey);
     });
+    achTabActive = targetKey === "achievements";
+    if (achTabActive && achGridDirty && cachedAchList.length) paintAchievements();
   };
 
   tabs.forEach((t) => {

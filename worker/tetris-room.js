@@ -415,6 +415,7 @@ export class TetrisRoom extends RoomCore {
     // T1 事件点成就
     const keys = [];
     if (res.cleared >= 4) keys.push("tetris_quad");
+    if (res.tspin && res.cleared > 0) keys.push("tetris_tspin");
     if (res.pc) keys.push("tetris_pc");
     if (res.combo >= 7) keys.push("tetris_combo8");
     if (keys.length) this.unlockForSeat(state, seat, keys);

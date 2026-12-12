@@ -209,43 +209,43 @@ export function verifyPuzzleSolution(puzzle, move) {
   return { correct: false, message: "未知题型" };
 }
 
-// ===== 每日进度更新（由对局结算与每日一题解题共用）=====
-// kinds: "play_any" | "win_any" | "solve_puzzle"
-export async function recordDailyProgress(env, userId, kind, amount = 1, now = Date.now()) {
+// ===== 每日进度更新（支持单事件或事件数组，避免同局 play_any + win_any 并发写互相覆盖）=====
+// kinds: "play_any" | "win_any" | "solve_puzzle" | string[]
+export async function recordDailyProgress(env, userId, kindOrKinds, amount = 1, now = Date.now()) {
   if (!env || !env.DB || !userId || isBotPid(userId)) return null;
   await ensureDailyTables(env);
+  const kinds = Array.isArray(kindOrKinds) ? kindOrKinds : [kindOrKinds];
   const dk = dayKey(now);
   const prevDk = dayKey(now - DAY_MS);
   const inc = Math.max(1, Math.trunc(Number(amount) || 1));
 
   try {
-    const existing = await env.DB.prepare(
-      "SELECT tasks_json, completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?"
-    ).bind(userId, dk).first();
+    const [curRes, prevRes] = await env.DB.batch([
+      env.DB.prepare("SELECT tasks_json, completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?").bind(userId, dk),
+      env.DB.prepare("SELECT completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?").bind(userId, prevDk)
+    ]);
+    const existing = curRes?.results?.[0] || null;
+    const prev = prevRes?.results?.[0] || null;
     const tasks = parseTasks(existing && existing.tasks_json, dk);
     let changed = false;
-    for (const t of tasks) {
-      const match = (kind === "play_any" && (t.id === "play_any" || t.id === "play_two"))
-        || (kind === "win_any" && t.id === "win_any")
-        || (kind === "solve_puzzle" && t.id === "solve_puzzle");
-      if (match && t.progress < t.target) {
-        t.progress = Math.min(t.target, t.progress + inc);
-        changed = true;
+    for (const kind of kinds) {
+      for (const t of tasks) {
+        const match = (kind === "play_any" && (t.id === "play_any" || t.id === "play_two"))
+          || (kind === "win_any" && t.id === "win_any")
+          || (kind === "solve_puzzle" && t.id === "solve_puzzle");
+        if (match && t.progress < t.target) {
+          t.progress = Math.min(t.target, t.progress + inc);
+          changed = true;
+        }
       }
     }
     const doneAll = tasks.every((t) => t.progress >= t.target) ? 1 : 0;
+    const newlyCompletedAll = doneAll && !(existing && existing.completed_all);
     let streak = existing ? Number(existing.streak) || 0 : 0;
-    if (doneAll && !(existing && existing.completed_all)) {
-      const prev = await env.DB.prepare(
-        "SELECT completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?"
-      ).bind(userId, prevDk).first();
+    if (newlyCompletedAll) {
       streak = prev && prev.completed_all ? (Number(prev.streak) || 0) + 1 : 1;
       changed = true;
     } else if (!existing) {
-      // 未全部完成时沿用昨日连续天数展示（不断更，直到完成今日后 +1）
-      const prev = await env.DB.prepare(
-        "SELECT completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?"
-      ).bind(userId, prevDk).first();
       streak = prev && prev.completed_all ? (Number(prev.streak) || 0) : 0;
       changed = true;
     }
@@ -260,6 +260,9 @@ export async function recordDailyProgress(env, userId, kind, amount = 1, now = D
            streak = excluded.streak,
            updated_at = excluded.updated_at`
       ).bind(userId, dk, JSON.stringify(tasks), doneAll, streak, now).run();
+    }
+    if (newlyCompletedAll) {
+      await judgeDailyAchievements(env, userId, { streak });
     }
     return { dayKey: dk, quests: tasks, completedAll: !!doneAll, streak };
   } catch (e) {

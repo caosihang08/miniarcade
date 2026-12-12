@@ -19,6 +19,43 @@
   let trail = [];
   let goalFlash = 0;
   let rafId = 0;
+  let canvasDpr = 0;
+
+  function ensureCanvasDpr() {
+    const cv = el("hkCanvas");
+    if (!cv) return null;
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    if (canvasDpr !== dpr) {
+      canvasDpr = dpr;
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+    }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return ctx;
+  }
+
+  function stopLoop() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  }
+
+  function syncLoop() {
+    const active = !document.hidden && state && state.phase === "playing";
+    if (active) {
+      if (!rafId) rafId = requestAnimationFrame(loopFrame);
+    } else {
+      stopLoop();
+      drawFrame();
+    }
+  }
+
+  function loopFrame() {
+    rafId = 0;
+    drawFrame();
+    if (!document.hidden && state && state.phase === "playing") {
+      rafId = requestAnimationFrame(loopFrame);
+    }
+  }
 
   function notice(text, isErr) {
     const n = el("notice");
@@ -106,9 +143,8 @@
   }
 
   function drawFrame() {
-    const cv = el("hkCanvas");
-    if (!cv) return;
-    const ctx = cv.getContext("2d");
+    const ctx = ensureCanvasDpr();
+    if (!ctx) return;
     const light = document.documentElement.dataset.theme === "light";
 
     // 球台底色
@@ -209,7 +245,6 @@
       goalFlash = Math.max(0, goalFlash - 0.05);
     }
 
-    rafId = requestAnimationFrame(drawFrame);
   }
 
   function handlePointer(e) {
@@ -273,6 +308,7 @@
         state = msg;
         if (msg.match) { srvFrame = msg.match; srvAt = performance.now(); }
         renderHud();
+        syncLoop();
       } else if (msg.type === "error") {
         notice(msg.text, true);
       } else if (msg.type === "system") {
@@ -287,7 +323,9 @@
       }
     });
 
-    if (!rafId) rafId = requestAnimationFrame(drawFrame);
+    drawFrame();
+    document.addEventListener("visibilitychange", syncLoop);
+    window.addEventListener("pagehide", stopLoop);
   }
 
   el("hkCreatePub").addEventListener("click", () => createRoom(false));
@@ -311,7 +349,7 @@
 
   ensureLogin().then(async (ok) => {
     if (!ok) return;
-    try { window.__hkRules = await import("/hockey-core.js?v=20261212j"); } catch (e) { /* 降级本地常量 */ }
+    try { window.__hkRules = await import("/hockey-core.js?v=20261212k"); } catch (e) { /* 降级本地常量 */ }
     if (/^\d{6}$/.test(roomId)) connectRoom();
   });
 })();

@@ -36,8 +36,42 @@ export class CodenamesRoom extends RoomCore {
     };
   }
 
+  clearCache() {
+    this.stopAiTimer();
+    super.clearCache();
+  }
+
+  stopAiTimer() {
+    if (this._aiTimer) {
+      clearTimeout(this._aiTimer);
+      this._aiTimer = null;
+    }
+  }
+
   onSeatVacated(state, seat) {
     if (state.roles) delete state.roles[String(seat)];
+  }
+
+  onSeatsExpired(state) {
+    if (state.phase !== PHASE.PLAYING) return false;
+    this.stopAiTimer();
+    state.phase = PHASE.FINISHED;
+    state.reason = "abort";
+    state.winner = "";
+    this.broadcast({ type: "system", text: "有成员离席，本局作废" });
+    return true;
+  }
+
+  async leaveDuringPlay(ws, a, state) {
+    this.stopAiTimer();
+    state.phase = PHASE.FINISHED;
+    state.reason = "abort";
+    state.winner = "";
+    await this.broadcastState(state);
+    await this.setState(state);
+    await this.clearLive(state);
+    this.broadcast({ type: "system", text: `${a.name} 离开了房间，本局作废` });
+    return true;
   }
 
   ensureRole(state, seat) {
@@ -284,12 +318,14 @@ export class CodenamesRoom extends RoomCore {
   }
 
   scheduleAiIfNeeded(state) {
+    this.stopAiTimer();
     if (state.phase !== PHASE.PLAYING || !state.game) return;
     const g = state.game;
     const needRole = g.step === "clue" ? "spymaster" : "operative";
     // 若当前回合对应角色没有真人（全电脑或该队仅 1 名队员充当猜手时由 AI 队长代发线索），自动托管
     if (!this.teamHasHumanInRole(state, g.turn, needRole)) {
-      setTimeout(() => {
+      this._aiTimer = setTimeout(() => {
+        this._aiTimer = null;
         this.runExclusive(async () => {
           const st = await this.getState();
           await this.maybeRunAiTurn(st);
@@ -367,6 +403,7 @@ export class CodenamesRoom extends RoomCore {
   }
 
   async finishGame(state) {
+    this.stopAiTimer();
     state.phase = PHASE.FINISHED;
     state.finishedAt = Date.now();
     state.winner = state.game.winner;
@@ -396,18 +433,24 @@ export class CodenamesRoom extends RoomCore {
     const hasBot = seated.some((n) => this.isBotSeat(state, n));
     const now = Date.now();
     const today = dayKey(now);
+    const pids = humans.map((n) => state.seats[String(n)].pid);
+    const ph = pids.map(() => "?").join(",");
+    const existingRows = (await db.prepare(
+      `SELECT user_id, rating FROM game_stats WHERE game = 'codenames' AND user_id IN (${ph})`
+    ).bind(...pids).all().catch(() => ({ results: [] }))).results || [];
+    const ratingMap = new Map(existingRows.map((r) => [r.user_id, Number(r.rating) || BASE_RATING]));
+
     const stmts = [];
+    const scoreRows = [];
     for (const n of humans) {
       const s = state.seats[String(n)];
-      const won = state.roles[String(n)]?.team === winTeam;
-      const cur = await db.prepare(
-        "SELECT rating, wins, losses, draws, bot_day, bot_gain FROM game_stats WHERE user_id = ? AND game = 'codenames'"
-      ).bind(s.pid).first().catch(() => null);
-      const oldRating = cur ? cur.rating : BASE_RATING;
-      const played = gamesPlayed(cur);
+      const team = state.roles[String(n)]?.team || "red";
+      const won = team === winTeam;
+      const oldRating = ratingMap.get(s.pid) || BASE_RATING;
       let delta = won ? 16 : -14;
       if (hasBot && delta > 0) delta = Math.max(1, Math.round(delta * 0.5));
       const nextRating = clampRating(oldRating + delta);
+      scoreRows.push({ seat: n, uid: s.uid || "", name: s.name, team, isWinner: won, delta });
       stmts.push(db.prepare(
         `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
          VALUES (?, 'codenames', ?, ?, ?, 0, ?, ?, 0, ?)
@@ -419,12 +462,29 @@ export class CodenamesRoom extends RoomCore {
            updated_at = excluded.updated_at`
       ).bind(s.pid, s.name, won ? 1 : 0, won ? 0 : 1, nextRating, today, now));
     }
+    const gameId = state.eventGameId || `${state.roomId}-${now}`;
+    const movesCount = (state.game && Array.isArray(state.game.history)) ? state.game.history.length : 0;
+    stmts.push(db.prepare(
+      `INSERT OR IGNORE INTO games
+        (game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
+         winner, reason, move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
+       VALUES (?, ?, 'codenames', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, 'null', ?)`
+    ).bind(
+      gameId, state.roomId || "",
+      pids[0] || "", pids[1] || "",
+      state.seats[String(humans[0])]?.name || "红队",
+      state.seats[String(humans[1])]?.name || "蓝队",
+      winTeam === "red" ? 1 : 2, state.reason || "all_found",
+      movesCount, Math.max(0, now - (state.startedAt || now)),
+      JSON.stringify(pids), JSON.stringify(scoreRows), now
+    ));
     if (stmts.length) await db.batch(stmts).catch(() => {});
   }
 
   async handleRematch(ws, a, state) {
     if (a.pid !== state.hostPid) return this.err(ws, "只有房主可以开启新一局");
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "当前对局尚未结束");
+    this.stopAiTimer();
     state.phase = PHASE.WAITING;
     state.game = null;
     state.winner = "";

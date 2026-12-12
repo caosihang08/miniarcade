@@ -49,6 +49,28 @@ export class HockeyRoom extends RoomCore {
     }
   }
 
+  onSeatsExpired(state) {
+    if (state.phase !== PHASE.PLAYING) return false;
+    this.stopFastTick();
+    state.phase = PHASE.FINISHED;
+    state.winner = 0;
+    state.reason = "abort";
+    this.broadcast({ type: "system", text: "有玩家掉线超时，本局作废" });
+    return true;
+  }
+
+  async leaveDuringPlay(ws, a, state) {
+    this.stopFastTick();
+    state.phase = PHASE.FINISHED;
+    state.winner = 0;
+    state.reason = "abort";
+    await this.broadcastState(state);
+    await this.setState(state);
+    await this.clearLive(state);
+    this.broadcast({ type: "system", text: `${a.name} 离开了房间，本局作废` });
+    return true;
+  }
+
   armFastTick(state) {
     if (state.phase !== PHASE.PLAYING || !state.game) {
       this.stopFastTick();
@@ -316,13 +338,17 @@ export class HockeyRoom extends RoomCore {
     const hasBot = SEATS.some((n) => this.isBotSeat(state, n));
     const now = Date.now();
     const today = dayKey(now);
+    const pids = humans.map((n) => state.seats[String(n)].pid);
+    const ph = pids.map(() => "?").join(",");
+    const existingRows = (await db.prepare(
+      `SELECT user_id, rating FROM game_stats WHERE game = 'hockey' AND user_id IN (${ph})`
+    ).bind(...pids).all().catch(() => ({ results: [] }))).results || [];
+    const ratingMap = new Map(existingRows.map((r) => [r.user_id, Number(r.rating) || BASE_RATING]));
+
     const stmts = [];
     for (const n of humans) {
       const s = state.seats[String(n)];
-      const cur = await db.prepare(
-        "SELECT rating, wins, losses, draws FROM game_stats WHERE user_id = ? AND game = 'hockey'"
-      ).bind(s.pid).first().catch(() => null);
-      const oldRating = cur ? cur.rating : BASE_RATING;
+      const oldRating = ratingMap.get(s.pid) || BASE_RATING;
       const isDraw = winner === 0;
       const won = winner === n;
       let delta = isDraw ? 0 : (won ? 18 : -16);
@@ -340,6 +366,25 @@ export class HockeyRoom extends RoomCore {
            updated_at = excluded.updated_at`
       ).bind(s.pid, s.name, won ? 1 : 0, (!isDraw && !won) ? 1 : 0, isDraw ? 1 : 0, nextRating, today, now));
     }
+    const s1 = state.seats["1"], s2 = state.seats["2"];
+    const sc = (state.game && state.game.scores) || { 1: 0, 2: 0 };
+    const gameId = state.eventGameId || `${state.roomId}-${now}`;
+    stmts.push(db.prepare(
+      `INSERT OR IGNORE INTO games
+        (game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
+         winner, reason, move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
+       VALUES (?, ?, 'hockey', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, 'null', ?)`
+    ).bind(
+      gameId, state.roomId || "",
+      (s1 && s1.pid) || "", (s2 && s2.pid) || "",
+      (s1 && s1.name) || "1 号位", (s2 && s2.name) || "2 号位",
+      winner || 0, state.reason || "score",
+      (sc[1] || 0) + (sc[2] || 0), Math.max(0, now - (state.startedAt || now)),
+      JSON.stringify(pids), JSON.stringify([
+        { seat: 1, name: (s1 && s1.name) || "1 号位", score: sc[1] || 0, isWinner: winner === 1 },
+        { seat: 2, name: (s2 && s2.name) || "2 号位", score: sc[2] || 0, isWinner: winner === 2 }
+      ]), now
+    ));
     if (stmts.length) await db.batch(stmts).catch(() => {});
   }
 

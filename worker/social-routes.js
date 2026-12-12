@@ -1,5 +1,6 @@
 // 社交相关接口：公开主页、留言板、快捷发言选项
 import { getCurrentUser } from "./auth.js";
+import { judgeSocialAchievements } from "./achievements.js";
 import { readJsonLimited } from "./security.js";
 import { screenMessage } from "./moderation.js";
 import { chatOptions } from "./chat.js";
@@ -152,6 +153,7 @@ export async function handleSocial(pathname, request, env) {
       `INSERT INTO messages (board_user_id, from_user_id, from_name, content, created_at)
        VALUES (?, ?, ?, ?, ?)`
     ).bind(owner.user_id, user.userId, user.displayName, result.text, now).run();
+    await judgeSocialAchievements(env, user.userId, "board_posts");
 
     return json({
       ok: true,

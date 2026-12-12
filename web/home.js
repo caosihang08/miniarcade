@@ -53,7 +53,6 @@ async function initAccount() {
       });
     }
     maybeAutoQuickMatch();
-    loadHomeDaily();
     if (currentUser && !currentUser.isGuest) {
       loadHomeFriends();
       startInvitePoll();
@@ -402,7 +401,7 @@ setInterval(() => { if (!document.hidden) loadRooms(); }, 20000);
 // 排行榜里的"观战"必须在房间解散后立刻消失，单独 15 秒轮询一次
 setInterval(() => { if (!document.hidden) loadLeaderboard(); }, 15000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) { loadRooms(); loadLeaderboard(); }
+  if (!document.hidden) { loadRooms(); loadLeaderboard(); pollInvitesOnce(); }
 });
 
 // ===== 首页提示：房间解散/失效后回到主页时告知原因 =====

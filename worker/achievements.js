@@ -85,6 +85,8 @@ async function maybeAchCountMilestones(db, userId, now, gameId) {
   }
 }
 
+let _globalRarityCache = null; // { at, totalUsers, countMap }
+
 export async function unlockAchievements(env, userId, keys, gameId = "") {
   const db = env && env.DB;
   const uid = String(userId || "");
@@ -94,18 +96,28 @@ export async function unlockAchievements(env, userId, keys, gameId = "") {
     .filter((k) => ACHIEVEMENT_MAP.has(k)))];
   if (!list.length) return [];
   const now = Date.now();
+  const gid = String(gameId || "");
   const unlocked = [];
   try {
-    for (const key of list) {
-      const res = await db.prepare(UNLOCK_SQL).bind(uid, key, now, String(gameId || "")).run();
-      const changes = Number(res && res.meta && res.meta.changes);
-      if (changes > 0) unlocked.push(key);
+    if (typeof db.batch === "function" && list.length > 1) {
+      const results = await db.batch(list.map((key) => db.prepare(UNLOCK_SQL).bind(uid, key, now, gid)));
+      for (let i = 0; i < list.length; i++) {
+        const changes = Number(results[i]?.meta?.changes ?? results[i]?.changes ?? 0);
+        if (changes > 0) unlocked.push(list[i]);
+      }
+    } else {
+      for (const key of list) {
+        const res = await db.prepare(UNLOCK_SQL).bind(uid, key, now, gid).run();
+        const changes = Number(res?.meta?.changes ?? res?.changes ?? 0);
+        if (changes > 0) unlocked.push(key);
+      }
     }
     if (list.some((k) => FIRST_TASTE_KEYS.includes(k))) {
-      await maybeFirstTasteAll(db, uid, now, gameId);
+      await maybeFirstTasteAll(db, uid, now, gid);
     }
     if (unlocked.length) {
-      await maybeAchCountMilestones(db, uid, now, gameId);
+      _globalRarityCache = null;
+      await maybeAchCountMilestones(db, uid, now, gid);
     }
   } catch (e) {
     console.error("[achievements] 解锁失败", uid, list.join(","), (e && e.message) || e);
@@ -163,46 +175,84 @@ export async function judgeSettle(env, info) {
       if (won && Number.isFinite(quickMs) && quickMs >= 0 && quickMs < QUICK_WIN_MS) keys.push("quick_win");
       if (won && deficit >= COMEBACK_DEFICIT) keys.push("comeback_win");
 
-      // 七款各赢一局（key 保持 win_all_four）
+      // 批量读取本玩家全部进度、分游戏战绩与近 30 天对局（1 次 batch 取代 ~12 次串行 D1 往返）
+      const progUpdates = [];
       const winKey = WIN_PROGRESS[game];
-      if (winKey) {
-        if (won) await setProgress(db, userId, winKey, 1, now);
-        const flags = [];
-        for (const k of Object.values(WIN_PROGRESS)) flags.push(await readProgress(db, userId, k));
-        if (flags.every((v) => v >= 1)) keys.push("win_all_four");
+      if (winKey && won) {
+        progUpdates.push(
+          db.prepare(
+            `INSERT INTO achievement_progress (user_id, ach_key, value, updated_at) VALUES (?, ?, 1, ?)
+             ON CONFLICT(user_id, ach_key) DO UPDATE SET value = 1, updated_at = excluded.updated_at`
+          ).bind(userId, winKey, now)
+        );
       }
-
-      // 斗地主农民 10 胜
       if (game === "doudizhu" && won && (p.extra || []).includes(FARMER_WIN_KEY)) {
-        await bumpProgress(db, userId, FARMER_WIN_KEY, now);
-        if (await readProgress(db, userId, FARMER_WIN_KEY) >= FARMER_WIN_TARGET) keys.push(FARMER_WIN_KEY);
+        progUpdates.push(
+          db.prepare(
+            `INSERT INTO achievement_progress (user_id, ach_key, value, updated_at) VALUES (?, ?, 1, ?)
+             ON CONFLICT(user_id, ach_key) DO UPDATE SET value = achievement_progress.value + 1, updated_at = excluded.updated_at`
+          ).bind(userId, FARMER_WIN_KEY, now)
+        );
       }
-
-      // 全站连胜阶梯
-      let curWinStreak = 0;
       if (won) {
-        await bumpProgress(db, userId, WIN_STREAK_KEY, now);
-        curWinStreak = await readProgress(db, userId, WIN_STREAK_KEY);
+        progUpdates.push(
+          db.prepare(
+            `INSERT INTO achievement_progress (user_id, ach_key, value, updated_at) VALUES (?, ?, 1, ?)
+             ON CONFLICT(user_id, ach_key) DO UPDATE SET value = achievement_progress.value + 1, updated_at = excluded.updated_at`
+          ).bind(userId, WIN_STREAK_KEY, now)
+        );
       } else {
-        await setProgress(db, userId, WIN_STREAK_KEY, 0, now);
+        progUpdates.push(
+          db.prepare(
+            `INSERT INTO achievement_progress (user_id, ach_key, value, updated_at) VALUES (?, ?, 0, ?)
+             ON CONFLICT(user_id, ach_key) DO UPDATE SET value = 0, updated_at = excluded.updated_at`
+          ).bind(userId, WIN_STREAK_KEY, now)
+        );
       }
-
-      // 人机连胜阶梯
-      let curBotStreak = 0;
       if (info.hasBot) {
         if (won) {
-          await bumpProgress(db, userId, BOT_STREAK_KEY, now);
-          curBotStreak = await readProgress(db, userId, BOT_STREAK_KEY);
-          if (curBotStreak >= BOT_STREAK_TARGET) keys.push("bot_streak_10");
+          progUpdates.push(
+            db.prepare(
+              `INSERT INTO achievement_progress (user_id, ach_key, value, updated_at) VALUES (?, ?, 1, ?)
+               ON CONFLICT(user_id, ach_key) DO UPDATE SET value = achievement_progress.value + 1, updated_at = excluded.updated_at`
+            ).bind(userId, BOT_STREAK_KEY, now)
+          );
         } else {
-          await setProgress(db, userId, BOT_STREAK_KEY, 0, now);
+          progUpdates.push(
+            db.prepare(
+              `INSERT INTO achievement_progress (user_id, ach_key, value, updated_at) VALUES (?, ?, 0, ?)
+               ON CONFLICT(user_id, ach_key) DO UPDATE SET value = 0, updated_at = excluded.updated_at`
+            ).bind(userId, BOT_STREAK_KEY, now)
+          );
         }
       }
+      const readBatch = [
+        ...progUpdates,
+        db.prepare("SELECT ach_key, value FROM achievement_progress WHERE user_id = ?").bind(userId),
+        db.prepare("SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?").bind(userId),
+        db.prepare(
+          `SELECT game, played_at FROM games
+            WHERE played_at >= ?
+              AND (black_user_id = ? OR white_user_id = ? OR instr(players_json, '"' || ? || '"') > 0)
+            ORDER BY played_at DESC LIMIT ?`
+        ).bind(now - GAMES_LOOKBACK_MS, userId, userId, userId, GAMES_LOOKBACK_LIMIT)
+      ];
+      const batchRes = await db.batch(readBatch);
+      const baseIdx = progUpdates.length;
+      const progMap = new Map((batchRes[baseIdx]?.results || []).map((r) => [r.ach_key, Number(r.value) || 0]));
+      const gsRows = batchRes[baseIdx + 1]?.results || [];
+      const results = batchRes[baseIdx + 2]?.results || [];
 
-      // 读 game_stats 一次性聚合全部项目的胜/负/平/积分（只读不写）
-      const gsRows = (await db.prepare(
-        "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
-      ).bind(userId).all()).results || [];
+      if (winKey && Object.values(WIN_PROGRESS).every((k) => (progMap.get(k) || 0) >= 1)) {
+        keys.push("win_all_four");
+      }
+      if (game === "doudizhu" && won && (progMap.get(FARMER_WIN_KEY) || 0) >= FARMER_WIN_TARGET) {
+        keys.push(FARMER_WIN_KEY);
+      }
+      const curWinStreak = won ? (progMap.get(WIN_STREAK_KEY) || 0) : 0;
+      const curBotStreak = info.hasBot && won ? (progMap.get(BOT_STREAK_KEY) || 0) : 0;
+      if (curBotStreak >= BOT_STREAK_TARGET) keys.push("bot_streak_10");
+
       let totalGames = 0;
       let totalWins = 0;
       let maxRating = 1000;
@@ -235,12 +285,6 @@ export async function judgeSettle(env, info) {
       const winRatePct = totalGames > 0 ? (totalWins / totalGames) * 100 : 0;
 
       // 7 天内活跃 5 天 / 单日多款 / 单日场次
-      const { results } = await db.prepare(
-        `SELECT game, played_at FROM games
-          WHERE played_at >= ?
-            AND (black_user_id = ? OR white_user_id = ? OR instr(players_json, '"' || ? || '"') > 0)
-          ORDER BY played_at DESC LIMIT ?`
-      ).bind(now - GAMES_LOOKBACK_MS, userId, userId, userId, GAMES_LOOKBACK_LIMIT).all();
       const days = new Map();
       const dayCounts = new Map();
       for (const r of results || []) {
@@ -329,7 +373,7 @@ export async function judgeSocialAchievements(env, userId, kind) {
         if (a.rule && a.rule.kind === "friends" && cnt >= a.rule.target) keys.push(a.key);
       }
     } else if (kind === "board_posts") {
-      const r = await db.prepare("SELECT COUNT(*) AS n FROM guestbook WHERE from_user_id = ?").bind(userId).first();
+      const r = await db.prepare("SELECT COUNT(*) AS n FROM messages WHERE from_user_id = ?").bind(userId).first();
       const cnt = Number(r && r.n) || 0;
       for (const a of ACHIEVEMENTS) {
         if (a.rule && a.rule.kind === "board_posts" && cnt >= a.rule.target) keys.push(a.key);
@@ -446,19 +490,38 @@ export async function handleAchievements(pathname, request, env) {
     if (user) userId = user.userId;
   }
 
-  const mine = userId
-    ? (await db.prepare(
-      "SELECT ach_key, unlocked_at, game_id FROM user_achievements WHERE user_id = ? ORDER BY unlocked_at ASC"
-    ).bind(userId).all()).results || []
-    : [];
-  const counts = (await db.prepare(
-    "SELECT ach_key, COUNT(*) AS n FROM user_achievements GROUP BY ach_key"
-  ).all()).results || [];
-  const totalRow = await db.prepare("SELECT COUNT(*) AS n FROM users").first();
-
+  const now = Date.now();
+  const useCache = _globalRarityCache && (now - _globalRarityCache.at < 30000) && _globalRarityCache.totalUsers > 0;
+  let mine = [];
+  let countMap;
+  let totalUsers = 0;
+  if (useCache) {
+    if (userId) {
+      mine = (await db.prepare(
+        "SELECT ach_key, unlocked_at, game_id FROM user_achievements WHERE user_id = ? ORDER BY unlocked_at ASC"
+      ).bind(userId).all()).results || [];
+    }
+    countMap = _globalRarityCache.countMap;
+    totalUsers = _globalRarityCache.totalUsers;
+  } else {
+    const stmts = [
+      db.prepare("SELECT ach_key, COUNT(*) AS n FROM user_achievements GROUP BY ach_key"),
+      db.prepare("SELECT COUNT(*) AS n FROM users")
+    ];
+    if (userId) {
+      stmts.push(db.prepare(
+        "SELECT ach_key, unlocked_at, game_id FROM user_achievements WHERE user_id = ? ORDER BY unlocked_at ASC"
+      ).bind(userId));
+    }
+    const batch = await db.batch(stmts);
+    const counts = batch[0]?.results || [];
+    const totalRow = batch[1]?.results?.[0] || null;
+    mine = userId ? (batch[2]?.results || []) : [];
+    countMap = new Map(counts.map((r) => [r.ach_key, Number(r.n) || 0]));
+    totalUsers = Number(totalRow && totalRow.n) || 0;
+    if (totalUsers > 0) _globalRarityCache = { at: now, totalUsers, countMap };
+  }
   const unlockedMap = new Map(mine.map((r) => [r.ach_key, r]));
-  const countMap = new Map(counts.map((r) => [r.ach_key, Number(r.n) || 0]));
-  const totalUsers = Number(totalRow && totalRow.n) || 0;
 
   let points = 0;
   let maxPoints = 0;

@@ -15,6 +15,7 @@ import { getCurrentUser } from "./auth.js";
 import { json } from "./http.js";
 import { readJsonLimited } from "./security.js";
 import { isBotPid } from "./ai-bot.js";
+import { judgeSocialAchievements } from "./achievements.js";
 import { liveRoomOf, roomStubFor } from "./room-db.js";
 import { checkWinner, GOMOKU_SIZE } from "./game-room.js";
 // 象棋：走子合法性 / 终局判定只读复用 worker/chess-rules.js（纯函数模块），不另写一套规则
@@ -565,6 +566,10 @@ export async function handleChallenges(pathname, request, env) {
       text: res.finished ? "挑战书已分出胜负" : "挑战书：对手走了一步",
       at: now
     });
+    if (res.finished && (cur.winner === 1 || cur.winner === 2)) {
+      const winnerUid = cur.winner === 1 ? cur.challenger_user_id : cur.opponent_user_id;
+      await judgeSocialAchievements(env, winnerUid, "challenge_wins");
+    }
     return json({ challenge: publicChallenge(cur, user.userId, now, true), finished: res.finished });
   }
 
@@ -588,6 +593,10 @@ export async function handleChallenges(pathname, request, env) {
     text: "挑战书：对手认输了",
     at: now
   });
+  if (cur.winner === 1 || cur.winner === 2) {
+    const winnerUid = cur.winner === 1 ? cur.challenger_user_id : cur.opponent_user_id;
+    await judgeSocialAchievements(env, winnerUid, "challenge_wins");
+  }
   return json({ challenge: publicChallenge(cur, user.userId, now, true), finished: true });
 }
 

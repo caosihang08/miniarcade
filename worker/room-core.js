@@ -303,8 +303,7 @@ export class RoomCore extends DurableObject {
         hasBot: this.seatedSeats(state).some((n) => this.isBotSeat(state, n)),
         players
       }),
-        ...players.map((p) => recordDailyProgress(this.env, p.userId, "play_any", 1)),
-        ...players.filter((p) => p.won).map((p) => recordDailyProgress(this.env, p.userId, "win_any", 1))
+        ...players.map((p) => recordDailyProgress(this.env, p.userId, p.won ? ["play_any", "win_any"] : ["play_any"], 1))
       ]));
     } catch (e) {
       console.error("[achievements] 结算判定失败", (e && e.message) || e);

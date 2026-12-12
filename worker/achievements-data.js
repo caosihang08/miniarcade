@@ -105,14 +105,18 @@ const LIST = [
   def("manor_first_game", "庄园来信", "踏入欧利蒂丝庄园，完成你的第一场联机对局", "任意联机游戏完成 1 局", "first", "common", "candle", "", { kind: "total_games", target: 1 }),
   def("manor_first_win", "烛影破晓", "在庄园任意联机赛场上赢下人生首胜", "任意联机游戏赢下 1 局", "first", "common", "star", "", { kind: "total_wins", target: 1 }),
 
-  // ======================== 2. 绝境逢生（limit · 26 项） ========================
+  // ======================== 2. 绝境逢生（limit · 30 项） ========================
   def("six_streak_3", "骰神附体", "老北京飞行棋同一回合连掷三个 6", "飞行棋：单回合连续掷出 3 个 6", "limit", "epic", "dice", "ludo"),
   def("capture_3_in_game", "三连逮", "同一局老北京飞行棋内逮住对手 3 次", "飞行棋：单局吃子 3 次", "limit", "rare", "sword", "ludo"),
+  def("ludo_untouchable", "全程无伤", "老北京飞行棋起飞后一枚都没被吃过，最终夺冠", "飞行棋：夺冠且全程没被对手吃子", "limit", "epic", "dice", "ludo"),
+  def("caught_uno_win", "知耻后勇", "被抓 UNO 罚摸之后，依然力挽狂澜赢下这一局", "UNO：被抓 UNO 之后赢下这一局", "limit", "rare", "card", "uno"),
   def("quick_win", "读秒反杀", "制胜那一步仅耗时不到 10 秒便一剑封喉", "五子棋 / 围棋 / 象棋：制胜手用时 < 10 秒", "limit", "rare", "hourglass", ""),
   def("comeback_win", "绝地逆转", "在明显落后的局势下翻盘取胜", "曾落后 ≥ 3 个单位后反败为胜", "limit", "epic", "sword", ""),
   def("tetris_quad", "四行同消", "俄罗斯方块一记长条同时消除 4 行", "俄罗斯方块：单次消除 4 行（Tetris）", "limit", "uncommon", "tetris", "tetris"),
   def("tetris_tspin", "旋刃奇谋", "俄罗斯方块实战中打出优雅的 T-Spin 消行", "俄罗斯方块：完成 1 次 T-Spin 消行", "limit", "rare", "tetris", "tetris"),
   def("tetris_pc", "空台无尘", "俄罗斯方块消行后盘面彻底清空（Perfect Clear）", "俄罗斯方块：打出 1 次全消", "limit", "legendary", "crown", "tetris"),
+  def("tetris_combo8", "八连不断", "在俄罗斯方块对战中单局连续 8 次锁定消行", "俄罗斯方块：连续 8 次锁定都消行", "limit", "epic", "tetris", "tetris"),
+  def("tetris_ko_win", "顶到天", "在俄罗斯方块对战中以顶出对手的方式强势取胜", "俄罗斯方块：把对手出生位堵死取胜", "limit", "uncommon", "sword", "tetris"),
   def("doudizhu_bomb_win", "一炸封喉", "斗地主以炸弹或王炸作为最后一手终结牌局", "斗地主：最后一手出炸弹/王炸取胜", "limit", "rare", "sword", "doudizhu"),
   def("doudizhu_spring", "满园春色", "斗地主作为地主全程未让农民出一张牌便完胜", "斗地主：打出 1 次春天", "limit", "epic", "crown", "doudizhu"),
   def("snake_len20", "二十节长蛇", "贪吃蛇单局蛇身成长至 20 节以上", "贪吃蛇：单局长度达到 20", "limit", "uncommon", "snake", "snake"),
