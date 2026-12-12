@@ -83,6 +83,21 @@ const LOGIN_IP_WINDOW_MS = 60 * 60 * 1000;
 // 注册：同一 IP 每小时 30 个账号（覆盖十来人聚会，同时挡住批量注册）
 const REGISTER_MAX = 30;
 const REGISTER_WINDOW_MS = 60 * 60 * 1000;
+const GUEST_MAX = 40;
+const GUEST_WINDOW_MS = 60 * 60 * 1000;
+const GUEST_SESSION_SECONDS = 24 * 60 * 60;
+const GUEST_TTL_MS = 48 * 60 * 60 * 1000;
+
+let _guestColReady = false;
+async function ensureGuestColumn(env) {
+  if (_guestColReady || !env || !env.DB) return;
+  try {
+    await env.DB.prepare("ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0").run();
+  } catch (e) {
+    // 已存在列时 SQLite 报 duplicate column name，忽略即可
+  }
+  _guestColReady = true;
+}
 
 async function isRateLimited(env, key, max, windowMs) {
   if (!key) return null; // 拿不到客户端 IP 时不做限流，避免所有人共用同一个桶
@@ -136,9 +151,11 @@ async function clearLoginFails(env, ip, username) {
   await clearRate(env, `login:${ip}:${username}`);
 }
 
-// 注册频率限制
+// 注册 / 游客频率限制
 const isRegisterBlocked = (env, ip) => isRateLimited(env, ip ? `reg:${ip}` : "", REGISTER_MAX, REGISTER_WINDOW_MS);
 const recordRegister = (env, ip) => bumpRate(env, ip ? `reg:${ip}` : "", REGISTER_WINDOW_MS);
+const isGuestBlocked = (env, ip) => isRateLimited(env, ip ? `guest:${ip}` : "", GUEST_MAX, GUEST_WINDOW_MS);
+const recordGuest = (env, ip) => bumpRate(env, ip ? `guest:${ip}` : "", GUEST_WINDOW_MS);
 
 function clientIp(request) {
   return request.headers.get("CF-Connecting-IP") || "";
@@ -219,33 +236,57 @@ function clearCookie() {
 async function getCurrentUser(request, env) {
   const token = getSessionToken(request);
   if (!token) return null;
+  await ensureGuestColumn(env);
   const row = await env.DB.prepare(
-    "SELECT s.user_id, s.expires_at, u.username, u.display_name, u.uid, u.silent FROM sessions s JOIN users u ON u.user_id = s.user_id WHERE s.token_hash = ?"
+    "SELECT s.user_id, s.expires_at, u.username, u.display_name, u.uid, u.silent, u.is_guest FROM sessions s JOIN users u ON u.user_id = s.user_id WHERE s.token_hash = ?"
   ).bind(await hashToken(token)).first();
   if (!row || row.expires_at < Date.now()) return null;
-  // 顺带带上 uid / silent：/api/me 与 WebSocket 握手就不用再查一次 users
+  // 顺带带上 uid / silent / isGuest：/api/me 与 WebSocket 握手就不用再查一次 users
   return {
     userId: row.user_id,
     username: row.username,
     displayName: row.display_name,
     uid: row.uid || "",
-    silent: !!row.silent
+    silent: !!row.silent,
+    isGuest: !!row.is_guest
   };
 }
 
-// 创建会话并写入 D1
-async function createSession(env, userId) {
+// 创建会话并写入 D1（可选 maxAgeSeconds，默认 30 天；游客 24 小时）
+async function createSession(env, userId, maxAgeSeconds = SESSION_DAYS * 24 * 60 * 60) {
   const token = randomHex(32);
-  const expiresAt = Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000;
+  const expiresAt = Date.now() + maxAgeSeconds * 1000;
   await env.DB.prepare(
     "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)"
   ).bind(await hashToken(token), userId, expiresAt).run();
-  return { token, maxAge: SESSION_DAYS * 24 * 60 * 60 };
+  return { token, maxAge: maxAgeSeconds };
 }
 
 // 清理过期会话（登录/注册时顺带做，避免表无限增长）
 async function cleanExpiredSessions(env) {
   await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(Date.now()).run();
+}
+
+// 定时清理超过 48 小时未转正且无活跃会话的临时游客账号（有界删除）
+async function pruneExpiredGuests(env, now = Date.now()) {
+  if (!env || !env.DB) return 0;
+  await ensureGuestColumn(env);
+  const cutoff = now - GUEST_TTL_MS;
+  try {
+    await env.DB.prepare(
+      `DELETE FROM sessions WHERE user_id IN (
+         SELECT user_id FROM users WHERE is_guest = 1 AND created_at < ? LIMIT 100
+       )`
+    ).bind(cutoff).run();
+    const res = await env.DB.prepare(
+      `DELETE FROM users WHERE user_id IN (
+         SELECT user_id FROM users WHERE is_guest = 1 AND created_at < ? LIMIT 100
+       )`
+    ).bind(cutoff).run();
+    return Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
+  } catch (e) {
+    return 0;
+  }
 }
 
 export {
@@ -256,5 +297,7 @@ export {
   getCurrentUser, createSession, cleanExpiredSessions,
   allocateUid, canChangeName, NAME_COOLDOWN_MS,
   isLoginBlocked, recordLoginFail, clearLoginFails,
-  isRegisterBlocked, recordRegister, clientIp, passwordIssue
+  isRegisterBlocked, recordRegister, clientIp, passwordIssue,
+  ensureGuestColumn, isGuestBlocked, recordGuest, pruneExpiredGuests,
+  GUEST_SESSION_SECONDS
 };

@@ -8,6 +8,7 @@ import { DrawRoom } from "./draw-room.js";
 import { TetrisRoom } from "./tetris-room.js";
 import { DoudizhuRoom } from "./doudizhu-room.js";
 import { SnakeRoom } from "./snake-room.js";
+import { Matchmaker, allocateRoomRow } from "./matchmaker.js";
 import { boardInfo } from "./ludo-rules.js";
 import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
@@ -21,13 +22,13 @@ import {
   notifyChallenge, SWEEP_LIMIT
 } from "./challenges.js";
 import { pruneBotDailyGain } from "./rating.js";
-import { getCurrentUser } from "./auth.js";
-import { withSecurityHeaders, checkPostOrigin } from "./security.js";
+import { getCurrentUser, ensureGuestColumn, pruneExpiredGuests } from "./auth.js";
+import { withSecurityHeaders, checkPostOrigin, readJsonLimited } from "./security.js";
 import { json, parseJsonArray } from "./http.js";
 import { randomInt } from "./rng.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
-export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom, TetrisRoom, DoudizhuRoom, SnakeRoom };
+export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom, TetrisRoom, DoudizhuRoom, SnakeRoom, Matchmaker };
 
 // 游戏名归一化：只允许这几种，避免把任意字符串写进 D1 或当成 DO 名称
 function normalizeGame(param) {
@@ -113,8 +114,9 @@ async function sweepExpiredForCron(env) {
       ).bind(now - 24 * 60 * 60 * 1000).run();
       prunedLoginFails = Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
     } catch (e) { /* 忽略 */ }
-    if (prunedChallenges || prunedGains || prunedSeasonDaily || prunedLoginFails) {
-      console.log(`[maintenance] 清理挑战书 ${prunedChallenges} 行、人机加分 ${prunedGains} 行、周赛日限 ${prunedSeasonDaily} 行、登录限流 ${prunedLoginFails} 行`);
+    const prunedGuests = await pruneExpiredGuests(env, now);
+    if (prunedChallenges || prunedGains || prunedSeasonDaily || prunedLoginFails || prunedGuests) {
+      console.log(`[maintenance] 清理挑战书 ${prunedChallenges} 行、人机加分 ${prunedGains} 行、周赛日限 ${prunedSeasonDaily} 行、登录限流 ${prunedLoginFails} 行、过期游客 ${prunedGuests} 行`);
     }
   } catch (e) {
     console.error("[challenges] cron 超时扫描失败", (e && e.message) || e);
@@ -163,6 +165,97 @@ async function handleRequest(request, env, ctx) {
   const challengesResponse = await handleChallenges(pathname, request, env);
   if (challengesResponse) return challengesResponse;
 
+  // ===== 快速匹配队列（M1.3）：优先秒进公开等座房，否则进入 Matchmaker DO 凑桌 =====
+  if (pathname === "/api/match/join") {
+    if (request.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
+    }
+    const user = await getCurrentUser(request, env);
+    if (!user) return json({ error: "请先登录" }, 401);
+    let body = {};
+    try {
+      const parsed = await readJsonLimited(request);
+      if (!parsed.error && parsed.data && typeof parsed.data === "object") body = parsed.data;
+    } catch (e) { /* 允许用 query 参数 */ }
+    const game = normalizeGame(body.game || url.searchParams.get("game"));
+    const now = Date.now();
+    // 1) 若已有公开、等待中、有人的空位房间，直接秒进（零等待）
+    const open = await env.DB.prepare(
+      `SELECT room_id, player_count, max_players
+         FROM rooms
+        WHERE game = ? AND is_public = 1 AND phase = 'waiting'
+          AND player_count > 0 AND player_count < max_players
+          AND host_user_id != ?
+          AND updated_at > ?
+        ORDER BY player_count DESC, updated_at DESC
+        LIMIT 1`
+    ).bind(game, user.userId, now - 10 * 60 * 1000).first();
+    if (open && open.room_id) {
+      return json({ matched: true, status: "matched", room: open.room_id, game, source: "open_room" });
+    }
+    // 2) 进入 Matchmaker DO 队列等待凑桌
+    const st = await env.DB.prepare(
+      "SELECT rating FROM game_stats WHERE user_id = ? AND game = ?"
+    ).bind(user.userId, game).first();
+    const mm = env.MATCHMAKER.getByName("global");
+    return mm.fetch("https://matchmaker/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId: user.userId,
+        displayName: user.displayName,
+        game,
+        rating: st?.rating ?? 1000
+      })
+    });
+  }
+
+  if (pathname === "/api/match/status" && request.method === "GET") {
+    const user = await getCurrentUser(request, env);
+    if (!user) return json({ error: "请先登录" }, 401);
+    const ticket = (url.searchParams.get("ticket") || "").trim();
+    if (!ticket) return json({ status: "expired" });
+    const mm = env.MATCHMAKER.getByName("global");
+    return mm.fetch(`https://matchmaker/status?ticket=${encodeURIComponent(ticket)}&userId=${encodeURIComponent(user.userId)}`);
+  }
+
+  if (pathname === "/api/match/cancel") {
+    if (request.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
+    }
+    const user = await getCurrentUser(request, env);
+    if (!user) return json({ error: "请先登录" }, 401);
+    const mm = env.MATCHMAKER.getByName("global");
+    return mm.fetch("https://matchmaker/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: user.userId })
+    });
+  }
+
+  if (pathname === "/api/match/fallback") {
+    if (request.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
+    }
+    const user = await getCurrentUser(request, env);
+    if (!user) return json({ error: "请先登录" }, 401);
+    let body = {};
+    try {
+      const parsed = await readJsonLimited(request);
+      if (!parsed.error && parsed.data && typeof parsed.data === "object") body = parsed.data;
+    } catch (e) { /* 忽略 */ }
+    const game = normalizeGame(body.game || url.searchParams.get("game"));
+    const mm = env.MATCHMAKER.getByName("global");
+    await mm.fetch("https://matchmaker/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: user.userId })
+    });
+    const created = await allocateRoomRow(env.DB, user, game, 1);
+    if (!created) return json({ error: "房间号分配失败，请重试" }, 500);
+    return json({ ok: true, ...created });
+  }
+
   // 分配新房间号：写入 D1 rooms 表，主键冲突则重试
   // 只接受 POST：GET 会改状态，而 SameSite=Lax 允许跨站顶层 GET 导航带 Cookie（CSRF）
   if (pathname === "/api/room/new") {
@@ -182,24 +275,10 @@ async function handleRequest(request, env, ctx) {
     const game = normalizeGame(url.searchParams.get("game"));
     // private=1 表示私密房间：不在首页列表出现，只能凭房间号或邀请链接进入
     const isPublic = url.searchParams.get("private") === "1" ? 0 : 1;
-    const maxPlayers = game === "uno" ? 12 : game === "ludo" ? 4 : game === "drawguess" ? 6
-      : game === "tetris" ? 2 : game === "doudizhu" ? 3 : game === "snake" ? 12 : 2;
     // 人机不再在建房时指定：进房后由房主在座位面板给空位「＋电脑」。
     // 旧链接里的 ?bot= 参数会被忽略（不报错），rooms.bot_level 列保留但只写空串以兼容老库。
-    for (let i = 0; i < 8; i++) {
-      const roomId = randomRoomId();
-      try {
-        await env.DB.prepare(
-          `INSERT INTO rooms (room_id, game, is_public, host_user_id, host_name,
-                              player_count, max_players, phase, bot_level, created_at, last_active_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 0, ?, 'waiting', '', ?, 0, ?)`
-        ).bind(roomId, game, isPublic, host.userId, host.displayName, maxPlayers,
-          now, now).run();
-        return json({ room: roomId, game, isPublic: !!isPublic, maxPlayers });
-      } catch (e) {
-        // 主键冲突：换一个号重试
-      }
-    }
+    const created = await allocateRoomRow(env.DB, host, game, isPublic);
+    if (created) return json(created);
     return json({ error: "房间号分配失败，请重试" }, 500);
   }
 
@@ -236,6 +315,7 @@ async function handleRequest(request, env, ctx) {
   // 人机（bot: 前缀）不参与排行，也不允许出现在榜上
   // 带上 uid，前端显示成「昵称#UID」以便区分重名玩家
   if (pathname === "/api/leaderboard") {
+    await ensureGuestColumn(env);
     const game = normalizeGame(url.searchParams.get("game"));
     const { results } = await env.DB.prepare(
       `SELECT gs.name, gs.wins, gs.losses, gs.draws, gs.rating, u.uid,
@@ -243,7 +323,7 @@ async function handleRequest(request, env, ctx) {
                         AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id = gs.active_room)
                    THEN gs.active_room ELSE '' END AS active_room
        FROM game_stats gs LEFT JOIN users u ON u.user_id = gs.user_id
-       WHERE gs.game = ? AND gs.user_id NOT LIKE 'bot:%'
+       WHERE gs.game = ? AND gs.user_id NOT LIKE 'bot:%' AND COALESCE(u.is_guest, 0) = 0
        ORDER BY gs.rating DESC, gs.wins DESC, gs.updated_at DESC LIMIT 20`
     ).bind(Date.now() - 2 * 60 * 60 * 1000, game).all();
     return json(results || []);
@@ -294,10 +374,11 @@ async function handleRequest(request, env, ctx) {
 
   // 站点聚合数据：只暴露总量，不含任何个人信息
   if (pathname === "/api/stats") {
+    await ensureGuestColumn(env);
     const now = new Date();
     const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     const results = await env.DB.batch([
-      env.DB.prepare("SELECT COUNT(*) AS n FROM users"),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE COALESCE(is_guest, 0) = 0"),
       env.DB.prepare("SELECT COUNT(*) AS n FROM games"),
       env.DB.prepare("SELECT COUNT(*) AS n FROM games WHERE played_at >= ?").bind(dayStart),
       env.DB.prepare("SELECT COUNT(*) AS n FROM rooms")

@@ -6,8 +6,10 @@ import {
   getCurrentUser, createSession, cleanExpiredSessions,
   allocateUid, canChangeName, NAME_COOLDOWN_MS,
   isLoginBlocked, recordLoginFail, clearLoginFails,
-  isRegisterBlocked, recordRegister, clientIp, passwordIssue
+  isRegisterBlocked, recordRegister, clientIp, passwordIssue,
+  ensureGuestColumn, isGuestBlocked, recordGuest, GUEST_SESSION_SECONDS
 } from "./auth.js";
+import { randomInt } from "./rng.js";
 import { readJsonLimited } from "./security.js";
 import { json } from "./http.js";
 import { liveRoomOf } from "./room-db.js";
@@ -99,6 +101,7 @@ export async function handleAuth(pathname, request, env) {
         motto: row?.motto || "",
         createdAt: row?.created_at || 0,
         silent: !!(row?.silent),
+        isGuest: !!user.isGuest,
         wins: stats?.wins || 0,
         losses: stats?.losses || 0,
         draws: stats?.draws || 0,
@@ -282,10 +285,11 @@ export async function handleAuth(pathname, request, env) {
       return json({ error: msg }, 429);
     }
 
+    await ensureGuestColumn(env);
     const row = await env.DB.prepare(
-      "SELECT user_id, username, display_name, password_hash, salt FROM users WHERE username = ?"
+      "SELECT user_id, username, display_name, password_hash, salt, is_guest FROM users WHERE username = ?"
     ).bind(username).first();
-    if (!row) {
+    if (!row || row.is_guest) {
       await recordLoginFail(env, ip, username);
       return json({ error: "账号或密码错误" }, 401);
     }
@@ -304,6 +308,106 @@ export async function handleAuth(pathname, request, env) {
     return json({
       ok: true,
       user: { userId: row.user_id, uid, username: row.username, displayName: row.display_name }
+    }, 200, { "Set-Cookie": sessionCookie(session.token, session.maxAge) });
+  }
+
+  // 游客免注册快速试玩：显式 POST 创建 24h 临时会话（不破坏匿名 401 边界）
+  if (pathname === "/api/auth/guest" && request.method === "POST") {
+    await ensureGuestColumn(env);
+    const ip = clientIp(request);
+    const blocked = await isGuestBlocked(env, ip);
+    if (blocked) {
+      const remainMin = Math.ceil((blocked.until - Date.now()) / 60000);
+      return json({ error: `当前网络试玩创建过于频繁，请 ${remainMin} 分钟后再试` }, 429);
+    }
+    let body = {};
+    try {
+      const parsed = await readJsonLimited(request);
+      if (!parsed.error && parsed.data && typeof parsed.data === "object") body = parsed.data;
+    } catch (e) { /* 允许空请求体 */ }
+    const rawName = typeof body.displayName === "string" ? body.displayName.trim() : "";
+    const displayName = validateDisplayName(rawName) ? rawName : `游客·${1000 + randomInt(9000)}`;
+    const userId = "guest_" + randomHex(12);
+    const username = "guest_" + randomHex(6);
+    const dummy = randomHex(32);
+    await env.DB.prepare(
+      `INSERT INTO users (user_id, username, display_name, password_hash, salt, recovery_hash, is_guest, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?)`
+    ).bind(userId, username, displayName, dummy, dummy, dummy, Date.now()).run();
+    const uid = await allocateUid(env, userId);
+    await recordGuest(env, ip);
+    await cleanExpiredSessions(env);
+    const session = await createSession(env, userId, GUEST_SESSION_SECONDS);
+    return json({
+      ok: true,
+      user: { userId, uid, username, displayName, silent: false, isGuest: true }
+    }, 200, { "Set-Cookie": sessionCookie(session.token, session.maxAge) });
+  }
+
+  // 游客一键转正：原地保留 user_id / UID 与本局全部战绩，转为 30 天正式账号
+  if (pathname === "/api/auth/upgrade" && request.method === "POST") {
+    const user = await getCurrentUser(request, env);
+    if (!user) return json({ error: "请先进入游戏或登录" }, 401);
+    if (!user.isGuest) return json({ error: "当前已是正式账号" }, 400);
+
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, 400);
+    const body = parsed.data;
+    const username = String(body.username || "").trim().toLowerCase();
+    const password = String(body.password || "");
+    const displayName = String(body.displayName || "").trim();
+
+    if (!validateUsername(username)) return json({ error: "账号需 3-20 位字母、数字或下划线" }, 400);
+    if (!validatePassword(password)) return json({ error: "密码需 8-64 位" }, 400);
+    if (!validateDisplayName(displayName)) return json({ error: "昵称需 1-12 个字符" }, 400);
+    const pwIssue = passwordIssue(password);
+    if (pwIssue) return json({ error: pwIssue }, 400);
+
+    const regIp = clientIp(request);
+    const regBlocked = await isRegisterBlocked(env, regIp);
+    if (regBlocked) {
+      const remainMin = Math.ceil((regBlocked.until - Date.now()) / 60000);
+      return json({ error: `当前网络注册过于频繁，请 ${remainMin} 分钟后再试` }, 429);
+    }
+
+    const exists = await env.DB.prepare("SELECT user_id FROM users WHERE username = ?").bind(username).first();
+    if (exists) return json({ error: "该账号已被注册" }, 409);
+
+    const salt = randomHex(16);
+    const passwordHash = await hashPassword(password, salt);
+    const recoveryCode = makeRecoveryCode();
+    const recoveryHash = await hashRecovery(normalizeCode(recoveryCode));
+
+    try {
+      const upd = await env.DB.prepare(
+        `UPDATE users
+            SET username = ?, display_name = ?, password_hash = ?, salt = ?, recovery_hash = ?, is_guest = 0
+          WHERE user_id = ? AND is_guest = 1`
+      ).bind(username, displayName, passwordHash, salt, recoveryHash, user.userId).run();
+      if (!upd.meta || upd.meta.changes !== 1) {
+        return json({ error: "账号状态已变更，请刷新重试" }, 409);
+      }
+    } catch (e) {
+      if (/UNIQUE/i.test(String(e && e.message || e))) {
+        return json({ error: "该账号已被注册" }, 409);
+      }
+      throw e;
+    }
+
+    await env.DB.prepare("UPDATE game_stats SET name = ? WHERE user_id = ?").bind(displayName, user.userId).run();
+    const oldToken = getSessionToken(request);
+    if (oldToken) {
+      await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await hashToken(oldToken)).run();
+    }
+    await recordRegister(env, regIp);
+    const uid = user.uid || await allocateUid(env, user.userId);
+    const session = await createSession(env, user.userId);
+    return json({
+      ok: true,
+      upgraded: true,
+      uid,
+      recoveryCode,
+      user: { userId: user.userId, uid, username, displayName, isGuest: false }
     }, 200, { "Set-Cookie": sessionCookie(session.token, session.maxAge) });
   }
 

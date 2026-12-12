@@ -107,7 +107,7 @@ export async function handleSocial(pathname, request, env) {
     return json({
       messages: results || [],
       limits: { dailyMax: BOARD_DAILY_LIMIT, remaining: viewer ? todayLeft : null },
-      canPost: !!viewer
+      canPost: !!viewer && !viewer.isGuest
     });
   }
 
@@ -115,6 +115,7 @@ export async function handleSocial(pathname, request, env) {
   if (pathname.startsWith("/api/board/") && request.method === "POST") {
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录后再留言" }, 401);
+    if (user.isGuest) return json({ error: "游客账号暂不能留言，升级为正式账号后即可使用" }, 403);
 
     const uid = uidFromPath(pathname, "/api/board/");
     if (!uid) return json({ error: "UID 格式不正确" }, 400);

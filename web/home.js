@@ -3,13 +3,18 @@ const lbEl = document.getElementById("leaderboard");
 const accountBar = document.getElementById("accountBar");
 
 // 账号状态与游戏入口拦截（强制登录）
+let currentUser = null;
 async function initAccount() {
   try {
     const res = await fetch("/api/me");
     const data = await res.json();
+    currentUser = data.user || null;
     if (data.user) {
       const initial = [...String(data.user.displayName || "玩")][0] || "玩";
-      accountBar.innerHTML = '<a class="acct-user" href="profile.html"><span class="acct-avatar" id="acctAvatar"></span><b id="acctName"></b></a><button id="logoutBtn" class="acct-btn" type="button">退出</button>';
+      const upgradeHtml = data.user.isGuest
+        ? '<a class="acct-btn acct-btn-primary" href="auth.html?mode=upgrade&next=index.html">保存账号</a>'
+        : "";
+      accountBar.innerHTML = `<a class="acct-user" href="profile.html"><span class="acct-avatar" id="acctAvatar"></span><b id="acctName"></b>${data.user.isGuest ? '<span class="acct-guest-tag">游客</span>' : ""}</a>${upgradeHtml}<button id="logoutBtn" class="acct-btn" type="button">退出</button>`;
       document.getElementById("acctAvatar").textContent = initial;
       document.getElementById("acctName").textContent = data.user.displayName;
       document.getElementById("logoutBtn").addEventListener("click", async () => {
@@ -17,8 +22,22 @@ async function initAccount() {
         location.reload();
       });
     } else {
-      accountBar.innerHTML = '<a class="acct-btn acct-btn-primary" href="auth.html">登录 / 注册</a>';
-      // 联机版强制登录；单机版无需账号（胜场仍存本地）
+      accountBar.innerHTML = '<button id="homeGuestBtn" class="acct-btn" type="button">游客试玩</button><a class="acct-btn acct-btn-primary" href="auth.html">登录 / 注册</a>';
+      const guestBtn = document.getElementById("homeGuestBtn");
+      if (guestBtn) {
+        guestBtn.addEventListener("click", async () => {
+          guestBtn.disabled = true;
+          guestBtn.textContent = "进入中…";
+          try {
+            const r = await fetch("/api/auth/guest", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+            if (r.ok) { location.reload(); return; }
+          } catch (e) { /* 忽略 */ }
+          guestBtn.disabled = false;
+          guestBtn.textContent = "游客试玩";
+          showHomeNotice("试玩入口暂时不可用，请重试");
+        });
+      }
+      // 联机版引导登录/试玩；单机版无需账号（胜场仍存本地）
       const ONLINE_PAGES = new Set([
         "multiplayer.html", "uno.html", "ludo.html", "go-online.html",
         "chess.html", "draw.html", "tetris.html", "doudizhu.html", "snake.html"
@@ -33,6 +52,7 @@ async function initAccount() {
         location.href = "auth.html?next=" + encodeURIComponent(target);
       });
     }
+    maybeAutoQuickMatch();
   } catch (e) {
     accountBar.innerHTML = '<span>账号状态获取失败</span>';
   }
@@ -420,3 +440,133 @@ lbEl.addEventListener("click", async (e) => {
   showHomeNotice("这局已经结束了，观战入口已关闭");
   loadLeaderboard();
 });
+
+// ===== 一键快速匹配（M1.3）=====
+const qmGameEl = document.getElementById("qmGame");
+const qmStartBtn = document.getElementById("qmStartBtn");
+const qmStatusEl = document.getElementById("qmStatus");
+const qmTextEl = document.getElementById("qmText");
+const qmFallbackBtn = document.getElementById("qmFallbackBtn");
+const qmCancelBtn = document.getElementById("qmCancelBtn");
+let qmTicket = "";
+let qmGame = "";
+let qmTimer = null;
+let qmStartedAt = 0;
+
+function stopQuickMatchUI() {
+  if (qmTimer) { clearInterval(qmTimer); qmTimer = null; }
+  qmTicket = "";
+  if (qmStartBtn) { qmStartBtn.disabled = false; qmStartBtn.textContent = "快速开打"; }
+  if (qmGameEl) qmGameEl.disabled = false;
+  if (qmStatusEl) qmStatusEl.classList.add("hidden");
+  if (qmFallbackBtn) qmFallbackBtn.classList.add("hidden");
+}
+
+function goMatchedRoom(game, room) {
+  stopQuickMatchUI();
+  location.href = lbWatchPage(game) + "?room=" + encodeURIComponent(room);
+}
+
+async function startQuickMatch(game) {
+  if (!currentUser) {
+    location.href = "auth.html?next=" + encodeURIComponent("index.html?quick=" + encodeURIComponent(game));
+    return;
+  }
+  stopQuickMatchUI();
+  qmGame = game;
+  qmStartedAt = Date.now();
+  if (qmStartBtn) { qmStartBtn.disabled = true; qmStartBtn.textContent = "匹配中…"; }
+  if (qmGameEl) qmGameEl.disabled = true;
+  if (qmStatusEl) qmStatusEl.classList.remove("hidden");
+  const label = (qmGameEl && qmGameEl.options[qmGameEl.selectedIndex]?.textContent) || game;
+  if (qmTextEl) qmTextEl.textContent = `正在为「${label}」寻找对局…`;
+  try {
+    const res = await fetch("/api/match/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game })
+    });
+    if (res.status === 401) {
+      stopQuickMatchUI();
+      location.href = "auth.html?next=" + encodeURIComponent("index.html?quick=" + encodeURIComponent(game));
+      return;
+    }
+    const data = await res.json();
+    if (!res.ok) {
+      stopQuickMatchUI();
+      showHomeNotice(data.error || "匹配暂时不可用，请重试");
+      return;
+    }
+    if (data.matched && data.room) {
+      goMatchedRoom(data.game || game, data.room);
+      return;
+    }
+    qmTicket = data.ticket || "";
+    const updateWait = (queued, need) => {
+      const sec = Math.max(0, Math.floor((Date.now() - qmStartedAt) / 1000));
+      if (qmTextEl) qmTextEl.textContent = `排队中 · ${label}（${queued}/${need} 人 · ${sec}s）`;
+      if (sec >= 10 && qmFallbackBtn) qmFallbackBtn.classList.remove("hidden");
+    };
+    updateWait(data.queued || 1, data.need || 2);
+    qmTimer = setInterval(async () => {
+      if (!qmTicket) return;
+      try {
+        const r = await fetch("/api/match/status?ticket=" + encodeURIComponent(qmTicket));
+        const st = await r.json();
+        if (st.matched && st.room) {
+          goMatchedRoom(st.game || qmGame, st.room);
+          return;
+        }
+        if (st.status === "expired") {
+          stopQuickMatchUI();
+          showHomeNotice("匹配队列已过期，请重新点击匹配");
+          return;
+        }
+        updateWait(st.queued || 1, st.need || 2);
+      } catch (e) { /* 忽略单次网络波动 */ }
+    }, 1500);
+  } catch (e) {
+    stopQuickMatchUI();
+    showHomeNotice("网络异常，匹配失败");
+  }
+}
+
+if (qmStartBtn && qmGameEl) {
+  qmStartBtn.addEventListener("click", () => startQuickMatch(qmGameEl.value));
+}
+if (qmCancelBtn) {
+  qmCancelBtn.addEventListener("click", async () => {
+    stopQuickMatchUI();
+    try { await fetch("/api/match/cancel", { method: "POST" }); } catch (e) { /* 忽略 */ }
+  });
+}
+if (qmFallbackBtn) {
+  qmFallbackBtn.addEventListener("click", async () => {
+    const game = qmGame || (qmGameEl && qmGameEl.value) || "snake";
+    qmFallbackBtn.disabled = true;
+    try {
+      const res = await fetch("/api/match/fallback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ game })
+      });
+      const data = await res.json();
+      if (res.ok && data.room) {
+        goMatchedRoom(data.game || game, data.room);
+        return;
+      }
+      showHomeNotice(data.error || "开房失败，请重试");
+    } catch (e) {
+      showHomeNotice("网络异常，开房失败");
+    }
+    qmFallbackBtn.disabled = false;
+  });
+}
+function maybeAutoQuickMatch() {
+  const params = new URLSearchParams(location.search);
+  const q = params.get("quick");
+  if (!q || !currentUser || !qmGameEl) return;
+  if ([...qmGameEl.options].some((o) => o.value === q)) qmGameEl.value = q;
+  history.replaceState(null, "", location.pathname + location.hash);
+  startQuickMatch(qmGameEl.value);
+}

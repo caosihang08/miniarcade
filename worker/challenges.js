@@ -609,6 +609,7 @@ async function listChallenges(db, user, now, url) {
 }
 
 async function createChallenge(db, env, user, request, now) {
+  if (user.isGuest) return json({ error: "游客账号暂不能发起挑战书，升级为正式账号后即可使用" }, 403);
   const parsed = await readJsonLimited(request);
   if (parsed.error) return json({ error: parsed.error }, 400);
   const data = parsed.data || {};

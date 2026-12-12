@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   motto TEXT NOT NULL DEFAULT '',
   name_changed_at INTEGER NOT NULL DEFAULT 0,
   silent INTEGER NOT NULL DEFAULT 0,
+  is_guest INTEGER NOT NULL DEFAULT 0,
   password_hash TEXT NOT NULL,
   salt TEXT NOT NULL,
   recovery_hash TEXT NOT NULL,

@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MiniArcade — 实时棋牌与经典街机大厅</title>
-  <link rel="stylesheet" href="style.css?v=20261211c">
-  <script src="a11y.js?v=20261211c"></script>
-  <script src="prefs.js?v=20261211c"></script>
-  <script src="settings.js?v=20261211c"></script>
+  <link rel="stylesheet" href="style.css?v=20261212a">
+  <script src="a11y.js?v=20261212a"></script>
+  <script src="prefs.js?v=20261212a"></script>
+  <script src="settings.js?v=20261212a"></script>
 </head>
 <body class="home">
   <nav class="top-nav" data-nav="home" data-guide="site"></nav>
@@ -78,8 +78,31 @@
         </section>
       </div>
 
-      <!-- 公开房间前置到首屏 -->
+      <!-- 公开房间 + 一键快速匹配前置到首屏 -->
       <section id="rooms" class="rooms-section">
+        <div class="quick-match-bar" id="quickMatchBar">
+          <div class="qm-row">
+            <select id="qmGame" class="qm-select" aria-label="选择快速匹配的游戏">
+              <option value="snake">12 人贪吃蛇</option>
+              <option value="tetris">俄罗斯方块</option>
+              <option value="gomoku">五子棋</option>
+              <option value="chess">中国象棋</option>
+              <option value="go">围棋</option>
+              <option value="uno">UNO</option>
+              <option value="doudizhu">斗地主</option>
+              <option value="ludo">老北京飞行棋</option>
+              <option value="drawguess">你画我猜</option>
+            </select>
+            <button type="button" id="qmStartBtn" class="btn btn-small qm-btn">快速开打</button>
+          </div>
+          <div id="qmStatus" class="qm-status hidden">
+            <span id="qmText" class="qm-text">正在匹配…</span>
+            <div class="qm-actions">
+              <button type="button" id="qmFallbackBtn" class="btn btn-small hidden">直接开房（可补电脑）</button>
+              <button type="button" id="qmCancelBtn" class="btn btn-ghost btn-small">取消</button>
+            </div>
+          </div>
+        </div>
         <div class="section-head">
           <div class="section-head-title">
             <span class="badge-live-dot" aria-hidden="true"></span>
@@ -512,13 +535,13 @@
     </a>
   </nav>
 
-  <script src="guide-data.js?v=20261211c"></script>
-  <script src="guide.js?v=20261211c"></script>
-  <script src="nav.js?v=20261211c"></script>
-  <script src="sound-synth.js?v=20261211c"></script>
-  <script src="sound-files.js?v=20261211c"></script>
-  <script src="sound.js?v=20261211c"></script>
-  <script src="seasons.js?v=20261211c"></script>
-  <script src="home.js?v=20261211c"></script>
+  <script src="guide-data.js?v=20261212a"></script>
+  <script src="guide.js?v=20261212a"></script>
+  <script src="nav.js?v=20261212a"></script>
+  <script src="sound-synth.js?v=20261212a"></script>
+  <script src="sound-files.js?v=20261212a"></script>
+  <script src="sound.js?v=20261212a"></script>
+  <script src="seasons.js?v=20261212a"></script>
+  <script src="home.js?v=20261212a"></script>
 </body>
 </html>

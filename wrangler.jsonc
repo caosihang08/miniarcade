@@ -60,6 +60,10 @@
       {
         "name": "SNAKE_ROOM",
         "class_name": "SnakeRoom"
+      },
+      {
+        "name": "MATCHMAKER",
+        "class_name": "Matchmaker"
       }
     ]
   },
@@ -108,6 +112,10 @@
     {
       "tag": "v9",
       "new_sqlite_classes": ["SnakeRoom"]
+    },
+    {
+      "tag": "v10",
+      "new_sqlite_classes": ["Matchmaker"]
     }
   ]
 }

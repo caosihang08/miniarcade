@@ -26,7 +26,22 @@ const BASE = process.env.TEST_BASE || `http://127.0.0.1:${PORT}`;
 process.env.TEST_BASE = BASE;
 
 // 测试使用独立的数据目录，绝不碰开发/线上数据
-const STATE_DIR = path.join(".wrangler", "test-state");
+// 支持 --shard=i/n（CI 并行分片）与 --only=a,b（定向调试），隔离各自状态目录避免并行冲突
+const shardArg = (process.argv.find((a) => a.startsWith("--shard=")) || "").slice("--shard=".length);
+const onlyArg = (process.argv.find((a) => a.startsWith("--only=")) || "").slice("--only=".length);
+let shardIdx = 0;
+let shardTotal = 0;
+if (shardArg) {
+  const m = /^(\d+)\/(\d+)$/.exec(shardArg);
+  if (!m || Number(m[1]) < 1 || Number(m[2]) < 1 || Number(m[1]) > Number(m[2])) {
+    console.error("无效的 --shard 参数，应为 --shard=1/4 形式");
+    process.exit(1);
+  }
+  shardIdx = Number(m[1]);
+  shardTotal = Number(m[2]);
+}
+const onlySet = onlyArg ? new Set(onlyArg.split(",").map((s) => s.trim()).filter(Boolean)) : null;
+const STATE_DIR = path.join(".wrangler", shardTotal ? `test-state-${shardIdx}` : "test-state");
 const keepOnFail = process.argv.includes("--keep");
 
 let server = null;
@@ -125,11 +140,19 @@ async function main() {
     "suite-ai.mjs",
     "suite-rooms.mjs",
     "suite-social.mjs",
+    "suite-guest.mjs",
+    "suite-matchmaker.mjs",
     "suite-security.mjs"
   ];
 
+  const selected = suites.filter((name, idx) => {
+    if (onlySet) return onlySet.has(name) || onlySet.has(name.replace(/\.mjs$/, ""));
+    if (shardTotal) return (idx % shardTotal) === (shardIdx - 1);
+    return true;
+  });
+  if (shardTotal) console.log(`分片 ${shardIdx}/${shardTotal}：共执行 ${selected.length}/${suites.length} 套测试\n`);
   try {
-    for (const name of suites) {
+    for (const name of selected) {
       const mod = await import("./" + name);
       await mod.default();
     }

@@ -23,16 +23,60 @@ function safeNext(raw) {
   if (v.startsWith("//") || v.startsWith("\\") || /^[a-z][a-z0-9+.-]*:/i.test(v)) return "index.html";
   return v;
 }
-const nextUrl = safeNext(new URLSearchParams(location.search).get("next"));
+const params = new URLSearchParams(location.search);
+const nextUrl = safeNext(params.get("next"));
+const upgradeMode = params.get("mode") === "upgrade";
+const guestBox = document.getElementById("guestBox");
+const guestBtn = document.getElementById("guestBtn");
+let isUpgradingGuest = false;
 
-// 已登录则直接进入
+if (guestBtn && /[?&]room=/.test(nextUrl)) {
+  guestBtn.textContent = "免注册 · 1 秒直接进房";
+}
+
+function enterUpgradeMode(user) {
+  isUpgradingGuest = true;
+  const titleEl = document.querySelector(".auth-title");
+  const subEl = document.querySelector(".auth-sub");
+  if (titleEl) titleEl.textContent = "升级为正式账号";
+  if (subEl) subEl.textContent = "保留当前试玩战绩与 UID，换设备也不会丢";
+  tabs.forEach(t => {
+    const isReg = t.dataset.tab === "register";
+    t.classList.toggle("active", isReg);
+    t.classList.toggle("hidden", !isReg);
+  });
+  Object.entries(forms).forEach(([k, f]) => f.classList.toggle("hidden", k !== "register"));
+  const submitBtn = forms.register && forms.register.querySelector(".auth-submit");
+  if (submitBtn) submitBtn.textContent = "保存战绩并升级账号";
+  const nameInput = document.getElementById("regDisplayName");
+  if (nameInput && user && user.displayName && !nameInput.value) nameInput.value = user.displayName;
+  if (guestBox) guestBox.classList.add("hidden");
+}
+
+// 已登录则直接进入（游客访问 ?mode=upgrade 时留在升级流程）
 (async function checkAlreadyLoggedIn() {
   try {
     const res = await fetch("/api/me");
     const data = await res.json();
-    if (data.user) location.replace(nextUrl);
+    if (data.user) {
+      if (upgradeMode && data.user.isGuest) enterUpgradeMode(data.user);
+      else location.replace(nextUrl);
+    }
   } catch (e) { /* 忽略 */ }
 })();
+
+if (guestBtn) {
+  guestBtn.addEventListener("click", async () => {
+    guestBtn.disabled = true;
+    showOk("正在创建临时试玩身份…");
+    const { ok, data } = await post("/api/auth/guest", {});
+    if (!ok) {
+      guestBtn.disabled = false;
+      return showError(data.error || "试玩入口暂时不可用，请重试");
+    }
+    location.href = nextUrl;
+  });
+}
 
 // 页签切换
 tabs.forEach(tab => {
@@ -105,16 +149,17 @@ forms.login.addEventListener("submit", async (e) => {
   location.href = nextUrl;
 });
 
-// 注册
+// 注册 / 游客转正
 forms.register.addEventListener("submit", async (e) => {
   e.preventDefault();
-  showOk("正在创建账号…");
-  const { ok, data } = await post("/api/register", {
+  showOk(isUpgradingGuest ? "正在保存战绩并升级账号…" : "正在创建账号…");
+  const endpoint = isUpgradingGuest ? "/api/auth/upgrade" : "/api/register";
+  const { ok, data } = await post(endpoint, {
     username: document.getElementById("regUsername").value.trim(),
     displayName: document.getElementById("regDisplayName").value.trim(),
     password: document.getElementById("regPassword").value
   });
-  if (!ok) return showError(data.error || "注册失败");
+  if (!ok) return showError(data.error || (isUpgradingGuest ? "升级失败" : "注册失败"));
   showWelcome(data.uid, data.recoveryCode);
 });
 
