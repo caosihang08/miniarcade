@@ -11,6 +11,7 @@ const MiniArcadeNav = (() => {
     back: '<path d="M19 12H5.5"/><path d="m11.5 18.5-6.5-6.5 6.5-6.5"/>',
     close: '<path d="M18 6 6 18M6 6l12 12"/>',
     sword: '<path d="M14.5 3.5 20 3l-.5 5.5-8.6 8.6-4-4z"/><path d="m4.8 15.2 4 4"/><path d="m3.5 20.5 2.4-2.4"/>',
+    spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     moon: '<path d="M20.2 14.5A8.2 8.2 0 1 1 9.5 3.8a6.4 6.4 0 0 0 10.7 10.7z"/>',
     brand: '<rect x="3" y="3" width="8" height="8" rx="2" fill="currentColor" stroke="none"/><rect x="13" y="3" width="8" height="8" rx="4" fill="var(--accent, #e06d3b)" stroke="none"/><rect x="3" y="13" width="8" height="8" rx="4" fill="currentColor" opacity="0.35" stroke="none"/><rect x="13" y="13" width="8" height="8" rx="2" fill="currentColor" stroke="none"/>'
@@ -42,6 +43,7 @@ const MiniArcadeNav = (() => {
     const backLabel = nav.dataset.backLabel || "返回";
     const current = nav.dataset.nav || "";
     const isChallenge = /\/challenge(\.html)?$/i.test(location.pathname);
+    const isDaily = /\/daily(\.html)?$/i.test(location.pathname);
     const hero = nav.querySelector(".nav-fallback");
     if (hero) hero.remove();
 
@@ -59,6 +61,7 @@ const MiniArcadeNav = (() => {
         <div class="nav-desktop-links" aria-label="主导航">
           <a class="nav-link${current === "home" && !isChallenge ? " is-active" : ""}" href="index.html">大厅</a>
           <a class="nav-link" href="index.html#rooms">公开房</a>
+          <a class="nav-link${isDaily ? " is-active" : ""}" href="daily.html">每日一题</a>
           <a class="nav-link${isChallenge ? " is-active" : ""}" href="challenge.html">挑战书</a>
           <a class="nav-link" href="index.html#leaderboardSection">排行榜</a>
         </div>
@@ -78,6 +81,10 @@ const MiniArcadeNav = (() => {
         <a class="nav-panel-item${current === "home" && !isChallenge ? " is-current" : ""}" role="menuitem" href="index.html">
           <span class="nav-item-icon">${icon("home")}</span>
           <span class="nav-item-text"><b>游戏大厅</b><small>全部游戏、实时公开房与排行榜</small></span>
+        </a>
+        <a class="nav-panel-item${isDaily ? " is-current" : ""}" role="menuitem" href="daily.html">
+          <span class="nav-item-icon">${icon("spark")}</span>
+          <span class="nav-item-text"><b>每日一题</b><small>每日残局挑战与 3 项任务</small></span>
         </a>
         <a class="nav-panel-item${isChallenge ? " is-current" : ""}" role="menuitem" href="challenge.html">
           <span class="nav-item-icon">${icon("sword")}</span>

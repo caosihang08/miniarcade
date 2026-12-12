@@ -34,6 +34,8 @@ let drawRoundNow = -1;  // 画板当前承载的回合号
 let oddsCurve = null;
 // T3：AI 复盘报告（按 game_id 拉一次，面板只渲染一次，之后只切换当前步高亮）
 let reviewPanel = null;
+let loadedGameData = null;
+let loadedReviewQuote = "";
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -989,7 +991,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.ops || !replay.bags) { showError("这局没有可回放的操作流"); return; }
     try {
-      tetrisRules = await import("/tetris-core.js?v=20261212c");
+      tetrisRules = await import("/tetris-core.js?v=20261212d");
     } catch (e) {
       showError("规则引擎加载失败，无法回放俄罗斯方块");
       return;
@@ -1025,7 +1027,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.hands || !Array.isArray(replay.plays)) { showError("这局没有可回放的发牌与出牌记录"); return; }
     try {
-      window.__ddzRules = await import("/doudizhu-core.js?v=20261212c");
+      window.__ddzRules = await import("/doudizhu-core.js?v=20261212d");
     } catch (e) {
       showError("规则引擎加载失败，无法回放斗地主");
       return;
@@ -1081,8 +1083,63 @@ async function boot() {
     bindTimeline();
     setStep(states.length - 1); // 默认停在终局，像看录像一样可以往回拖
   }
+  loadedGameData = data;
+  bindPosterButton();
   // T3：复盘报告放在最后拉（不 await，不阻塞回放）；拉不到就整块隐藏，不报错
   if (gameType !== "drawguess") loadReview();
+}
+
+const POSTER_GAME_NAME = {
+  gomoku: "五子棋", uno: "UNO", ludo: "老北京飞行棋", go: "围棋",
+  chess: "中国象棋", drawguess: "你画我猜", tetris: "俄罗斯方块",
+  doudizhu: "斗地主", snake: "12 人贪吃蛇"
+};
+
+function bindPosterButton() {
+  const btn = el("sharePosterBtn");
+  if (!btn || !window.MiniArcadePoster || !loadedGameData) return;
+  btn.classList.remove("hidden");
+  btn.onclick = () => {
+    const d = loadedGameData;
+    const gLabel = POSTER_GAME_NAME[gameType] || "MiniArcade";
+    const durSec = Math.max(1, Math.round((Number(d.duration_ms) || 0) / 1000));
+    const durText = durSec >= 60 ? `${Math.floor(durSec / 60)}分${durSec % 60}秒` : `${durSec}秒`;
+    const cur = states[step] || {};
+    const snap = {};
+    if (gameType === "drawguess") snap.canvas = el("drawReplayBoard");
+    else if (gameType === "tetris") snap.canvas = el("tetrisBoard1");
+    else if (gameType === "gomoku" && cur.board) snap.gomokuBoard = cur.board;
+    else if (gameType === "go" && cur.board) { snap.goBoard = cur.board; snap.goSize = goSize; }
+    else if (Array.isArray(d.scoreboard) && d.scoreboard.length) snap.scoreboard = d.scoreboard;
+    else snap.fallbackText = `${d.black_name || "玩家"} VS ${d.white_name || "对手"}`;
+
+    let headline = `${d.black_name || "玩家"} VS ${d.white_name || "对手"}`;
+    if (Array.isArray(d.scoreboard) && d.scoreboard.length) {
+      headline = `${d.scoreboard[0].name || "胜者"} 夺得本局第一`;
+    } else if (d.winner === 1 || d.winner === "black" || d.winner === "red") {
+      headline = `${d.black_name || "先手"} 赢得对局`;
+    } else if (d.winner === 2 || d.winner === "white") {
+      headline = `${d.white_name || "后手"} 赢得对局`;
+    } else if (d.winner === 0 || d.winner === "draw") {
+      headline = `${d.black_name || "双方"} 握手言和`;
+    }
+
+    MiniArcadePoster.openModal({
+      gameLabel: gLabel,
+      dateText: fmtTime(d.played_at),
+      headline,
+      subline: el("replaySub") ? el("replaySub").textContent : "",
+      snapshot: snap,
+      stats: [
+        { label: "总步数", value: String(d.move_count || states.length - 1 || 0) },
+        { label: "对局耗时", value: durText },
+        { label: "房间号", value: String(d.room_id || "—") }
+      ],
+      quote: loadedReviewQuote,
+      shareUrl: location.origin + "/",
+      filename: `${gameType}-${String(d.room_id || "game")}`
+    });
+  };
 }
 
 // T3：按 game_id 拉一页复盘报告。面板只渲染一次，点关键手跳到那一步。
@@ -1094,6 +1151,7 @@ async function loadReview() {
     const res = await fetch("/api/review?game_id=" + encodeURIComponent(gameId), { cache: "no-store" });
     if (!res.ok) return;
     const report = await res.json();
+    if (report && report.summary) loadedReviewQuote = String(report.summary).slice(0, 68);
     reviewPanel = MiniArcadeReview.mount(host, report, {
       onJump(ply) {
         stopPlay();

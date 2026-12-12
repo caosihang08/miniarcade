@@ -305,3 +305,48 @@ CREATE TABLE IF NOT EXISTS perf_metrics (
   updated_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day_key, game)
 );
+
+-- M3.1 每日任务进度与每日一题解题记录
+CREATE TABLE IF NOT EXISTS daily_progress (
+  user_id TEXT NOT NULL,
+  day_key TEXT NOT NULL,
+  tasks_json TEXT NOT NULL,
+  completed_all INTEGER NOT NULL DEFAULT 0,
+  streak INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, day_key)
+);
+
+CREATE TABLE IF NOT EXISTS daily_puzzle_solves (
+  user_id TEXT NOT NULL,
+  day_key TEXT NOT NULL,
+  puzzle_id TEXT NOT NULL,
+  elapsed_ms INTEGER NOT NULL DEFAULT 0,
+  solved_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, day_key)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_solves_day ON daily_puzzle_solves(day_key);
+
+-- M3.3 好友关系与房内邀请
+CREATE TABLE IF NOT EXISTS friendships (
+  user_a TEXT NOT NULL,
+  user_b TEXT NOT NULL,
+  requester_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_a, user_b)
+);
+CREATE INDEX IF NOT EXISTS idx_friendships_a ON friendships(user_a, status);
+CREATE INDEX IF NOT EXISTS idx_friendships_b ON friendships(user_b, status);
+
+CREATE TABLE IF NOT EXISTS room_invites (
+  id TEXT PRIMARY KEY,
+  from_user_id TEXT NOT NULL,
+  to_user_id TEXT NOT NULL,
+  room_id TEXT NOT NULL,
+  game TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invites_to ON room_invites(to_user_id, expires_at);

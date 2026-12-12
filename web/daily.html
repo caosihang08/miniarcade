@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#121110">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="img/icon.svg?v=20261212d" type="image/svg+xml">
+  <title>MiniArcade — 每日一题与任务</title>
+  <link rel="stylesheet" href="style.css?v=20261212d">
+  <script src="a11y.js?v=20261212d"></script>
+  <script src="prefs.js?v=20261212d"></script>
+  <script src="settings.js?v=20261212d"></script>
+</head>
+<body>
+  <nav class="top-nav" data-nav="daily" data-guide="site" data-back="index.html" data-back-label="返回首页"></nav>
+
+  <div class="app daily-app">
+    <header class="home-header">
+      <div class="home-head-left">
+        <h1 class="home-title">每日一题</h1>
+        <p id="dailyDateLine" class="home-tagline">每天一道精选残局 · 象棋 / 围棋 / 俄罗斯方块轮换</p>
+      </div>
+      <div class="home-head-right">
+        <div class="daily-streak-pill" id="dailyStreakPill">
+          <span class="daily-streak-num" id="dailyStreakNum">0</span>
+          <span class="daily-streak-cap">连续全勤</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="daily-layout">
+      <!-- 左：交互式每日残局 -->
+      <section class="daily-puzzle-card">
+        <div class="daily-puzzle-head">
+          <div>
+            <span id="puzzleBadge" class="daily-type-badge">加载中</span>
+            <h2 id="puzzleTitle" class="daily-puzzle-title">正在读取今日题目…</h2>
+          </div>
+          <div class="daily-puzzle-meta">
+            <span id="puzzleTimer" class="daily-timer">00:00</span>
+            <span id="puzzleStats" class="section-hint"></span>
+          </div>
+        </div>
+
+        <p id="puzzleGoal" class="daily-puzzle-goal"></p>
+
+        <div id="puzzleStage" class="daily-stage">
+          <div id="dailyChessWrap" class="chess-board-wrap hidden">
+            <div id="dailyChessBoard" class="chess-board"></div>
+          </div>
+          <div id="dailyGoWrap" class="go-board-wrap hidden">
+            <div id="dailyGoBoard" class="go-board"></div>
+          </div>
+          <div id="dailyTetrisWrap" class="daily-tetris-wrap hidden">
+            <canvas id="dailyTetrisCanvas" width="320" height="384" aria-label="俄罗斯方块残局棋盘"></canvas>
+            <div class="daily-tetris-controls">
+              <button type="button" id="dtLeft" class="btn btn-ghost btn-small">← 左移</button>
+              <button type="button" id="dtRot" class="btn btn-ghost btn-small">↻ 旋转</button>
+              <button type="button" id="dtRight" class="btn btn-ghost btn-small">→ 右移</button>
+              <button type="button" id="dtDrop" class="btn btn-small">⬇ 落块提交</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="puzzleFeedback" class="daily-feedback hidden" role="status" aria-live="polite"></div>
+
+        <div class="daily-puzzle-actions">
+          <button type="button" id="puzzleHintBtn" class="btn btn-ghost btn-small">查看提示</button>
+          <button type="button" id="puzzleResetBtn" class="btn btn-ghost btn-small">重置盘面</button>
+          <span class="daily-spacer"></span>
+          <button type="button" id="puzzlePrevBtn" class="btn btn-ghost btn-small">上一题</button>
+          <button type="button" id="puzzleTodayBtn" class="btn btn-ghost btn-small hidden">回到今日</button>
+          <button type="button" id="puzzleNextBtn" class="btn btn-ghost btn-small">下一题</button>
+        </div>
+        <p id="puzzleHintText" class="daily-hint-text hidden"></p>
+      </section>
+
+      <!-- 右：每日 3 项任务 -->
+      <aside class="daily-quests-card">
+        <div class="section-head">
+          <h2 class="section-title">今日任务</h2>
+          <span id="dailyQuestSummary" class="section-hint">0 / 3</span>
+        </div>
+        <div id="dailyQuestList" class="daily-quest-list">
+          <p class="rooms-empty">加载中…</p>
+        </div>
+        <p id="dailyLoginTip" class="section-hint daily-login-tip hidden">
+          登录后自动保存任务进度与连续全勤天数。
+          <a href="auth.html?next=daily.html" class="link-btn">去登录 / 试玩</a>
+        </p>
+        <div class="daily-quick-links">
+          <a href="index.html#rooms" class="btn btn-ghost btn-small">去打一局联机</a>
+          <a href="challenge.html" class="btn btn-ghost btn-small">异步挑战书</a>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="guide-data.js?v=20261212d"></script>
+  <script src="guide.js?v=20261212d"></script>
+  <script src="nav.js?v=20261212d"></script>
+  <script src="sound-synth.js?v=20261212d"></script>
+  <script src="sound-files.js?v=20261212d"></script>
+  <script src="sound.js?v=20261212d"></script>
+  <script src="chess-core.js?v=20261212d"></script>
+  <script src="chess-board.js?v=20261212d"></script>
+  <script src="go-core.js?v=20261212d"></script>
+  <script src="go-board.js?v=20261212d"></script>
+  <script src="daily.js?v=20261212d"></script>
+</body>
+</html>

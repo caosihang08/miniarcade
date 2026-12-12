@@ -4031,19 +4031,19 @@ html[data-motion="reduced"] *::after {
 
 /* UNO 牌面：纸纹 + 内描边，牌面字符仍由 CSS 文字绘制 */
 .uno-card.card-r {
-  background: url("img/card-face-r.jpg?v=20261212c") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
+  background: url("img/card-face-r.jpg?v=20261212d") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
 }
 .uno-card.card-y {
-  background: url("img/card-face-y.jpg?v=20261212c") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
+  background: url("img/card-face-y.jpg?v=20261212d") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
 }
 .uno-card.card-g {
-  background: url("img/card-face-g.jpg?v=20261212c") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
+  background: url("img/card-face-g.jpg?v=20261212d") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
 }
 .uno-card.card-b {
-  background: url("img/card-face-b.jpg?v=20261212c") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
+  background: url("img/card-face-b.jpg?v=20261212d") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
 }
 .uno-card.card-w {
-  background: url("img/card-face-w.jpg?v=20261212c") center / cover no-repeat,
+  background: url("img/card-face-w.jpg?v=20261212d") center / cover no-repeat,
     conic-gradient(from 45deg, #e5484d 0 25%, #f5c518 0 50%, #30a46c 0 75%, #3b82f6 0 100%);
 }
 
@@ -4056,14 +4056,14 @@ html[data-motion="reduced"] *::after {
     radial-gradient(circle at 18% 12%, rgba(123, 63, 181, 0.1), transparent 34%),
     radial-gradient(circle at 82% 88%, rgba(31, 138, 91, 0.1), transparent 36%),
     linear-gradient(158deg, rgba(42, 33, 25, 0.72), rgba(23, 19, 16, 0.78) 55%, rgba(34, 25, 16, 0.72)),
-    url("img/board-brick.jpg?v=20261212c");
+    url("img/board-brick.jpg?v=20261212d");
   background-size: auto, auto, auto, auto, auto, auto, 256px 256px;
   background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
 }
 
 /* 中央地道门楼：贴图做底，原有 SVG 门楼叠在上面 */
 .ludo-board .cell.center {
-  background-image: url("img/ludo-gate.jpg?v=20261212c");
+  background-image: url("img/ludo-gate.jpg?v=20261212d");
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -4073,7 +4073,7 @@ html[data-motion="reduced"] *::after {
 body.home {
   background-image:
     radial-gradient(circle at 50% 0%, rgba(163, 113, 247, 0.12), transparent 55%),
-    url("img/home-bg.jpg?v=20261212c");
+    url("img/home-bg.jpg?v=20261212d");
   background-size: auto, cover;
   background-position: center top, center center;
   background-repeat: no-repeat, no-repeat;
@@ -4233,7 +4233,7 @@ body.home {
     linear-gradient(rgba(24, 13, 5, 0.34), rgba(24, 13, 5, 0.34)),
     radial-gradient(120% 120% at 18% 8%, rgba(255, 224, 170, 0.14), transparent 52%),
     radial-gradient(120% 120% at 82% 96%, rgba(0, 0, 0, 0.34), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261212c") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261212d") center / cover no-repeat,
     #8a5a2b;
   border: 1px solid rgba(255, 214, 150, 0.22);
   border-radius: 12px;
@@ -4300,7 +4300,7 @@ body.home {
   background:
     radial-gradient(ellipse at 50% 26%, rgba(52, 196, 120, 0.18), transparent 62%),
     radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.55) 88%),
-    url("img/uno-felt.jpg?v=20261212c") center / cover no-repeat,
+    url("img/uno-felt.jpg?v=20261212d") center / cover no-repeat,
     #0a1710;
   border-color: rgba(120, 220, 165, 0.14);
   box-shadow:
@@ -4358,7 +4358,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.2), rgba(30, 17, 6, 0.2)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.2), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261212c") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261212d") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -5160,7 +5160,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.18), rgba(30, 17, 6, 0.18)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.22), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261212c") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261212d") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -7332,4 +7332,96 @@ body {
 .admin-stat-val {
   font-size: 22px;
   font-variant-numeric: tabular-nums;
+}
+
+/* ===== M3.1 每日一题与每日任务 ===== */
+.daily-app { max-width: 1120px; }
+.daily-streak-pill {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 84px; padding: 8px 16px; border-radius: 14px;
+  background: var(--surface-2, rgba(255,255,255,0.05));
+  border: 1px solid var(--border, rgba(255,255,255,0.1));
+}
+.daily-streak-num { font-size: 1.5rem; font-weight: 800; color: var(--accent, #e06d3b); line-height: 1.1; }
+.daily-streak-cap { font-size: 0.72rem; color: var(--muted); }
+.daily-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.9fr); gap: 20px; align-items: start; }
+@media (max-width: 860px) { .daily-layout { grid-template-columns: 1fr; } }
+.daily-puzzle-card, .daily-quests-card {
+  background: var(--surface, #1c1a17); border: 1px solid var(--border, rgba(255,255,255,0.08));
+  border-radius: 18px; padding: 20px;
+}
+.daily-puzzle-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.daily-type-badge {
+  display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+  color: var(--accent, #e06d3b); background: rgba(224, 109, 59, 0.14); margin-bottom: 6px;
+}
+.daily-puzzle-title { margin: 0; font-size: 1.35rem; }
+.daily-puzzle-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.daily-timer { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 1.05rem; }
+.daily-puzzle-goal { margin: 10px 0 14px; color: var(--muted); font-size: 0.94rem; }
+.daily-stage { display: flex; justify-content: center; align-items: center; padding: 8px 0; }
+.daily-tetris-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.daily-tetris-wrap canvas { border-radius: 12px; border: 1px solid var(--border); max-width: 100%; height: auto; }
+.daily-tetris-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.daily-feedback {
+  margin: 12px 0; padding: 12px 14px; border-radius: 12px; font-size: 0.92rem;
+  border: 1px solid var(--border);
+}
+.daily-feedback.is-ok { background: rgba(46, 160, 67, 0.14); border-color: rgba(46, 160, 67, 0.4); }
+.daily-feedback.is-warn { background: rgba(224, 109, 59, 0.14); border-color: rgba(224, 109, 59, 0.4); }
+.daily-feedback p { margin: 4px 0 0; color: var(--muted); font-size: 0.86rem; }
+.daily-puzzle-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; }
+.daily-spacer { flex: 1; }
+.daily-hint-text { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, rgba(255,255,255,0.04)); font-size: 0.88rem; color: var(--muted); }
+.daily-quest-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.daily-quest-item { padding: 12px; border-radius: 12px; background: var(--surface-2, rgba(255,255,255,0.04)); border: 1px solid var(--border); }
+.daily-quest-item.is-done { border-color: rgba(46, 160, 67, 0.45); }
+.daily-quest-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.daily-quest-pct { font-size: 0.82rem; font-weight: 700; color: var(--accent, #e06d3b); }
+.daily-quest-item.is-done .daily-quest-pct { color: #3fb950; }
+.daily-quest-desc { margin: 4px 0 8px; font-size: 0.84rem; color: var(--muted); }
+.daily-quest-bar { height: 6px; border-radius: 999px; background: rgba(128,128,128,0.2); overflow: hidden; }
+.daily-quest-fill { height: 100%; background: var(--accent, #e06d3b); transition: width 0.25s ease; }
+.daily-quest-item.is-done .daily-quest-fill { background: #3fb950; }
+.daily-login-tip { margin-top: 12px; }
+.daily-quick-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+
+/* ===== M3.2 战绩海报弹窗 ===== */
+.replay-head-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.poster-card {
+  width: min(440px, 92vw); max-height: 92vh; overflow: auto;
+  background: var(--surface, #1c1a17); border: 1px solid var(--border);
+  border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 12px;
+}
+.poster-preview-wrap { display: flex; justify-content: center; }
+.poster-preview-img { width: 100%; max-width: 300px; border-radius: 12px; border: 1px solid var(--border); }
+.poster-status { text-align: center; margin: 0; }
+.poster-actions { display: flex; gap: 10px; justify-content: center; }
+
+/* ===== M3.3 好友面板与邀请浮条 ===== */
+.friends-panel {
+  margin-top: 16px; padding-top: 14px;
+  border-top: 1px solid var(--border, rgba(255,255,255,0.08));
+}
+.friends-title { margin: 0; font-size: 0.96rem; }
+.friend-requests, .friends-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.friend-req-row, .friend-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border-radius: 10px; background: var(--surface-2, rgba(255,255,255,0.04));
+  font-size: 0.88rem;
+}
+.friend-name { color: inherit; text-decoration: none; font-weight: 600; }
+.friend-name:hover { text-decoration: underline; }
+.friend-add-row { display: flex; gap: 8px; margin-top: 10px; }
+.friend-uid-input {
+  flex: 1; min-width: 0; padding: 6px 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface-2, rgba(255,255,255,0.04));
+  color: inherit; font-size: 0.86rem;
+}
+.invite-toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 950;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px 16px; border-radius: 14px;
+  background: var(--surface, #1c1a17); border: 1px solid var(--accent, #e06d3b);
+  box-shadow: 0 12px 32px rgba(0,0,0,0.35); max-width: 92vw; font-size: 0.9rem;
 }

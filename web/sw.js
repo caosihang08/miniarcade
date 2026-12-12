@@ -1,6 +1,6 @@
 // MiniArcade Service Worker：版本化静态缓存 + 单机三款棋类离线可玩
 // 缓存键随全站 ?v= 版本号同步（tools/bump-version.mjs 自动更新下方资源串）
-const VERSION_REF = "style.css?v=20261212c";
+const VERSION_REF = "style.css?v=20261212d";
 const CACHE_NAME = "miniarcade-" + (VERSION_REF.split("?v=")[1] || "v1");
 
 // 预缓存单机三款（五子棋 / 围棋 / 中国象棋）核心壳，断网照常秒开
@@ -9,24 +9,24 @@ const OFFLINE_SHELL = [
   "/gomoku.html",
   "/go.html",
   "/chess-solo.html",
-  "/style.css?v=20261212c",
-  "/a11y.js?v=20261212c",
-  "/prefs.js?v=20261212c",
-  "/settings.js?v=20261212c",
-  "/guide-data.js?v=20261212c",
-  "/guide.js?v=20261212c",
-  "/nav.js?v=20261212c",
-  "/sound-synth.js?v=20261212c",
-  "/sound-files.js?v=20261212c",
-  "/sound.js?v=20261212c",
-  "/ai-core.js?v=20261212c",
-  "/game.js?v=20261212c",
-  "/go-board.js?v=20261212c",
-  "/go.js?v=20261212c",
-  "/chess-board.js?v=20261212c",
-  "/chess-core.js?v=20261212c",
-  "/chess-solo.js?v=20261212c",
-  "/img/icon.svg?v=20261212c",
+  "/style.css?v=20261212d",
+  "/a11y.js?v=20261212d",
+  "/prefs.js?v=20261212d",
+  "/settings.js?v=20261212d",
+  "/guide-data.js?v=20261212d",
+  "/guide.js?v=20261212d",
+  "/nav.js?v=20261212d",
+  "/sound-synth.js?v=20261212d",
+  "/sound-files.js?v=20261212d",
+  "/sound.js?v=20261212d",
+  "/ai-core.js?v=20261212d",
+  "/game.js?v=20261212d",
+  "/go-board.js?v=20261212d",
+  "/go.js?v=20261212d",
+  "/chess-board.js?v=20261212d",
+  "/chess-core.js?v=20261212d",
+  "/chess-solo.js?v=20261212d",
+  "/img/icon.svg?v=20261212d",
   "/go-core.js",
   "/go-worker.js",
   "/chess-worker.js"

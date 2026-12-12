@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#121110">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261212c" type="image/svg+xml">
+  <link rel="icon" href="img/icon.svg?v=20261212d" type="image/svg+xml">
   <title>MiniArcade — 实时棋牌与经典街机大厅</title>
-  <link rel="stylesheet" href="style.css?v=20261212c">
-  <script src="a11y.js?v=20261212c"></script>
-  <script src="prefs.js?v=20261212c"></script>
-  <script src="settings.js?v=20261212c"></script>
+  <link rel="stylesheet" href="style.css?v=20261212d">
+  <script src="a11y.js?v=20261212d"></script>
+  <script src="prefs.js?v=20261212d"></script>
+  <script src="settings.js?v=20261212d"></script>
 </head>
 <body class="home">
   <nav class="top-nav" data-nav="home" data-guide="site"></nav>
@@ -68,6 +68,18 @@
           <p class="season-note">独立周榜，每周一 00:00（北京时间）换周清零，往期保留可查。</p>
         </section>
 
+        <!-- 每日一题 & 任务（M3.1） -->
+        <section class="challenge-entry daily-home-entry" id="dailyHomeEntry">
+          <div class="challenge-entry-info">
+            <div class="section-head">
+              <h2 class="section-title">每日一题与任务</h2>
+              <span id="homeDailyBadge" class="section-hint">今日残局 · 象棋 / 围棋 / 方块</span>
+            </div>
+            <p id="homeDailyDesc" class="challenge-entry-desc">攻克今日精选残局、完成 3 项日常任务，累计连续全勤天数。</p>
+          </div>
+          <a class="btn btn-small challenge-entry-go" href="daily.html">去解题</a>
+        </section>
+
         <!-- 挑战书（T5 异步对弈） -->
         <section class="challenge-entry">
           <div class="challenge-entry-info">
@@ -115,6 +127,20 @@
         </div>
         <div id="roomList" class="room-list">
           <p class="rooms-empty">加载中…</p>
+        </div>
+        <!-- 好友与邀请面板（M3.3，仅正式登录用户可见） -->
+        <div id="friendsPanel" class="friends-panel hidden">
+          <div class="section-head">
+            <h3 class="friends-title">好友动态</h3>
+            <span id="friendsHint" class="section-hint"></span>
+          </div>
+          <div id="friendRequests" class="friend-requests"></div>
+          <div id="friendsList" class="friends-list"></div>
+          <div class="friend-add-row">
+            <input id="friendAddUid" class="friend-uid-input" type="text" maxlength="16" placeholder="输入好友 UID 添加">
+            <button id="friendAddBtn" type="button" class="btn btn-ghost btn-small">加好友</button>
+          </div>
+          <p id="friendAddMsg" class="section-hint"></p>
         </div>
       </section>
     </div>
@@ -538,13 +564,13 @@
     </a>
   </nav>
 
-  <script src="guide-data.js?v=20261212c"></script>
-  <script src="guide.js?v=20261212c"></script>
-  <script src="nav.js?v=20261212c"></script>
-  <script src="sound-synth.js?v=20261212c"></script>
-  <script src="sound-files.js?v=20261212c"></script>
-  <script src="sound.js?v=20261212c"></script>
-  <script src="seasons.js?v=20261212c"></script>
-  <script src="home.js?v=20261212c"></script>
+  <script src="guide-data.js?v=20261212d"></script>
+  <script src="guide.js?v=20261212d"></script>
+  <script src="nav.js?v=20261212d"></script>
+  <script src="sound-synth.js?v=20261212d"></script>
+  <script src="sound-files.js?v=20261212d"></script>
+  <script src="sound.js?v=20261212d"></script>
+  <script src="seasons.js?v=20261212d"></script>
+  <script src="home.js?v=20261212d"></script>
 </body>
 </html>

@@ -53,6 +53,11 @@ async function initAccount() {
       });
     }
     maybeAutoQuickMatch();
+    loadHomeDaily();
+    if (currentUser && !currentUser.isGuest) {
+      loadHomeFriends();
+      startInvitePoll();
+    }
   } catch (e) {
     accountBar.innerHTML = '<span>账号状态获取失败</span>';
   }
@@ -569,4 +574,176 @@ function maybeAutoQuickMatch() {
   if ([...qmGameEl.options].some((o) => o.value === q)) qmGameEl.value = q;
   history.replaceState(null, "", location.pathname + location.hash);
   startQuickMatch(qmGameEl.value);
+}
+
+
+// ===== M3.1 首页每日一题摘要 =====
+async function loadHomeDaily() {
+  const badge = document.getElementById("homeDailyBadge");
+  const desc = document.getElementById("homeDailyDesc");
+  if (!badge || !desc) return;
+  try {
+    const res = await fetch("/api/daily");
+    if (!res.ok) return;
+    const d = await res.json();
+    const done = (d.quests || []).filter((q) => q.progress >= q.target).length;
+    const pTitle = d.puzzle ? d.puzzle.title : "今日残局";
+    badge.textContent = d.streak > 0 ? `连续全勤 ${d.streak} 天 · 任务 ${done}/3` : `今日任务 ${done}/3`;
+    desc.textContent = `今日残局：《${pTitle}》${d.solvedToday ? "（今日已通关）" : " · 等你来破"}`;
+  } catch (e) { /* 忽略 */ }
+}
+
+// ===== M3.3 首页好友动态 + 房内邀请浮条 =====
+let invitePollTimer = null;
+const dismissedInvites = new Set();
+
+async function loadHomeFriends() {
+  const panel = document.getElementById("friendsPanel");
+  const reqBox = document.getElementById("friendRequests");
+  const listBox = document.getElementById("friendsList");
+  const hint = document.getElementById("friendsHint");
+  if (!panel || !reqBox || !listBox) return;
+  try {
+    const res = await fetch("/api/friends");
+    if (!res.ok) return;
+    const d = await res.json();
+    if (d.isGuest) return;
+    panel.classList.remove("hidden");
+    const friends = d.friends || [];
+    const incoming = d.incoming || [];
+    if (hint) hint.textContent = friends.length ? `${friends.length} 位好友` : "通过 UID 添加好友";
+
+    reqBox.textContent = "";
+    for (const r of incoming) {
+      const row = document.createElement("div");
+      row.className = "friend-req-row";
+      const txt = document.createElement("span");
+      txt.textContent = `${r.displayName}#${r.uid} 申请加好友`;
+      const okBtn = document.createElement("button");
+      okBtn.type = "button";
+      okBtn.className = "btn btn-small";
+      okBtn.textContent = "同意";
+      okBtn.onclick = async () => {
+        await fetch("/api/friends/respond", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid: r.uid, action: "accept" }) });
+        loadHomeFriends();
+      };
+      const noBtn = document.createElement("button");
+      noBtn.type = "button";
+      noBtn.className = "btn btn-ghost btn-small";
+      noBtn.textContent = "忽略";
+      noBtn.onclick = async () => {
+        await fetch("/api/friends/respond", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid: r.uid, action: "decline" }) });
+        loadHomeFriends();
+      };
+      row.append(txt, okBtn, noBtn);
+      reqBox.appendChild(row);
+    }
+
+    listBox.textContent = "";
+    if (!friends.length) {
+      const empty = document.createElement("p");
+      empty.className = "rooms-empty";
+      empty.textContent = "还没有好友，输入对方 UID 或在个人主页点击加好友";
+      listBox.appendChild(empty);
+    } else {
+      for (const f of friends) {
+        const row = document.createElement("div");
+        row.className = "friend-item";
+        const left = document.createElement("a");
+        left.className = "friend-name";
+        left.href = "profile.html?uid=" + encodeURIComponent(f.uid);
+        left.textContent = `${f.displayName} #${f.uid}`;
+        const right = document.createElement("div");
+        right.className = "friend-right";
+        if (f.inGame && f.activeRoom) {
+          const go = document.createElement("a");
+          go.className = "lb-live-btn";
+          go.href = lbWatchPage(f.activeGame) + "?room=" + encodeURIComponent(f.activeRoom);
+          go.textContent = "● 对局中 · 进入";
+          right.appendChild(go);
+        } else {
+          const st = document.createElement("span");
+          st.className = "section-hint";
+          st.textContent = "空闲";
+          right.appendChild(st);
+        }
+        row.append(left, right);
+        listBox.appendChild(row);
+      }
+    }
+  } catch (e) { /* 忽略 */ }
+}
+
+const friendAddBtn = document.getElementById("friendAddBtn");
+const friendAddUid = document.getElementById("friendAddUid");
+const friendAddMsg = document.getElementById("friendAddMsg");
+if (friendAddBtn && friendAddUid) {
+  friendAddBtn.addEventListener("click", async () => {
+    const uid = friendAddUid.value.trim();
+    if (!uid) return;
+    friendAddBtn.disabled = true;
+    try {
+      const res = await fetch("/api/friends/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uid })
+      });
+      const d = await res.json();
+      if (friendAddMsg) friendAddMsg.textContent = res.ok ? (d.message || "已发送") : (d.error || "添加失败");
+      if (res.ok) { friendAddUid.value = ""; loadHomeFriends(); }
+    } catch (e) {
+      if (friendAddMsg) friendAddMsg.textContent = "网络异常";
+    }
+    friendAddBtn.disabled = false;
+  });
+}
+
+function showInviteToast(inv) {
+  if (!inv || dismissedInvites.has(inv.id)) return;
+  let bar = document.getElementById("inviteToastBar");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "inviteToastBar";
+    bar.className = "invite-toast";
+    bar.setAttribute("role", "status");
+    document.body.appendChild(bar);
+  }
+  bar.textContent = "";
+  const txt = document.createElement("span");
+  txt.textContent = `好友 ${inv.fromName} 邀请你加入 ${inv.roomId} 房`;
+  const join = document.createElement("a");
+  join.className = "btn btn-small";
+  join.href = lbWatchPage(inv.game) + "?room=" + encodeURIComponent(inv.roomId);
+  join.textContent = "立即加入";
+  join.addEventListener("click", () => {
+    fetch("/api/invites/dismiss", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: inv.id }) }).catch(() => {});
+  });
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "btn btn-ghost btn-small";
+  close.textContent = "稍后";
+  close.onclick = () => {
+    dismissedInvites.add(inv.id);
+    bar.remove();
+    fetch("/api/invites/dismiss", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: inv.id }) }).catch(() => {});
+  };
+  bar.append(txt, join, close);
+}
+
+async function pollInvitesOnce() {
+  if (document.hidden || !currentUser || currentUser.isGuest) return;
+  try {
+    const res = await fetch("/api/invites/poll");
+    if (!res.ok) return;
+    const d = await res.json();
+    if (Array.isArray(d.invites) && d.invites.length) {
+      showInviteToast(d.invites[0]);
+    }
+  } catch (e) { /* 忽略 */ }
+}
+
+function startInvitePoll() {
+  if (invitePollTimer) return;
+  pollInvitesOnce();
+  invitePollTimer = setInterval(pollInvitesOnce, 25000);
 }

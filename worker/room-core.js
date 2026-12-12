@@ -17,6 +17,7 @@ import { buildEventRow, writeGameEvent } from "./game-events.js";
 import { unlockAchievements, judgeSettle as judgeSettleAchievements, judgeCheer, cheerDailyAllowed } from "./achievements.js";
 import { computeAndStoreOdds, pruneOddsAfter } from "./odds.js";
 import { addSeasonScore } from "./seasons.js";
+import { recordDailyProgress } from "./daily.js";
 
 export class RoomCore extends DurableObject {
   // ===== 子类必须覆盖：房间的静态配置 =====
@@ -225,12 +226,16 @@ export class RoomCore extends DurableObject {
         });
       }
       if (!players.length) return;
-      this.ctx.waitUntil(judgeSettleAchievements(this.env, {
+      this.ctx.waitUntil(Promise.all([
+        judgeSettleAchievements(this.env, {
         game: this.cfg().game,
         gameId: state.eventGameId || "",
         hasBot: this.seatedSeats(state).some((n) => this.isBotSeat(state, n)),
         players
-      }));
+      }),
+        ...players.map((p) => recordDailyProgress(this.env, p.userId, "play_any", 1)),
+        ...players.filter((p) => p.won).map((p) => recordDailyProgress(this.env, p.userId, "win_any", 1))
+      ]));
     } catch (e) {
       console.error("[achievements] 结算判定失败", (e && e.message) || e);
     }

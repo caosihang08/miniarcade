@@ -67,6 +67,7 @@ async function boot() {
   }
   loadBoard();
   loadAchievements();   // 异步加载徽章，不阻塞首屏
+  if (!isSelf && viewer && !viewer.isGuest) loadFriendAction();
 }
 
 // ===== 成就徽章：数据全部来自服务端 /api/achievements，前端不判定、不上报 =====
@@ -785,3 +786,62 @@ function openScorePanel(rows, mine) {
 el("closeScoreBtn").addEventListener("click", () => el("scorePanel").classList.add("hidden"));
 
 boot();
+
+
+// ===== M3.3 查看他人主页时的好友操作按钮 =====
+async function loadFriendAction() {
+  const btn = el("friendActionBtn");
+  if (!btn || !profile || !profile.uid) return;
+  try {
+    const res = await fetch("/api/friends");
+    if (!res.ok) return;
+    const data = await res.json();
+    const uid = String(profile.uid);
+    const isFriend = (data.friends || []).some((f) => String(f.uid) === uid);
+    const isOut = (data.outgoing || []).some((f) => String(f.uid) === uid);
+    const isIn = (data.incoming || []).some((f) => String(f.uid) === uid);
+    btn.classList.remove("hidden");
+    const sync = (st) => {
+      if (st === "accepted") {
+        btn.textContent = "已是好友";
+        btn.className = "btn btn-ghost btn-small";
+        btn.disabled = true;
+      } else if (st === "outgoing") {
+        btn.textContent = "已发送申请";
+        btn.className = "btn btn-ghost btn-small";
+        btn.disabled = true;
+      } else if (st === "incoming") {
+        btn.textContent = "通过好友申请";
+        btn.className = "btn btn-small";
+        btn.disabled = false;
+      } else {
+        btn.textContent = "加为好友";
+        btn.className = "btn btn-small";
+        btn.disabled = false;
+      }
+    };
+    let state = isFriend ? "accepted" : isOut ? "outgoing" : isIn ? "incoming" : "none";
+    sync(state);
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const endpoint = state === "incoming" ? "/api/friends/respond" : "/api/friends/request";
+        const payload = state === "incoming" ? { uid, action: "accept" } : { uid };
+        const r = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const d = await r.json();
+        if (r.ok) {
+          state = d.status === "accepted" ? "accepted" : "outgoing";
+          sync(state);
+        } else {
+          btn.disabled = false;
+        }
+      } catch (e) {
+        btn.disabled = false;
+      }
+    };
+  } catch (e) { /* 忽略 */ }
+}
