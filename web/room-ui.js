@@ -231,7 +231,108 @@ const MiniArcadeRoomUI = (() => {
     return el ? el.dataset.uid || "" : "";
   }
 
-  return { cardNode, hand, seatGrid, candidateList, selectedCandidate, openBotPicker, closeBotPicker };
+  // ===== M2.3 实时网络延迟指示（ping/pong）+ 匿名 RUM 摘要上报 =====
+  let rttBadge = null;
+  let rttState = null;
+
+  function ensureRttBadge() {
+    if (rttBadge && document.body.contains(rttBadge)) return rttBadge;
+    const host = document.querySelector(".room-top-left, .room-bar, .room-header") || document.body;
+    const el = h("span", "net-rtt hidden");
+    el.id = "netRttBadge";
+    el.setAttribute("aria-live", "polite");
+    el.title = "当前与游戏服务器的实时往返延迟（RTT）";
+    host.appendChild(el);
+    rttBadge = el;
+    return el;
+  }
+
+  function renderRttBadge(ms) {
+    const el = ensureRttBadge();
+    const show = !window.MiniArcadeSettings || MiniArcadeSettings.get("pingBadge") !== false;
+    if (!show || !Number.isFinite(ms)) {
+      el.classList.add("hidden");
+      return;
+    }
+    el.classList.remove("hidden", "is-good", "is-mid", "is-bad");
+    el.classList.add(ms < 80 ? "is-good" : ms < 180 ? "is-mid" : "is-bad");
+    el.textContent = `${Math.max(1, Math.round(ms))} ms`;
+  }
+
+  function flushTelemetry(st) {
+    if (!st || st.flushed || !st.rtts.length) return;
+    st.flushed = true;
+    const sorted = st.rtts.slice().sort((a, b) => a - b);
+    const avg = Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length);
+    const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+    const payload = JSON.stringify({
+      game: st.game,
+      rttAvg: avg,
+      rttP95: p95,
+      fpsDrops: st.fpsDrops || 0,
+      reconnects: st.reconnects || 0,
+      jsErrors: st.jsErrors || 0
+    });
+    try {
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon("/api/telemetry", new Blob([payload], { type: "application/json" }));
+      }
+    } catch (e) { /* 静默忽略 */ }
+  }
+
+  function trackRtt(sock, game) {
+    if (!sock || typeof sock.addEventListener !== "function") return;
+    if (rttState && rttState.timer) { clearInterval(rttState.timer); rttState.timer = null; }
+    const st = {
+      game: String(game || "gomoku"),
+      rtts: [],
+      fpsDrops: 0,
+      reconnects: rttState && rttState.game === game ? (rttState.reconnects || 0) + 1 : 0,
+      jsErrors: 0,
+      flushed: false,
+      timer: null
+    };
+    rttState = st;
+
+    const sendPing = () => {
+      if (document.hidden || sock.readyState !== 1) return;
+      try { sock.send(JSON.stringify({ type: "ping", t: Date.now() })); } catch (e) { /* 已断 */ }
+    };
+    sock.addEventListener("open", () => {
+      sendPing();
+      st.timer = setInterval(sendPing, 15000);
+    });
+    sock.addEventListener("message", (ev) => {
+      if (typeof ev.data !== "string" || !ev.data.includes('"pong"')) return;
+      try {
+        const d = JSON.parse(ev.data);
+        if (d && d.type === "pong" && Number(d.t) > 0) {
+          const rtt = Math.max(1, Math.min(9999, Date.now() - Number(d.t)));
+          st.rtts.push(rtt);
+          if (st.rtts.length > 60) st.rtts.shift();
+          renderRttBadge(rtt);
+        }
+      } catch (e) { /* 忽略 */ }
+    });
+    sock.addEventListener("close", () => {
+      if (st.timer) { clearInterval(st.timer); st.timer = null; }
+      flushTelemetry(st);
+    });
+    if (!trackRtt._boundGlobal) {
+      trackRtt._boundGlobal = true;
+      window.addEventListener("pagehide", () => flushTelemetry(rttState));
+      window.addEventListener("error", () => { if (rttState) rttState.jsErrors++; });
+      if (window.MiniArcadeSettings && typeof MiniArcadeSettings.subscribe === "function") {
+        MiniArcadeSettings.subscribe((key) => {
+          if (key !== "pingBadge" && key !== "*") return;
+          const last = rttState && rttState.rtts.length ? rttState.rtts[rttState.rtts.length - 1] : NaN;
+          renderRttBadge(last);
+        });
+      }
+    }
+  }
+
+  return { cardNode, hand, seatGrid, candidateList, selectedCandidate, openBotPicker, closeBotPicker, trackRtt };
 })();
 
 window.MiniArcadeRoomUI = MiniArcadeRoomUI;

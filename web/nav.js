@@ -186,6 +186,13 @@ const MiniArcadeNav = (() => {
     });
   }
 
+  // 注册 PWA Service Worker（单机离线秒开 + 版本化静态资源缓存）
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator && location.protocol !== "file:") {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
+
   return { rebuild: () => document.querySelectorAll(".top-nav").forEach(build) };
 })();
 

@@ -309,6 +309,7 @@ function connect(roomId, name, mode) {
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
   const sock = new WebSocket(url);
   ws = sock;
+  if (window.MiniArcadeRoomUI && MiniArcadeRoomUI.trackRtt) MiniArcadeRoomUI.trackRtt(sock, "tetris");
 
   sock.onopen = () => {
     if (sock !== ws) return;
@@ -970,6 +971,43 @@ if (touchBar) {
   });
 }
 
+// 俄罗斯方块画布滑动手势（跟随设置 tetrisGesture：左右按格移、轻点旋转、快下滑硬降、快上滑存块）
+if (boardCanvas) {
+  boardCanvas.style.touchAction = "none";
+  let gStart = null;
+  boardCanvas.addEventListener("pointerdown", (e) => {
+    if (phase !== "playing" || myPlayer === 0) return;
+    if (window.MiniArcadeSettings && !MiniArcadeSettings.get("tetrisGesture")) return;
+    gStart = { id: e.pointerId, x: e.clientX, y: e.clientY, lastX: e.clientX, moved: false, at: Date.now() };
+  });
+  boardCanvas.addEventListener("pointermove", (e) => {
+    if (!gStart || gStart.id !== e.pointerId) return;
+    const stepX = e.clientX - gStart.lastX;
+    if (Math.abs(stepX) >= 28) {
+      const dir = stepX > 0 ? 1 : -1;
+      gStart.lastX += dir * 28;
+      gStart.moved = true;
+      enqueueOp("move", { dir });
+    }
+  });
+  boardCanvas.addEventListener("pointerup", (e) => {
+    if (!gStart || gStart.id !== e.pointerId) return;
+    const dx = e.clientX - gStart.x;
+    const dy = e.clientY - gStart.y;
+    const dt = Date.now() - gStart.at;
+    const moved = gStart.moved;
+    gStart = null;
+    if (!moved && Math.abs(dx) < 16 && Math.abs(dy) < 16 && dt < 280) {
+      enqueueOp("rotate", { dir: 1 });
+    } else if (!moved && dy > 55 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+      enqueueOp("harddrop");
+    } else if (!moved && dy < -45 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+      enqueueOp("hold");
+    }
+  });
+  boardCanvas.addEventListener("pointercancel", () => { gStart = null; });
+}
+
 // 本地重力预测 + 按需重绘（仅状态变化或重力落格时画板，避免 60fps 空转强制布局）
 function tick() {
   if (!document.hidden && !gameRoom.classList.contains("hidden") && phase !== "waiting") {
@@ -1344,7 +1382,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    T = await import("/tetris-core.js?v=20261212a");
+    T = await import("/tetris-core.js?v=20261212c");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

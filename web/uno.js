@@ -189,6 +189,7 @@ function connect(roomId, mode) {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const sock = new WebSocket(`${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`);
   ws = sock;
+  if (window.MiniArcadeRoomUI && MiniArcadeRoomUI.trackRtt) MiniArcadeRoomUI.trackRtt(sock, "uno");
 
   sock.onopen = () => {
     if (sock !== ws) return;

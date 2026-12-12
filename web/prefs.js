@@ -19,6 +19,10 @@ const MiniArcadePrefs = (() => {
     volume: 70,           // 音量 0-100（70 为基准）
     motion: prefersReduced ? "reduced" : "full", // full | reduced
     tapConfirm: true,     // 触屏落子二次确认
+    haptics: true,        // 触感震动反馈（移动端轻震动）
+    snakeControl: "buttons", // buttons（方向按键）| joystick（画布浮动摇杆）
+    tetrisGesture: true,  // 俄罗斯方块画布滑动手势
+    pingBadge: true,      // 对局房间角落显示实时网络延迟 ms
     chatBubble: true,     // 局内快捷语气泡
     showUid: true,        // 排行榜显示 UID
     autoPublic: true,     // 建房默认公开
@@ -34,6 +38,7 @@ const MiniArcadePrefs = (() => {
   const OPTIONS = {
     theme: ["dark", "light"],
     motion: ["full", "reduced"],
+    snakeControl: ["buttons", "joystick"],
     guideAuto: ["first", "always", "off"]
   };
 

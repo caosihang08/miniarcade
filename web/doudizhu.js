@@ -154,6 +154,7 @@ function connect(roomId, name, mode) {
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
   const sock = new WebSocket(url);
   ws = sock;
+  if (window.MiniArcadeRoomUI && MiniArcadeRoomUI.trackRtt) MiniArcadeRoomUI.trackRtt(sock, "doudizhu");
 
   sock.onopen = () => {
     if (sock !== ws) return;
@@ -1118,7 +1119,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    D = await import("/doudizhu-core.js?v=20261212a");
+    D = await import("/doudizhu-core.js?v=20261212c");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

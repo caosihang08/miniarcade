@@ -137,6 +137,7 @@ export class TetrisRoom extends RoomCore {
 
   // ===== 消息入口（走串行链）=====
   async webSocketMessage(ws, message) {
+    if (this.tryFastPong(ws, message)) return;
     await this.runExclusive(() => this.dispatch(ws, message));
   }
 

@@ -1,3 +1,20 @@
+// 轻量触感震动封装：跟随设置的 haptics 开关，不支持 vibrate 的设备静默忽略
+window.MiniArcadeHaptics = (() => {
+  function buzz(pattern) {
+    try {
+      if (window.MiniArcadeSettings && !MiniArcadeSettings.get("haptics")) return;
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(pattern);
+      }
+    } catch (e) { /* 静默降级 */ }
+  }
+  return {
+    tap() { buzz(10); },
+    impact() { buzz(20); },
+    win() { buzz([18, 40, 26]); }
+  };
+})();
+
 // 音效门面：对外只暴露 window.MiniArcadeSound，页面与各游戏脚本只认这个。
 // 实际发声交给 sound-synth.js（引擎）与 sound-files.js（录音文件与 BGM）。
 window.MiniArcadeSound = (() => {
@@ -27,6 +44,7 @@ window.MiniArcadeSound = (() => {
 
     // 五子棋：黑子低沉、白子清脆
     stone(player) {
+      if (window.MiniArcadeHaptics) MiniArcadeHaptics.tap();
       play(player === 2 ? "stone2" : "stone", (ctx, vol) => {
         const base = player === 1 ? 190 : 280;
         tone(ctx, base, 0.14, "sine", 0.28, 0, base * 0.55, vol);
@@ -66,7 +84,10 @@ window.MiniArcadeSound = (() => {
         tone(ctx, 700, 0.1, "triangle", 0.11, 0.07, 420, vol);
       });
     },
-    penalty() { play("penalty", (ctx, vol) => arp(ctx, [330, 262, 196], "sine", 0.16, 0.09, 0.13, vol)); },
+    penalty() {
+      if (window.MiniArcadeHaptics) MiniArcadeHaptics.impact();
+      play("penalty", (ctx, vol) => arp(ctx, [330, 262, 196], "sine", 0.16, 0.09, 0.13, vol));
+    },
     uno() { play("uno", (ctx, vol) => arp(ctx, [784, 1046], "triangle", 0.16, 0.09, 0.12, vol)); },
     catch() {
       play("catch", (ctx, vol) => {

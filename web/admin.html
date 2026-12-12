@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#121110">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="img/icon.svg?v=20261212c" type="image/svg+xml">
+  <title>MiniArcade — 站点健康看板</title>
+  <link rel="stylesheet" href="style.css?v=20261212c">
+  <script src="a11y.js?v=20261212c"></script>
+  <script src="prefs.js?v=20261212c"></script>
+  <script src="settings.js?v=20261212c"></script>
+</head>
+<body>
+  <nav class="top-nav" data-nav="admin" data-compact data-guide="site" data-back="index.html" data-back-label="返回首页"></nav>
+  <div class="app home-app">
+    <header class="home-header">
+      <div class="home-head-left">
+        <h1 class="home-title">健康看板</h1>
+        <p class="home-tagline">匿名延迟遥测（近 14 天按日聚合 · 仅站长 UID 可访问）</p>
+      </div>
+      <div class="home-head-right">
+        <button id="adminRefreshBtn" class="btn btn-ghost btn-small" type="button">刷新</button>
+      </div>
+    </header>
+
+    <p id="adminStatus" class="section-hint">正在校验权限并加载数据…</p>
+    <div id="adminTotals" class="admin-totals hidden"></div>
+    <div id="adminTableWrap" class="leaderboard-wrap hidden"></div>
+  </div>
+  <script src="guide-data.js?v=20261212c"></script>
+  <script src="guide.js?v=20261212c"></script>
+  <script src="nav.js?v=20261212c"></script>
+  <script src="sound-synth.js?v=20261212c"></script>
+  <script src="sound-files.js?v=20261212c"></script>
+  <script src="sound.js?v=20261212c"></script>
+  <script src="admin.js?v=20261212c"></script>
+</body>
+</html>

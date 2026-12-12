@@ -112,6 +112,7 @@ export class GoRoom extends RoomCore {
 
   // ===== 消息入口 =====
   async webSocketMessage(ws, message) {
+    if (this.tryFastPong(ws, message)) return;
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
     const a = ws.deserializeAttachment();

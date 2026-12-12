@@ -22,6 +22,7 @@ import {
   notifyChallenge, SWEEP_LIMIT
 } from "./challenges.js";
 import { pruneBotDailyGain } from "./rating.js";
+import { handleTelemetry, prunePerfMetrics } from "./telemetry.js";
 import { getCurrentUser, ensureGuestColumn, pruneExpiredGuests } from "./auth.js";
 import { withSecurityHeaders, checkPostOrigin, readJsonLimited } from "./security.js";
 import { json, parseJsonArray } from "./http.js";
@@ -115,8 +116,9 @@ async function sweepExpiredForCron(env) {
       prunedLoginFails = Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
     } catch (e) { /* 忽略 */ }
     const prunedGuests = await pruneExpiredGuests(env, now);
-    if (prunedChallenges || prunedGains || prunedSeasonDaily || prunedLoginFails || prunedGuests) {
-      console.log(`[maintenance] 清理挑战书 ${prunedChallenges} 行、人机加分 ${prunedGains} 行、周赛日限 ${prunedSeasonDaily} 行、登录限流 ${prunedLoginFails} 行、过期游客 ${prunedGuests} 行`);
+    const prunedPerf = await prunePerfMetrics(env, now);
+    if (prunedChallenges || prunedGains || prunedSeasonDaily || prunedLoginFails || prunedGuests || prunedPerf) {
+      console.log(`[maintenance] 清理挑战书 ${prunedChallenges} 行、人机加分 ${prunedGains} 行、周赛日限 ${prunedSeasonDaily} 行、登录限流 ${prunedLoginFails} 行、过期游客 ${prunedGuests} 行、遥测 ${prunedPerf} 行`);
     }
   } catch (e) {
     console.error("[challenges] cron 超时扫描失败", (e && e.message) || e);
@@ -164,6 +166,10 @@ async function handleRequest(request, env, ctx) {
   bindChallengeCtx(request, ctx);
   const challengesResponse = await handleChallenges(pathname, request, env);
   if (challengesResponse) return challengesResponse;
+
+  // M2.3 匿名性能遥测与站长健康看板
+  const telemetryResponse = await handleTelemetry(pathname, request, env);
+  if (telemetryResponse) return telemetryResponse;
 
   // ===== 快速匹配队列（M1.3）：优先秒进公开等座房，否则进入 Matchmaker DO 凑桌 =====
   if (pathname === "/api/match/join") {

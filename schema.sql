@@ -290,3 +290,18 @@ CREATE TABLE IF NOT EXISTS bot_daily_gain (
 );
 
 CREATE INDEX IF NOT EXISTS idx_bot_daily_gain_day ON bot_daily_gain (day);
+
+-- M2.3 轻量匿名性能遥测（按日 + 游戏聚合，30 天自动清理）
+CREATE TABLE IF NOT EXISTS perf_metrics (
+  day_key TEXT NOT NULL,
+  game TEXT NOT NULL,
+  samples INTEGER NOT NULL DEFAULT 0,
+  rtt_sum INTEGER NOT NULL DEFAULT 0,
+  rtt_max INTEGER NOT NULL DEFAULT 0,
+  p95_max INTEGER NOT NULL DEFAULT 0,
+  fps_drops INTEGER NOT NULL DEFAULT 0,
+  reconnects INTEGER NOT NULL DEFAULT 0,
+  js_errors INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day_key, game)
+);

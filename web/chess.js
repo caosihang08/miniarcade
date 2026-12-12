@@ -158,6 +158,7 @@ function connect(roomId, name, mode) {
 
   const sock = new WebSocket(url);
   ws = sock;
+  if (window.MiniArcadeRoomUI && MiniArcadeRoomUI.trackRtt) MiniArcadeRoomUI.trackRtt(sock, "chess");
 
   sock.onopen = () => {
     if (sock !== ws) return;

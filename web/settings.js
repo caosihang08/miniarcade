@@ -257,6 +257,7 @@ const MiniArcadeSettings = (() => {
       switchRow("sound", "游戏音效", "落子、出牌与胜负提示音；手机静音或震动模式可能屏蔽网页声音"),
       rangeRow("volume", "音量", "70% 为默认音量", !get("sound")),
       segmentRow("motion", "动画效果", "减弱后关闭大部分过渡与胜利动画", [["full", "完整"], ["reduced", "减弱"]]),
+      switchRow("haptics", "触感震动反馈", "手机端落子、消行、吃子与获胜时给予轻微短震动"),
       switchRow("tapConfirm", "触屏二次确认", "手机上同一格点两次才落子，防止误触；桌面鼠标不受影响")
     );
     g1.append(audioTestRow());
@@ -269,6 +270,9 @@ const MiniArcadeSettings = (() => {
       switchRow("chatBubble", "局内快捷语气泡", "关闭后不再显示飘出的文字气泡，快捷语面板仍可打开"),
       switchRow("showUid", "排行榜显示 UID", "昵称后附带 #UID，方便区分重名玩家"),
       switchRow("unoSort", "UNO 自动整理手牌", "按颜色与点数排序，摸牌后也会自动归位"),
+      segmentRow("snakeControl", "贪吃蛇触屏操控", "可在方向按钮与画布滑动摇杆间切换", [["buttons", "方向按钮"], ["joystick", "滑动摇杆"]]),
+      switchRow("tetrisGesture", "方块画布手势", "手机上可在方块画布直接左右滑动平移、轻点旋转、下滑硬降、上滑存块"),
+      switchRow("pingBadge", "实时延迟显示", "联机对局房间顶栏显示当前网络 RTT（毫秒）与信号状态"),
       switchRow("oddsBar", "对局胜率提示", "联机对局里显示「本步胜率变化」一行小字（服务端轻量估算，不是真实胜率）"),
       switchRow("cheerBar", "观战应援条", "联机对局里显示观战者的应援条与大事件应援按钮；关闭后整条隐藏")
     );

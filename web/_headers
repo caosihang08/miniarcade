@@ -52,6 +52,12 @@
   Cache-Control: no-cache
 /snake
   Cache-Control: no-cache
+/admin
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
 
 # 音频与贴图：现在所有引用都带 ?v= 版本号（style.css 的 url()、sound.js 的路径），
 # 换图/换录音必须跑 node tools/bump-version.mjs，所以可以放心 immutable。
@@ -70,6 +76,8 @@
 # JS 逐个列出而不是用 /*.js：Cloudflare 会把多条匹配规则的同名响应头**合并**，
 # 用通配 + 例外会得到 "public, no-cache, max-age=31536000, immutable" 这种自相矛盾的头。
 /a11y.js
+  Cache-Control: public, max-age=31536000, immutable
+/admin.js
   Cache-Control: public, max-age=31536000, immutable
 /ai-core.js
   Cache-Control: public, max-age=31536000, immutable

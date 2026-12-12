@@ -1,0 +1,20 @@
+{
+  "name": "MiniArcade — 实时棋牌与经典街机",
+  "short_name": "MiniArcade",
+  "description": "9 款零延迟实时棋牌与经典街机，打开即战，支持单机离线对弈。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#121110",
+  "theme_color": "#121110",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "img/icon.svg?v=20261212a",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

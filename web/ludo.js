@@ -297,6 +297,7 @@ function connect(roomId, mode) {
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
   const sock = new WebSocket(url);
   ws = sock;
+  if (window.MiniArcadeRoomUI && MiniArcadeRoomUI.trackRtt) MiniArcadeRoomUI.trackRtt(sock, "ludo");
   sock.onopen = () => {
     if (sock !== ws) return;
     connect._joinedRoom = roomId;

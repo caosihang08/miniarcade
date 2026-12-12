@@ -43,6 +43,19 @@ export class RoomCore extends DurableObject {
   }
 
   // ===== 房间级串行链：全站 9 个 DO 共用，避免 WS 消息 / 断线 / 进房 / alarm 交错覆盖状态 =====
+  // 零锁快速心跳：不进 runExclusive、不读存储，0ms 原地回复 pong 供前端测真实 RTT
+  tryFastPong(ws, message) {
+    if (typeof message !== "string" || !message.includes('"ping"')) return false;
+    try {
+      const d = JSON.parse(message);
+      if (d && d.type === "ping") {
+        ws.send(JSON.stringify({ type: "pong", t: Number(d.t) || 0, s: Date.now() }));
+        return true;
+      }
+    } catch (e) { /* 非 ping */ }
+    return false;
+  }
+
   runExclusive(fn) {
     const prev = this._roomChain || Promise.resolve();
     const next = prev.catch(() => {}).then(() => fn());

@@ -142,6 +142,7 @@ async function main() {
     "suite-social.mjs",
     "suite-guest.mjs",
     "suite-matchmaker.mjs",
+    "suite-pwa-rum.mjs",
     "suite-security.mjs"
   ];
 

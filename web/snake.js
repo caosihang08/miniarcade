@@ -189,6 +189,7 @@ function connect(roomId, name, mode) {
   const url = `${protocol}//${location.host}/ws?room=${encodeURIComponent(roomId)}&mode=${encodeURIComponent(mode || intentMode)}`;
   const sock = new WebSocket(url);
   ws = sock;
+  if (window.MiniArcadeRoomUI && MiniArcadeRoomUI.trackRtt) MiniArcadeRoomUI.trackRtt(sock, "snake");
 
   sock.onopen = () => {
     if (sock !== ws) return;
@@ -1360,23 +1361,39 @@ if (touchBar) {
     });
   });
 }
-if (boardCanvas) {
+  if (boardCanvas) {
   let swipeStart = null;
+  let joyVisual = null;
+  const isJoystickMode = () => window.MiniArcadeSettings && MiniArcadeSettings.get("snakeControl") === "joystick";
+  const syncSnakeControlLayout = () => {
+    if (touchBar) touchBar.classList.toggle("is-joystick-mode", !!isJoystickMode());
+  };
+  syncSnakeControlLayout();
+  if (window.MiniArcadeSettings && MiniArcadeSettings.subscribe) {
+    MiniArcadeSettings.subscribe((k) => { if (k === "snakeControl" || k === "*") syncSnakeControlLayout(); });
+  }
   boardCanvas.addEventListener("pointerdown", (e) => {
     if (phase !== "playing" || myPlayer === 0) return;
-    swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY, lastDir: -1 };
+    joyVisual = isJoystickMode() ? { x: e.clientX, y: e.clientY } : null;
   });
   boardCanvas.addEventListener("pointermove", (e) => {
     if (!swipeStart || swipeStart.id !== e.pointerId) return;
     const dx = e.clientX - swipeStart.x;
     const dy = e.clientY - swipeStart.y;
-    if (Math.abs(dx) < 24 && Math.abs(dy) < 24) return;
+    const threshold = isJoystickMode() ? 16 : 24;
+    if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
     const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
-    swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    predictDir(d);
-    send({ type: "dir", d, seq: lastTick });
+    if (!isJoystickMode() || d !== swipeStart.lastDir) {
+      swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY, lastDir: d };
+      predictDir(d);
+      send({ type: "dir", d, seq: lastTick });
+    } else {
+      swipeStart.x = e.clientX;
+      swipeStart.y = e.clientY;
+    }
   });
-  const clearSwipe = () => { swipeStart = null; };
+  const clearSwipe = () => { swipeStart = null; joyVisual = null; };
   boardCanvas.addEventListener("pointerup", clearSwipe);
   boardCanvas.addEventListener("pointercancel", clearSwipe);
 }
@@ -1737,7 +1754,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    S = await import("/snake-core.js?v=20261212a");
+    S = await import("/snake-core.js?v=20261212c");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

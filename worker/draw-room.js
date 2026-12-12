@@ -113,6 +113,7 @@ export class DrawRoom extends RoomCore {
   // 所有消息串行执行：猜词 / 笔画 / 离席 / 开局都要「读状态 → 改状态 → 落盘」，
   // 交错执行会出现重复计分或丢更新（画猜的计分只在服务端做，必须保证只算一次）。
   async webSocketMessage(ws, message) {
+    if (this.tryFastPong(ws, message)) return;
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
     const a = ws.deserializeAttachment();
