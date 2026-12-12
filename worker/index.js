@@ -9,6 +9,8 @@ import { TetrisRoom } from "./tetris-room.js";
 import { DoudizhuRoom } from "./doudizhu-room.js";
 import { SnakeRoom } from "./snake-room.js";
 import { Matchmaker, allocateRoomRow } from "./matchmaker.js";
+import { CodenamesRoom } from "./codenames-room.js";
+import { HockeyRoom } from "./hockey-room.js";
 import { boardInfo } from "./ludo-rules.js";
 import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
@@ -31,13 +33,13 @@ import { json, parseJsonArray } from "./http.js";
 import { randomInt } from "./rng.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
-export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom, TetrisRoom, DoudizhuRoom, SnakeRoom, Matchmaker };
+export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom, TetrisRoom, DoudizhuRoom, SnakeRoom, Matchmaker, CodenamesRoom, HockeyRoom };
 
 // 游戏名归一化：只允许这几种，避免把任意字符串写进 D1 或当成 DO 名称
 function normalizeGame(param) {
   const g = String(param || "").toLowerCase();
   return g === "uno" || g === "ludo" || g === "go" || g === "chess" || g === "drawguess"
-    || g === "tetris" || g === "doudizhu" || g === "snake" ? g : "gomoku";
+    || g === "tetris" || g === "doudizhu" || g === "snake" || g === "codenames" || g === "hockey" ? g : "gomoku";
 }
 
 // 你画我猜词库（worker/draw-words.js）只被服务端 bundle import，绝不能被下载：
@@ -55,7 +57,7 @@ function isWordListPath(pathname) {
   // 归一化：合并重复斜杠、去掉 "." 段，拦掉 //draw-words.js 与 /./draw-words.js 这类绕过写法
   p = p.replace(/\/{2,}/g, "/").replace(/(^|\/)\.(?=\/|$)/g, "$1");
   // 结尾允许 / ? #（%3F 之类编码进来的查询串也一并拦掉）
-  return /(^|\/)draw-words\.js([\/?#]|$)/i.test(p);
+  return /(^|\/)(draw-words|codenames-words)\.js([\/?#]|$)/i.test(p);
 }
 
 // 房间号：6 位数字，避免 4 位太少撞车
@@ -459,6 +461,8 @@ async function handleRequest(request, env, ctx) {
       : roomGame === "tetris" ? env.TETRIS_ROOM.getByName(roomId)
       : roomGame === "doudizhu" ? env.DOUDIZHU_ROOM.getByName(roomId)
       : roomGame === "snake" ? env.SNAKE_ROOM.getByName(roomId)
+      : roomGame === "codenames" ? env.CODENAMES_ROOM.getByName(roomId)
+      : roomGame === "hockey" ? env.HOCKEY_ROOM.getByName(roomId)
       : env.GAME_ROOM.getByName(roomId);
     return stub.fetch(new Request(request, { headers }));
   }

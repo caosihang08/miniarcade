@@ -38,6 +38,17 @@ export class SnakeRoom extends RoomCore {
     return { game: "snake", seats: SEATS, maxPlayers: MAX_PLAYERS, graceMs: GRACE_MS };
   }
 
+  defaultRules() {
+    return { matchMinutes: 3 };
+  }
+
+  validateRules(raw) {
+    const r = raw && typeof raw === "object" ? raw : {};
+    const m = Number(r.matchMinutes);
+    const matchMinutes = (m === 2 || m === 3 || m === 5) ? m : 3;
+    return { rules: { matchMinutes }, customRules: matchMinutes !== 3 };
+  }
+
   // 复用 RoomCore.runExclusive，所有入口共享同一条房间串行链
 
   defaultState() {
@@ -226,6 +237,7 @@ export class SnakeRoom extends RoomCore {
       case "takeSeat": await this.handleSit(ws, a, state, data); break;
       case "stand": await this.handleStand(ws, a, state); break;
       case "leave": await this.handleLeave(ws, a, state, data); break;
+      case "setRules": await this.handleSetRules(ws, a, state, data); break;
       case "say": await this.handleSay(ws, a, data); break;
       case "cheer": await this.handleCheer(ws, a, data); break;
     }
@@ -268,7 +280,8 @@ export class SnakeRoom extends RoomCore {
     state.startedAt = now;
     // 准备期：蛇已经摆好，但 tick 从 playAt 才开始。让玩家先看清自己的蛇再动。
     state.playAt = now + S.PREP_MS;
-    state.matchAt = state.playAt + S.MATCH_MS;
+    const matchMs = ((state.rules && Number(state.rules.matchMinutes)) ? Number(state.rules.matchMinutes) * 60 * 1000 : S.MATCH_MS);
+    state.matchAt = state.playAt + matchMs;
     state.finishedAt = 0;
     state.winner = 0;
     state.reason = "";
@@ -847,8 +860,8 @@ export class SnakeRoom extends RoomCore {
       if (humans.length) {
         await this.clearLive(state);
         // 1 人练习局：不写战绩、不计 Elo、不记周赛（防一个人刷分）
-        if (state.practice) {
-          this.broadcast({ type: "system", text: "练习局：不计积分、不写战绩" });
+        if (state.practice || this.isCustomRules(state)) {
+          this.broadcast({ type: "system", text: state.practice ? "练习局：不计积分、不写战绩" : "自定义房规对局：本局不计入排位积分" });
         } else {
           const rows = {};
           try {

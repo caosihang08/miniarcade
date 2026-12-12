@@ -56,6 +56,10 @@
   Cache-Control: no-cache
 /daily
   Cache-Control: no-cache
+/codenames
+  Cache-Control: no-cache
+/hockey
+  Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
 /manifest.webmanifest
@@ -170,6 +174,12 @@
 /daily.js
   Cache-Control: public, max-age=31536000, immutable
 /poster.js
+  Cache-Control: public, max-age=31536000, immutable
+/codenames.js
+  Cache-Control: public, max-age=31536000, immutable
+/hockey.js
+  Cache-Control: public, max-age=31536000, immutable
+/hockey-core.js
   Cache-Control: public, max-age=31536000, immutable
 
 # 例外：这几个文件还会被无版本号加载（new Worker("go-worker.js") / new Worker("chess-worker.js") /

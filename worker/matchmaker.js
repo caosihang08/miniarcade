@@ -8,7 +8,7 @@ const MATCHED_TTL_MS = 5 * 60 * 1000;  // 匹配成功后票据保留 5 分钟�
 
 const MAX_PLAYERS = {
   gomoku: 2, go: 2, chess: 2, tetris: 2,
-  doudizhu: 3, ludo: 4, drawguess: 6, uno: 12, snake: 12
+  doudizhu: 3, ludo: 4, drawguess: 6, uno: 12, snake: 12, codenames: 12, hockey: 2
 };
 
 function minPlayersFor(game) {

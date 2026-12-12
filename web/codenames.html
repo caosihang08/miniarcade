@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#121110">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="img/icon.svg?v=20261212g" type="image/svg+xml">
+  <title>MiniArcade — 行动代号（Codenames）</title>
+  <link rel="stylesheet" href="style.css?v=20261212g">
+  <script src="a11y.js?v=20261212g"></script>
+  <script src="prefs.js?v=20261212g"></script>
+  <script src="settings.js?v=20261212g"></script>
+</head>
+<body>
+  <nav class="top-nav" data-nav="codenames" data-guide="site" data-back="index.html" data-back-label="返回游戏大厅"></nav>
+
+  <div class="app cn-app">
+    <header class="home-header">
+      <div class="home-head-left">
+        <h1 class="home-title">行动代号</h1>
+        <p class="home-tagline">2–12 人双阵营词盘推理派对 · 队长给词、队员破译、避开黑衣杀手</p>
+      </div>
+      <div class="home-head-right" id="cnRoomHead"></div>
+    </header>
+
+    <!-- 大厅区 -->
+    <section id="cnLobby" class="lobby-card">
+      <h2>创建或加入行动代号房间</h2>
+      <div class="lobby-actions">
+        <button id="cnCreatePub" type="button" class="btn">创建公开房</button>
+        <button id="cnCreatePriv" type="button" class="btn btn-ghost">创建私密房</button>
+      </div>
+      <div class="lobby-join-row">
+        <input id="cnJoinInput" class="field-input" type="text" maxlength="6" placeholder="输入 6 位房间号">
+        <button id="cnJoinBtn" type="button" class="btn btn-ghost">加入房间</button>
+      </div>
+      <p id="cnLobbyMsg" class="section-hint"></p>
+    </section>
+
+    <!-- 房间对局区 -->
+    <section id="cnRoom" class="cn-room hidden">
+      <div class="cn-topbar">
+        <div class="cn-score-box is-red"><span>红队剩余</span><b id="cnRedLeft">9</b></div>
+        <div class="cn-turn-box">
+          <div id="cnTurnText" class="cn-turn-text">等待房主开始</div>
+          <div id="cnClueBanner" class="cn-clue-banner hidden"></div>
+        </div>
+        <div class="cn-score-box is-blue"><span>蓝队剩余</span><b id="cnBlueLeft">8</b></div>
+      </div>
+
+      <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
+
+      <!-- 等待阶段：阵营选择与房主控制 -->
+      <div id="cnWaitingBar" class="cn-waiting-bar">
+        <div class="cn-role-btns">
+          <button type="button" class="btn btn-ghost btn-small" data-team="red" data-role="spymaster">红队队长</button>
+          <button type="button" class="btn btn-ghost btn-small" data-team="red" data-role="operative">红队队员</button>
+          <button type="button" class="btn btn-ghost btn-small" data-team="blue" data-role="spymaster">蓝队队长</button>
+          <button type="button" class="btn btn-ghost btn-small" data-team="blue" data-role="operative">蓝队队员</button>
+        </div>
+        <div class="cn-host-btns">
+          <button id="cnAddBotBtn" type="button" class="btn btn-ghost btn-small hidden">＋ 补电脑</button>
+          <button id="cnStartBtn" type="button" class="btn btn-small hidden">开始对局</button>
+          <button id="cnRematchBtn" type="button" class="btn btn-small hidden">再来一局</button>
+          <button id="cnCopyBtn" type="button" class="btn btn-ghost btn-small">复制房号</button>
+          <button id="cnLeaveBtn" type="button" class="btn btn-ghost btn-small">离开房间</button>
+        </div>
+      </div>
+
+      <!-- 队长出提示栏 -->
+      <div id="cnClueForm" class="cn-clue-form hidden">
+        <input id="cnClueWord" class="field-input" type="text" maxlength="12" placeholder="输入 1 个关联提示词（不含场上词）">
+        <select id="cnClueCount" class="qm-select" aria-label="关联词数量">
+          <option value="1">1 个</option>
+          <option value="2" selected>2 个</option>
+          <option value="3">3 个</option>
+          <option value="4">4 个</option>
+          <option value="5">5 个</option>
+          <option value="0">0（排除）</option>
+        </select>
+        <button id="cnSendClueBtn" type="button" class="btn btn-small">发布线索</button>
+      </div>
+
+      <!-- 队员结束回合栏 -->
+      <div id="cnGuessBar" class="cn-guess-bar hidden">
+        <span id="cnGuessInfo">点击下方词卡进行破译</span>
+        <button id="cnEndTurnBtn" type="button" class="btn btn-ghost btn-small">结束本轮猜词</button>
+      </div>
+
+      <!-- 5×5 词盘 -->
+      <div id="cnGrid" class="cn-grid" aria-label="行动代号 5×5 词盘"></div>
+
+      <!-- 玩家列表与战报 -->
+      <div class="cn-bottom">
+        <div class="cn-players-box">
+          <h3>阵营成员</h3>
+          <div id="cnPlayers" class="cn-players"></div>
+        </div>
+        <div class="cn-feed-box">
+          <h3>行动记录</h3>
+          <div id="feed" class="feed"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="guide-data.js?v=20261212g"></script>
+  <script src="guide.js?v=20261212g"></script>
+  <script src="nav.js?v=20261212g"></script>
+  <script src="sound-synth.js?v=20261212g"></script>
+  <script src="sound-files.js?v=20261212g"></script>
+  <script src="sound.js?v=20261212g"></script>
+  <script src="room-ui.js?v=20261212g"></script>
+  <script src="feed.js?v=20261212g"></script>
+  <script src="cheer.js?v=20261212g"></script>
+  <script src="codenames.js?v=20261212g"></script>
+</body>
+</html>

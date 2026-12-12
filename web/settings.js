@@ -274,7 +274,8 @@ const MiniArcadeSettings = (() => {
       switchRow("tetrisGesture", "方块画布手势", "手机上可在方块画布直接左右滑动平移、轻点旋转、下滑硬降、上滑存块"),
       switchRow("pingBadge", "实时延迟显示", "联机对局房间顶栏显示当前网络 RTT（毫秒）与信号状态"),
       switchRow("oddsBar", "对局胜率提示", "联机对局里显示「本步胜率变化」一行小字（服务端轻量估算，不是真实胜率）"),
-      switchRow("cheerBar", "观战应援条", "联机对局里显示观战者的应援条与大事件应援按钮；关闭后整条隐藏")
+      switchRow("cheerBar", "观战应援条", "联机对局里显示观战者的应援条与大事件应援按钮；关闭后整条隐藏"),
+      switchRow("danmaku", "应援轻弹幕", "收到观战应援时在顶部安全区轻柔飘过，不遮挡棋盘且不拦截点击")
     );
     bodyEl.appendChild(g2);
 

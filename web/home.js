@@ -40,7 +40,7 @@ async function initAccount() {
       // 联机版引导登录/试玩；单机版无需账号（胜场仍存本地）
       const ONLINE_PAGES = new Set([
         "multiplayer.html", "uno.html", "ludo.html", "go-online.html",
-        "chess.html", "draw.html", "tetris.html", "doudizhu.html", "snake.html"
+        "chess.html", "draw.html", "tetris.html", "doudizhu.html", "snake.html", "codenames.html", "hockey.html"
       ]);
       document.addEventListener("click", (e) => {
         const link = e.target.closest(".game-card-link");
@@ -77,6 +77,8 @@ function lbWatchPage(game) {
     : game === "tetris" ? "tetris.html"
     : game === "doudizhu" ? "doudizhu.html"
     : game === "snake" ? "snake.html"
+    : game === "codenames" ? "codenames.html"
+    : game === "hockey" ? "hockey.html"
     : "multiplayer.html";
 }
 
@@ -330,6 +332,8 @@ function roomRow(r) {
     : r.game === "tetris" ? "tetris.html"
     : r.game === "doudizhu" ? "doudizhu.html"
     : r.game === "snake" ? "snake.html"
+    : r.game === "codenames" ? "codenames.html"
+    : r.game === "hockey" ? "hockey.html"
     : "multiplayer.html";
   const row = document.createElement("a");
   row.className = "room-row";
@@ -344,6 +348,8 @@ function roomRow(r) {
     : r.game === "tetris" ? "tetris"
     : r.game === "doudizhu" ? "doudizhu"
     : r.game === "snake" ? "snake"
+    : r.game === "codenames" ? "codenames"
+    : r.game === "hockey" ? "hockey"
     : "gomoku");
   game.textContent = r.game === "uno" ? "UNO"
     : r.game === "ludo" ? "飞行棋"
@@ -353,6 +359,8 @@ function roomRow(r) {
     : r.game === "tetris" ? "俄罗斯方块"
     : r.game === "doudizhu" ? "斗地主"
     : r.game === "snake" ? "贪吃蛇"
+    : r.game === "codenames" ? "行动代号"
+    : r.game === "hockey" ? "桌面冰球"
     : "五子棋";
 
   const main = document.createElement("div");

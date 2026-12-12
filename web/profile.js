@@ -181,6 +181,8 @@ function render() {
       : p.activeGame === "tetris" ? "tetris.html"
       : p.activeGame === "doudizhu" ? "doudizhu.html"
       : p.activeGame === "snake" ? "snake.html"
+      : p.activeGame === "codenames" ? "codenames.html"
+      : p.activeGame === "hockey" ? "hockey.html"
       : "multiplayer.html";
     el("liveBadge").href = watchPage + "?room=" + encodeURIComponent(p.activeRoom);
   }
@@ -216,7 +218,7 @@ function renderPerGame(p) {
   const box = el("perGame");
   if (!box) return;
   const games = p.byGame || {};
-  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"], ["ludo", "老北京飞行棋"], ["chess", "中国象棋"], ["drawguess", "你画我猜"], ["tetris", "俄罗斯方块"], ["doudizhu", "斗地主"], ["snake", "贪吃蛇"]];
+  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"], ["ludo", "老北京飞行棋"], ["chess", "中国象棋"], ["drawguess", "你画我猜"], ["tetris", "俄罗斯方块"], ["doudizhu", "斗地主"], ["snake", "贪吃蛇"], ["codenames", "行动代号"], ["hockey", "桌面冰球"]];
   box.innerHTML = "";
   for (const [key, label] of items) {
     const st = games[key] || { wins: 0, losses: 0, draws: 0, rating: 1000 };

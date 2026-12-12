@@ -37,6 +37,19 @@ export class TetrisRoom extends RoomCore {
     return { game: "tetris", seats: SEATS, maxPlayers: MAX_PLAYERS, graceMs: GRACE_MS };
   }
 
+  defaultRules() {
+    return { matchMinutes: 5, startLevel: 0 };
+  }
+
+  validateRules(raw) {
+    const r = raw && typeof raw === "object" ? raw : {};
+    const m = Number(r.matchMinutes);
+    const lv = Number(r.startLevel);
+    const matchMinutes = (m === 3 || m === 5) ? m : 5;
+    const startLevel = (lv === 0 || lv === 2 || lv === 4) ? lv : 0;
+    return { rules: { matchMinutes, startLevel }, customRules: matchMinutes !== 5 || startLevel !== 0 };
+  }
+
   // 复用 RoomCore.runExclusive，所有入口共享同一条房间串行链
 
   defaultState() {
@@ -168,6 +181,7 @@ export class TetrisRoom extends RoomCore {
       case "takeSeat": await this.handleSit(ws, a, state, data); break;
       case "stand": await this.handleStand(ws, a, state); break;
       case "leave": await this.handleLeave(ws, a, state, data); break;
+      case "setRules": await this.handleSetRules(ws, a, state, data); break;
       case "say": await this.handleSay(ws, a, data); break;
       case "cheer": await this.handleCheer(ws, a, data); break;
     }
@@ -206,7 +220,8 @@ export class TetrisRoom extends RoomCore {
     this.beginEventStream(state);
     state.phase = PHASE.PLAYING;
     state.startedAt = Date.now();
-    state.matchAt = state.startedAt + T.MATCH_MS;
+    const matchMs = (state.rules && Number(state.rules.matchMinutes)) ? Number(state.rules.matchMinutes) * 60 * 1000 : T.MATCH_MS;
+    state.matchAt = state.startedAt + matchMs;
     state.finishedAt = 0;
     state.winner = 0;
     state.reason = "";
@@ -851,6 +866,10 @@ export class TetrisRoom extends RoomCore {
         .filter((s) => s && s.pid && !isBotPid(s.pid));
       if (humans.length) {
         await this.clearLive(state);
+        if (this.isCustomRules(state)) {
+          this.broadcast({ type: "system", text: "自定义房规对局：本局不计入排位积分" });
+          return;
+        }
 
         const side = SEATS.map((n) => {
           const s = seatOf(n);

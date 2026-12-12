@@ -805,8 +805,8 @@ export default async function run() {
   // 排行榜页签的无障碍语义：只有样式没有 aria 时，读屏软件会把四个按钮当普通按钮
   const lbHtml = read("web/index.html");
   check("排行榜页签有 aria-selected / aria-controls，面板是 tabpanel",
-    (lbHtml.match(/role="tab"/g) || []).length === 9
-    && (lbHtml.match(/aria-selected="/g) || []).length === 9
+    (lbHtml.match(/role="tab"/g) || []).length === 11
+    && (lbHtml.match(/aria-selected="/g) || []).length === 11
     && lbHtml.includes('aria-controls="leaderboard"')
     && lbHtml.includes('role="tabpanel"')
     && read("web/home.js").includes('setAttribute("aria-selected"'));

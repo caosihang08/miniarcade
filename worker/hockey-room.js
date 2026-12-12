@@ -1,0 +1,357 @@
+// MiniArcade 第十一款：霓虹桌面冰球（Neon Air Hockey · 2 人 30Hz 权威物理 + 60fps 客户端预测）
+// 架构与 SnakeRoom 同源：有连接时内存自校正 setTimeout 驱动 33ms 物理帧、先广播后落盘、零锁 ping/pong。
+import { RoomCore } from "./room-core.js";
+import { clampRating, BASE_RATING, dayKey } from "./rating.js";
+import { hostInfo } from "./room-host.js";
+import { isBotPid, botLevelAt, BotScheduler, addBot, removeBot } from "./ai-bot.js";
+import * as H from "./hockey-rules.js";
+
+const SEATS = [1, 2];
+const MAX_PLAYERS = 2;
+const GRACE_MS = 60 * 1000;
+const PHASE = { WAITING: "waiting", PLAYING: "playing", FINISHED: "finished" };
+
+export class HockeyRoom extends RoomCore {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.bot = new BotScheduler(this);
+  }
+
+  cfg() {
+    return { game: "hockey", seats: SEATS, maxPlayers: MAX_PLAYERS, graceMs: GRACE_MS };
+  }
+
+  defaultState() {
+    return {
+      ...super.defaultState(),
+      phase: PHASE.WAITING,
+      game: null,
+      startedAt: 0,
+      matchAt: 0,
+      lastTickAt: 0,
+      finishedAt: 0,
+      winner: 0,
+      reason: "",
+      settledAt: 0,
+      rematchBy: 0
+    };
+  }
+
+  clearCache() {
+    this.stopFastTick();
+    super.clearCache();
+  }
+
+  stopFastTick() {
+    if (this._fastTickTimer) {
+      clearTimeout(this._fastTickTimer);
+      this._fastTickTimer = null;
+    }
+  }
+
+  armFastTick(state) {
+    if (state.phase !== PHASE.PLAYING || !state.game) {
+      this.stopFastTick();
+      return false;
+    }
+    if (!this.ctx.getWebSockets().length) {
+      this.stopFastTick();
+      return false;
+    }
+    if (this._fastTickTimer) return true;
+    const now = Date.now();
+    const delay = Math.max(4, (state.lastTickAt || now) + H.TICK_MS - now);
+    this._fastTickTimer = setTimeout(() => {
+      this._fastTickTimer = null;
+      this.runExclusive(() => this.onPhysicsTick()).catch(() => {});
+    }, delay);
+    return true;
+  }
+
+  async fetch(request) {
+    const internal = await this.handleInternalNotify(request);
+    if (internal) return internal;
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("Expected websocket", { status: 426 });
+    }
+    const ctx = await this.acceptConnection(request);
+    if (!ctx) return new Response("请先登录", { status: 401 });
+    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
+    await this.afterConnect(ctx);
+    return new Response(null, { status: 101, webSocket: ctx.client });
+  }
+
+  async afterConnect({ server, state, player, name }) {
+    server.send(JSON.stringify({ ...this.snapshotFor(state, player), type: "welcome", player }));
+    this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
+    this.broadcast({ type: "presence", action: "join", player, name }, server);
+    await this.broadcastState(state);
+    if (state.phase === PHASE.PLAYING) this.armFastTick(state);
+  }
+
+  async webSocketMessage(ws, message) {
+    if (this.tryFastPong(ws, message)) return;
+    let data;
+    try { data = JSON.parse(message); } catch (e) { return; }
+    const a = ws.deserializeAttachment();
+    if (!a) return;
+
+    // 高频球拍移动（move）直接写入内存态，零存储 I/O、零排队卡顿！
+    if (data.type === "move" && a.player > 0 && this._stateCache && this._stateCache.phase === PHASE.PLAYING && this._stateCache.game) {
+      const m = this._stateCache.game.mallets[a.player];
+      if (m) {
+        const cl = H.clampMallet(a.player, data.x, data.y);
+        m.tx = cl.x;
+        m.ty = cl.y;
+      }
+      return;
+    }
+
+    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+  }
+
+  async dispatchMessage(ws, a, data) {
+    const state = await this.getState();
+    const expired = await this.settleExpiredSeats(state);
+    if (expired.removed && await this.hostVacancy(state)) return;
+
+    switch (data.type) {
+      case "start": await this.handleStart(ws, a, state); break;
+      case "move": {
+        if (a.player > 0 && state.phase === PHASE.PLAYING && state.game) {
+          const cl = H.clampMallet(a.player, data.x, data.y);
+          state.game.mallets[a.player].tx = cl.x;
+          state.game.mallets[a.player].ty = cl.y;
+        }
+        break;
+      }
+      case "addBot": await this.handleBot(ws, a, state, data, true); break;
+      case "removeBot": await this.handleBot(ws, a, state, data, false); break;
+      case "rematch": await this.handleRematch(ws, a, state); break;
+      case "sit":
+      case "takeSeat": await this.handleSit(ws, a, state, data); break;
+      case "stand": await this.handleStand(ws, a, state); break;
+      case "leave": await this.handleLeave(ws, a, state, data); break;
+      case "say": await this.handleSay(ws, a, data); break;
+      case "cheer": await this.handleCheer(ws, a, data); break;
+    }
+  }
+
+  async webSocketClose(ws) {
+    await this.runExclusive(async () => {
+      await this.handleClose(ws);
+      if (!this.ctx.getWebSockets().length) this.stopFastTick();
+    });
+  }
+
+  async webSocketError(ws) {
+    await this.webSocketClose(ws);
+  }
+
+  async alarm() {
+    await this.runExclusive(async () => {
+      const state = await this.getState();
+      const expired = await this.settleExpiredSeats(state);
+      if (expired.removed) {
+        if (await this.hostVacancy(state)) return;
+        await this.broadcastState(state);
+      }
+    });
+  }
+
+  getPlayerList(state) {
+    const list = [];
+    for (const num of SEATS) {
+      const s = state.seats[String(num)];
+      if (!s) continue;
+      list.push({
+        player: num,
+        name: s.name,
+        uid: s.uid || "",
+        connected: s.connected,
+        isBot: this.isBotSeat(state, num),
+        botLevel: botLevelAt(state, num),
+        isHost: s.pid === state.hostPid
+      });
+    }
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (!a || a.player !== 0 || a.silent) continue;
+      if (!list.some((x) => x.player === 0 && x.name === a.name)) {
+        list.push({ player: 0, name: a.name, uid: a.uid || "", connected: true });
+      }
+    }
+    return list;
+  }
+
+  snapshotFor(state, seat) {
+    return {
+      type: "state",
+      game: "hockey",
+      phase: state.phase,
+      roomId: state.roomId,
+      mySeat: seat,
+      players: this.getPlayerList(state),
+      match: state.game ? H.packFrame(state.game) : null,
+      winner: state.winner,
+      reason: state.reason,
+      sessionBoard: this.sessionBoardList(state),
+      ...hostInfo(state)
+    };
+  }
+
+  async broadcastState(state) {
+    const base = this.snapshotFor(state, 0);
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (!a) continue;
+      try { ws.send(JSON.stringify({ ...base, mySeat: a.player || 0 })); } catch (e) { /* 忽略 */ }
+    }
+    await this.syncRoomRow(state);
+  }
+
+  async handleBot(ws, a, state, data, adding) {
+    if (a.pid !== state.hostPid) return this.err(ws, "只有房主可以增减电脑");
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局中不能增减电脑");
+    if (adding) {
+      const targetSeat = SEATS.find((n) => !state.seats[String(n)]);
+      if (!targetSeat) return this.err(ws, "座位已满");
+      const res = addBot(state, targetSeat, (data && data.level) || "normal", MAX_PLAYERS);
+      if (res && res.error) return this.err(ws, res.error);
+    } else {
+      const seat = Number(data && data.seat);
+      if (!this.isBotSeat(state, seat)) return this.err(ws, "该座位不是电脑");
+      removeBot(state, seat);
+    }
+    await this.broadcastState(state);
+    await this.setState(state);
+  }
+
+  async handleStart(ws, a, state) {
+    if (a.pid !== state.hostPid) return this.err(ws, "只有房主可以开局");
+    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局已在进行");
+    if (this.seatedCount(state) < 2) return this.err(ws, "需要 2 位玩家（可先补电脑）才能开局");
+
+    const now = Date.now();
+    state.phase = PHASE.PLAYING;
+    state.game = H.createMatch();
+    state.startedAt = now;
+    state.lastTickAt = now;
+    state.matchAt = now + H.MATCH_MS;
+    state.finishedAt = 0;
+    state.winner = 0;
+    state.reason = "";
+    state.settledAt = 0;
+    this.beginEventStream(state);
+
+    await this.broadcastState(state);
+    await this.setState(state);
+    await this.markLive(state);
+    this.armFastTick(state);
+  }
+
+  async onPhysicsTick() {
+    const state = await this.getState();
+    if (state.phase !== PHASE.PLAYING || !state.game) {
+      this.stopFastTick();
+      return;
+    }
+    const now = Date.now();
+    state.lastTickAt = now;
+
+    // AI 驱动电脑座位
+    for (const seat of SEATS) {
+      if (this.isBotSeat(state, seat)) {
+        const tgt = H.aiTarget(state.game, seat, botLevelAt(state, seat) || "normal");
+        state.game.mallets[seat].tx = tgt.x;
+        state.game.mallets[seat].ty = tgt.y;
+      }
+    }
+
+    const res = H.stepPhysics(state.game);
+
+    // 超时判胜（5 分钟到点按比分定胜负）
+    if (!state.game.winner && state.matchAt && now >= state.matchAt) {
+      const s1 = state.game.scores[1], s2 = state.game.scores[2];
+      state.game.winner = s1 > s2 ? 1 : s2 > s1 ? 2 : 0;
+      state.game.reason = "timeout";
+    }
+
+    // 先广播再节流落盘（彻底规避 DO Output Gate 缓冲延迟）
+    const frame = H.packFrame(state.game);
+    if (res.goalBy) frame.goalBy = res.goalBy;
+    if (res.hit) frame.hit = 1;
+    if (res.wall) frame.wall = 1;
+    this.broadcast(frame);
+
+    if (state.game.winner || state.game.reason === "timeout") {
+      this.stopFastTick();
+      state.phase = PHASE.FINISHED;
+      state.finishedAt = now;
+      state.winner = state.game.winner;
+      state.reason = state.game.reason;
+      await this.broadcastState(state);
+      await this.setState(state);
+      await this.settleResult(state);
+      return;
+    }
+
+    this.persistSoon(state, 500);
+    this.armFastTick(state);
+  }
+
+  async settleResult(state) {
+    if (state.settledAt) return;
+    state.settledAt = Date.now();
+    await this.setState(state);
+    await this.clearLive(state);
+
+    const winner = state.winner;
+    this.judgeSettle(state, SEATS.map((n) => ({ seat: n, won: winner === n })));
+
+    const db = this.env.DB;
+    if (!db) return;
+    const humans = SEATS.filter((n) => state.seats[String(n)] && !this.isBotSeat(state, n));
+    if (!humans.length) return;
+    const hasBot = SEATS.some((n) => this.isBotSeat(state, n));
+    const now = Date.now();
+    const today = dayKey(now);
+    const stmts = [];
+    for (const n of humans) {
+      const s = state.seats[String(n)];
+      const cur = await db.prepare(
+        "SELECT rating, wins, losses, draws FROM game_stats WHERE user_id = ? AND game = 'hockey'"
+      ).bind(s.pid).first().catch(() => null);
+      const oldRating = cur ? cur.rating : BASE_RATING;
+      const isDraw = winner === 0;
+      const won = winner === n;
+      let delta = isDraw ? 0 : (won ? 18 : -16);
+      if (hasBot && delta > 0) delta = Math.max(1, Math.round(delta * 0.5));
+      const nextRating = clampRating(oldRating + delta);
+      stmts.push(db.prepare(
+        `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
+         VALUES (?, 'hockey', ?, ?, ?, ?, ?, ?, 0, ?)
+         ON CONFLICT(user_id, game) DO UPDATE SET
+           name = excluded.name,
+           wins = game_stats.wins + excluded.wins,
+           losses = game_stats.losses + excluded.losses,
+           draws = game_stats.draws + excluded.draws,
+           rating = excluded.rating,
+           updated_at = excluded.updated_at`
+      ).bind(s.pid, s.name, won ? 1 : 0, (!isDraw && !won) ? 1 : 0, isDraw ? 1 : 0, nextRating, today, now));
+    }
+    if (stmts.length) await db.batch(stmts).catch(() => {});
+  }
+
+  async handleRematch(ws, a, state) {
+    if (a.pid !== state.hostPid) return this.err(ws, "只有房主可以开启新一局");
+    if (state.phase !== PHASE.FINISHED) return this.err(ws, "当前对局尚未结束");
+    state.phase = PHASE.WAITING;
+    state.game = null;
+    state.winner = 0;
+    state.reason = "";
+    state.settledAt = 0;
+    await this.broadcastState(state);
+    await this.setState(state);
+  }
+}

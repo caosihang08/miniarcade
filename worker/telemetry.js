@@ -4,7 +4,7 @@ import { readJsonLimited } from "./security.js";
 import { json } from "./http.js";
 
 const VALID_GAMES = new Set([
-  "gomoku", "go", "chess", "uno", "ludo", "drawguess", "tetris", "doudizhu", "snake"
+  "gomoku", "go", "chess", "uno", "ludo", "drawguess", "tetris", "doudizhu", "snake", "codenames", "hockey"
 ]);
 const KEEP_DAYS = 30;
 let _telReady = false;

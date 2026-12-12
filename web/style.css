@@ -4031,19 +4031,19 @@ html[data-motion="reduced"] *::after {
 
 /* UNO 牌面：纸纹 + 内描边，牌面字符仍由 CSS 文字绘制 */
 .uno-card.card-r {
-  background: url("img/card-face-r.jpg?v=20261212d") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
+  background: url("img/card-face-r.jpg?v=20261212g") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
 }
 .uno-card.card-y {
-  background: url("img/card-face-y.jpg?v=20261212d") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
+  background: url("img/card-face-y.jpg?v=20261212g") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
 }
 .uno-card.card-g {
-  background: url("img/card-face-g.jpg?v=20261212d") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
+  background: url("img/card-face-g.jpg?v=20261212g") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
 }
 .uno-card.card-b {
-  background: url("img/card-face-b.jpg?v=20261212d") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
+  background: url("img/card-face-b.jpg?v=20261212g") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
 }
 .uno-card.card-w {
-  background: url("img/card-face-w.jpg?v=20261212d") center / cover no-repeat,
+  background: url("img/card-face-w.jpg?v=20261212g") center / cover no-repeat,
     conic-gradient(from 45deg, #e5484d 0 25%, #f5c518 0 50%, #30a46c 0 75%, #3b82f6 0 100%);
 }
 
@@ -4056,14 +4056,14 @@ html[data-motion="reduced"] *::after {
     radial-gradient(circle at 18% 12%, rgba(123, 63, 181, 0.1), transparent 34%),
     radial-gradient(circle at 82% 88%, rgba(31, 138, 91, 0.1), transparent 36%),
     linear-gradient(158deg, rgba(42, 33, 25, 0.72), rgba(23, 19, 16, 0.78) 55%, rgba(34, 25, 16, 0.72)),
-    url("img/board-brick.jpg?v=20261212d");
+    url("img/board-brick.jpg?v=20261212g");
   background-size: auto, auto, auto, auto, auto, auto, 256px 256px;
   background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
 }
 
 /* 中央地道门楼：贴图做底，原有 SVG 门楼叠在上面 */
 .ludo-board .cell.center {
-  background-image: url("img/ludo-gate.jpg?v=20261212d");
+  background-image: url("img/ludo-gate.jpg?v=20261212g");
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -4073,7 +4073,7 @@ html[data-motion="reduced"] *::after {
 body.home {
   background-image:
     radial-gradient(circle at 50% 0%, rgba(163, 113, 247, 0.12), transparent 55%),
-    url("img/home-bg.jpg?v=20261212d");
+    url("img/home-bg.jpg?v=20261212g");
   background-size: auto, cover;
   background-position: center top, center center;
   background-repeat: no-repeat, no-repeat;
@@ -4233,7 +4233,7 @@ body.home {
     linear-gradient(rgba(24, 13, 5, 0.34), rgba(24, 13, 5, 0.34)),
     radial-gradient(120% 120% at 18% 8%, rgba(255, 224, 170, 0.14), transparent 52%),
     radial-gradient(120% 120% at 82% 96%, rgba(0, 0, 0, 0.34), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261212d") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261212g") center / cover no-repeat,
     #8a5a2b;
   border: 1px solid rgba(255, 214, 150, 0.22);
   border-radius: 12px;
@@ -4300,7 +4300,7 @@ body.home {
   background:
     radial-gradient(ellipse at 50% 26%, rgba(52, 196, 120, 0.18), transparent 62%),
     radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.55) 88%),
-    url("img/uno-felt.jpg?v=20261212d") center / cover no-repeat,
+    url("img/uno-felt.jpg?v=20261212g") center / cover no-repeat,
     #0a1710;
   border-color: rgba(120, 220, 165, 0.14);
   box-shadow:
@@ -4358,7 +4358,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.2), rgba(30, 17, 6, 0.2)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.2), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261212d") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261212g") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -5160,7 +5160,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.18), rgba(30, 17, 6, 0.18)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.22), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261212d") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261212g") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -7425,3 +7425,115 @@ body {
   background: var(--surface, #1c1a17); border: 1px solid var(--accent, #e06d3b);
   box-shadow: 0 12px 32px rgba(0,0,0,0.35); max-width: 92vw; font-size: 0.9rem;
 }
+
+/* ===== M4.2 轻弹幕安全区（顶部 15%，零点击拦截） ===== */
+.cheer-danmaku-stage {
+  position: fixed; top: 58px; left: 0; right: 0; height: 112px;
+  pointer-events: none; overflow: hidden; z-index: 820;
+}
+.cheer-danmaku-item {
+  position: absolute; left: 100%; white-space: nowrap;
+  padding: 4px 12px; border-radius: 999px; font-size: 0.84rem; font-weight: 600;
+  background: rgba(24, 22, 19, 0.78); color: #f6f1e9;
+  border: 1px solid rgba(224, 109, 59, 0.35);
+  animation: cheerDanmakuFly 5s linear forwards;
+}
+[data-theme="light"] .cheer-danmaku-item {
+  background: rgba(255, 255, 255, 0.9); color: #1c1a17;
+}
+@keyframes cheerDanmakuFly {
+  from { transform: translateX(0); opacity: 0.96; }
+  to { transform: translateX(calc(-100vw - 120%)); opacity: 0.85; }
+}
+
+/* ===== M4.3 行动代号（Codenames） ===== */
+.cn-app { max-width: 1040px; }
+.cn-topbar {
+  display: grid; grid-template-columns: 112px 1fr 112px; gap: 12px; align-items: center;
+  margin-bottom: 14px;
+}
+.cn-score-box {
+  display: flex; flex-direction: column; align-items: center; padding: 10px; border-radius: 14px;
+  border: 1px solid var(--border); background: var(--surface, #1c1a17);
+}
+.cn-score-box span { font-size: 0.78rem; color: var(--muted); }
+.cn-score-box b { font-size: 1.65rem; font-weight: 800; }
+.cn-score-box.is-red b { color: #e25549; }
+.cn-score-box.is-blue b { color: #4a96eb; }
+.cn-turn-box { text-align: center; }
+.cn-turn-text { font-weight: 700; font-size: 1.05rem; }
+.cn-clue-banner {
+  margin-top: 6px; display: inline-block; padding: 4px 14px; border-radius: 999px;
+  background: rgba(224, 109, 59, 0.16); color: var(--accent, #e06d3b); font-weight: 700;
+}
+.cn-waiting-bar, .cn-clue-form, .cn-guess-bar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+  padding: 12px 14px; border-radius: 14px; margin-bottom: 14px;
+  background: var(--surface, #1c1a17); border: 1px solid var(--border);
+}
+.cn-role-btns, .cn-host-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.cn-role-btns .is-selected { border-color: var(--accent, #e06d3b); color: var(--accent, #e06d3b); }
+.cn-clue-form .field-input { flex: 1; min-width: 180px; }
+.cn-grid {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px;
+  margin-bottom: 16px;
+}
+@media (max-width: 640px) { .cn-grid { gap: 6px; } }
+.cn-card {
+  min-height: 76px; padding: 10px 6px; border-radius: 12px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  background: var(--surface, #1c1a17); color: inherit;
+  border: 2px solid var(--border, rgba(255,255,255,0.1));
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.cn-card:not(:disabled):hover { transform: translateY(-2px); border-color: var(--accent, #e06d3b); }
+.cn-card:disabled { cursor: default; }
+.cn-card-word { font-weight: 700; font-size: clamp(0.85rem, 2.2vw, 1.05rem); }
+.cn-card-tag { font-size: 0.72rem; opacity: 0.85; }
+.cn-card.is-spy-key.cn-key-red { border-color: rgba(226, 85, 73, 0.7); }
+.cn-card.is-spy-key.cn-key-blue { border-color: rgba(74, 150, 235, 0.7); }
+.cn-card.is-spy-key.cn-key-assassin { border-color: #facc15; background: rgba(0, 0, 0, 0.35); }
+.cn-card.is-revealed.cn-red { background: #b9382e; color: #fff; border-color: #e25549; }
+.cn-card.is-revealed.cn-blue { background: #2664ad; color: #fff; border-color: #4a96eb; }
+.cn-card.is-revealed.cn-neutral { background: #6b6358; color: #fff; border-color: #8b8173; }
+.cn-card.is-revealed.cn-assassin { background: #141312; color: #facc15; border-color: #facc15; }
+.cn-bottom { display: grid; grid-template-columns: 1fr 1.2fr; gap: 16px; }
+@media (max-width: 720px) { .cn-bottom { grid-template-columns: 1fr; } }
+.cn-players-box, .cn-feed-box {
+  background: var(--surface, #1c1a17); border: 1px solid var(--border);
+  border-radius: 14px; padding: 14px;
+}
+.cn-players-box h3, .cn-feed-box h3 { margin: 0 0 10px; font-size: 0.95rem; }
+.cn-players { display: flex; flex-direction: column; gap: 6px; }
+.cn-player-row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 6px 10px; border-radius: 8px; font-size: 0.88rem;
+  background: var(--surface-2, rgba(255,255,255,0.04));
+}
+.cn-player-row.is-red { border-left: 3px solid #e25549; }
+.cn-player-row.is-blue { border-left: 3px solid #4a96eb; }
+
+/* ===== M4.3 霓虹桌面冰球（Neon Air Hockey） ===== */
+.hk-app { max-width: 720px; }
+.hk-hud {
+  display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center;
+  margin-bottom: 12px;
+}
+.hk-score-pill {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px; border-radius: 14px;
+  background: var(--surface, #1c1a17); border: 1px solid var(--border);
+}
+.hk-score-pill b { font-size: 1.5rem; font-weight: 800; }
+.hk-score-pill.is-top b { color: #e06d3b; }
+.hk-score-pill.is-bot b { color: #38bdf8; }
+.hk-status { text-align: center; font-weight: 700; font-size: 0.92rem; color: var(--muted); }
+.hk-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 12px; }
+.hk-stage { display: flex; justify-content: center; }
+.hk-canvas {
+  width: min(440px, 92vw); aspect-ratio: 480 / 760; height: auto;
+  border-radius: 18px; border: 2px solid var(--border);
+  touch-action: none; cursor: none; user-select: none;
+  box-shadow: 0 18px 44px rgba(0,0,0,0.38);
+}
+.hk-feed { margin-top: 14px; }

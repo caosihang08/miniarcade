@@ -16,6 +16,35 @@ const MiniArcadeCheer = (() => {
   let collapsed = true;
   let sender = null;
   let promptTimer = null;
+  let danmakuStage = null;
+  let danmakuLane = 0;
+
+  function spawnDanmaku(text) {
+    try {
+      if (!document.body || typeof document.body.appendChild !== "function") return;
+      const P = window.MiniArcadePrefs;
+      if (P && (P.get("danmaku") === false || P.get("motion") === "reduced")) return;
+      if (!danmakuStage) {
+        danmakuStage = document.createElement("div");
+        danmakuStage.className = "cheer-danmaku-stage";
+        danmakuStage.setAttribute("aria-hidden", "true");
+        document.body.appendChild(danmakuStage);
+      }
+      while (danmakuStage.children && danmakuStage.children.length >= 3) {
+        const first = danmakuStage.firstChild || danmakuStage.children[0];
+        if (first && typeof first.remove === "function") first.remove();
+        else break;
+      }
+      const item = document.createElement("span");
+      item.className = "cheer-danmaku-item";
+      if (item.style) item.style.top = (8 + (danmakuLane++ % 3) * 34) + "px";
+      item.textContent = String(text || "").slice(0, 40);
+      danmakuStage.appendChild(item);
+      if (typeof item.remove === "function") {
+        setTimeout(() => { try { item.remove(); } catch (e) { /* 忽略 */ } }, 5200);
+      }
+    } catch (e) { /* 忽略 */ }
+  }
 
   function prefsOn() {
     try {
@@ -106,6 +135,7 @@ const MiniArcadeCheer = (() => {
     if (rows.length > MAX_ROWS) rows = rows.slice(-MAX_ROWS);
     ensureBar();
     render();
+    spawnDanmaku(who + "：" + bodyOf(msg));
   }
 
   // 对局页：WS 收到 { type:"cheerPrompt", event, label, seat, name, options } 时调用（服务端只发给观战者）

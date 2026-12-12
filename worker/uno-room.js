@@ -39,6 +39,21 @@ export class UnoRoom extends RoomCore {
     return { game: "uno", seats: SEATS, maxPlayers: MAX_SEATS, graceMs: GRACE_MS };
   }
 
+  defaultRules() {
+    return { initialCards: HAND_SIZE, stackDraw: false };
+  }
+
+  validateRules(raw) {
+    const r = raw && typeof raw === "object" ? raw : {};
+    const ic = Number(r.initialCards);
+    const initialCards = (ic === 5 || ic === 7 || ic === 9) ? ic : HAND_SIZE;
+    const stackDraw = !!r.stackDraw;
+    return {
+      rules: { initialCards, stackDraw },
+      customRules: initialCards !== HAND_SIZE || stackDraw !== false
+    };
+  }
+
   // 座位被释放时清掉该座位的手牌（避免残留给下一位）
   onSeatVacated(state, seat) {
     if (state.hands) delete state.hands[String(seat)];
@@ -120,6 +135,7 @@ export class UnoRoom extends RoomCore {
       case "leave": await this.handleLeave(ws, a, state, data); break;
       case "peek": await this.handlePeek(ws, a, state, data); break;
       case "say": await this.handleSay(ws, a, data); break;
+      case "setRules": await this.handleSetRules(ws, a, state, data); break;
       case "cheer": await this.handleCheer(ws, a, data); break;
     }
   }
@@ -210,7 +226,8 @@ export class UnoRoom extends RoomCore {
     state.scoreboard = [];
     state.settledAt = 0;
     for (const seat of this.seatedSeats(state)) {
-      state.hands[String(seat)] = deck.splice(0, HAND_SIZE);
+      const dealCount = (state.rules && Number(state.rules.initialCards)) || HAND_SIZE;
+      state.hands[String(seat)] = deck.splice(0, dealCount);
       state.perf[String(seat)] = this.emptyPerf();
     }
     // 翻开第一张：按常见做法，遇到万能牌就塞回牌堆重抽
@@ -781,6 +798,12 @@ export class UnoRoom extends RoomCore {
     if (seats.length === 0) return;
 
     await this.clearLive(state);
+    // 趣味自定义房规：不计排位 Elo 与战绩（房内连胜榜仍照常更新）
+    if (this.isCustomRules(state)) {
+      this.recordSessionBoard(state, seats.map((n) => ({ seat: n, userId: state.seats[String(n)]?.pid || "", won: n === winnerSeat })));
+      this.broadcast({ type: "system", text: "自定义房规对局：本局不计入排位积分" });
+      return;
+    }
     // 全是人机的对局：不计积分、不写战绩、不留对局记录
     const humanSeats = seats.filter((n) => {
       const s = state.seats[String(n)];

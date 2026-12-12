@@ -29,6 +29,7 @@ const MiniArcadePrefs = (() => {
     unoSort: true,        // UNO 手牌自动整理
     oddsBar: true,        // 对局页显示「本步胜率变化」一行小字（T6 服务端实时胜率）
     cheerBar: true,       // 对局页显示观战应援条与大事件应援按钮（T4 观战应援）
+    danmaku: true,        // 应援飘屏轻弹幕（顶部 15% 安全区，最多 3 条同时显示）
     guide: true,          // 新手模式总开关
     guideBanner: true,    // 首页新手横幅
     guideAuto: "first",   // first | always | off

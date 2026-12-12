@@ -145,6 +145,9 @@ async function main() {
     "suite-pwa-rum.mjs",
     "suite-daily.mjs",
     "suite-friends.mjs",
+    "suite-custom-rules.mjs",
+    "suite-codenames.mjs",
+    "suite-hockey.mjs",
     "suite-security.mjs"
   ];
 

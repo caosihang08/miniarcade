@@ -20,7 +20,7 @@
     // 用通配而不是逐个列举：/%64raw-words.js、/draw-words%2Ejs、//draw-words.js、/./draw-words.js 这类
     // 编码 / 归一化变体在匹配前就可能被边缘改写，逐条列举必然漏。"/%*" 兜住「首字符被百分号编码」的写法
     // （这类路径在 web/ 里没有任何合法资源，交给 Worker 后仍会原样落到 ASSETS）。
-    "run_worker_first": ["/*draw-words*", "/%*"]
+    "run_worker_first": ["/*draw-words*", "/*codenames-words*", "/%*"]
   },
 
   "durable_objects": {
@@ -64,6 +64,14 @@
       {
         "name": "MATCHMAKER",
         "class_name": "Matchmaker"
+      },
+      {
+        "name": "CODENAMES_ROOM",
+        "class_name": "CodenamesRoom"
+      },
+      {
+        "name": "HOCKEY_ROOM",
+        "class_name": "HockeyRoom"
       }
     ]
   },
@@ -116,6 +124,10 @@
     {
       "tag": "v10",
       "new_sqlite_classes": ["Matchmaker"]
+    },
+    {
+      "tag": "v11",
+      "new_sqlite_classes": ["CodenamesRoom", "HockeyRoom"]
     }
   ]
 }

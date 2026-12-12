@@ -39,7 +39,10 @@ export class RoomCore extends DurableObject {
       hostPid: "",
       hostUid: "",
       hostName: "",
-      hostSeen: false   // 房主是否真的连进来过（没连过就不因为"房主不在"而解散）
+      hostSeen: false,   // 房主是否真的连进来过（没连过就不因为"房主不在"而解散）
+      rules: {},         // M4.1 房主自定义房规（由子类校验与消费）
+      customRules: false,
+      sessionBoard: {}   // M4.2 本房内内存态连胜榜 { pid: { name, uid, wins, streak, bestStreak, rounds } }
     };
   }
 
@@ -209,6 +212,72 @@ export class RoomCore extends DurableObject {
     }
   }
 
+  // ===== M4.1 房主自定义房规底座（子类可覆盖 defaultRules / validateRules）=====
+  defaultRules() {
+    return {};
+  }
+
+  validateRules() {
+    return { rules: this.defaultRules(), customRules: false };
+  }
+
+  isCustomRules(state) {
+    return !!(state && state.customRules);
+  }
+
+  async handleSetRules(ws, a, state, data) {
+    if (!a || a.pid !== state.hostPid) return this.err(ws, "只有房主可以调整房规");
+    if (state.phase !== "waiting") return this.err(ws, "开局后无法修改房规");
+    const res = this.validateRules((data && data.rules) || data || {});
+    if (res && res.error) return this.err(ws, res.error);
+    state.rules = (res && res.rules) || {};
+    state.customRules = !!(res && res.customRules);
+    await this.setState(state);
+    this.broadcast({
+      type: "rulesChanged",
+      rules: state.rules,
+      customRules: state.customRules
+    });
+  }
+
+  // ===== M4.2 房内局内战绩与连胜榜（纯内存 DO 态，零 D1 写放大）=====
+  recordSessionBoard(state, players) {
+    if (!state.sessionBoard || typeof state.sessionBoard !== "object") state.sessionBoard = {};
+    for (const p of players) {
+      if (!p || !p.userId || isBotPid(p.userId)) continue;
+      const seat = state.seats[String(p.seat)] || (state.roster && state.roster[String(p.seat)]) || {};
+      const prev = state.sessionBoard[p.userId] || {
+        name: seat.name || "玩家",
+        uid: seat.uid || "",
+        wins: 0,
+        streak: 0,
+        bestStreak: 0,
+        rounds: 0
+      };
+      prev.name = seat.name || prev.name;
+      if (seat.uid) prev.uid = seat.uid;
+      prev.rounds += 1;
+      if (p.won) {
+        prev.wins += 1;
+        prev.streak += 1;
+        if (prev.streak > prev.bestStreak) prev.bestStreak = prev.streak;
+      } else {
+        prev.streak = 0;
+      }
+      state.sessionBoard[p.userId] = prev;
+    }
+    const board = this.sessionBoardList(state);
+    if (board.length) this.broadcast({ type: "sessionBoard", board });
+    return board;
+  }
+
+  sessionBoardList(state) {
+    const map = (state && state.sessionBoard) || {};
+    return Object.values(map)
+      .sort((a, b) => (b.wins - a.wins) || (b.bestStreak - a.bestStreak) || (b.rounds - a.rounds))
+      .slice(0, 8);
+  }
+
   // 结算点统一判定：list = [{ seat, won, quickMs, deficit, extra }]，只有真人才会进表。
   judgeSettle(state, list) {
     try {
@@ -226,6 +295,7 @@ export class RoomCore extends DurableObject {
         });
       }
       if (!players.length) return;
+      this.recordSessionBoard(state, players);
       this.ctx.waitUntil(Promise.all([
         judgeSettleAchievements(this.env, {
         game: this.cfg().game,
