@@ -311,7 +311,7 @@
 
   ensureLogin().then(async (ok) => {
     if (!ok) return;
-    try { window.__hkRules = await import("/hockey-core.js?v=20261212i"); } catch (e) { /* 降级本地常量 */ }
+    try { window.__hkRules = await import("/hockey-core.js?v=20261212j"); } catch (e) { /* 降级本地常量 */ }
     if (/^\d{6}$/.test(roomId)) connectRoom();
   });
 })();

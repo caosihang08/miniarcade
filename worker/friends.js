@@ -4,6 +4,7 @@ import { getCurrentUser, ensureGuestColumn } from "./auth.js";
 import { json } from "./http.js";
 import { readJsonLimited } from "./security.js";
 import { isBotPid } from "./ai-bot.js";
+import { judgeSocialAchievements } from "./achievements.js";
 
 const INVITE_TTL_MS = 5 * 60 * 1000;
 const MAX_FRIENDS = 100;
@@ -246,6 +247,10 @@ export async function handleFriends(pathname, request, env) {
       await env.DB.prepare(
         "UPDATE friendships SET status = 'accepted', updated_at = ? WHERE user_a = ? AND user_b = ?"
       ).bind(now, ua, ub).run();
+      await Promise.all([
+        judgeSocialAchievements(env, user.userId, "friends"),
+        judgeSocialAchievements(env, target.user_id, "friends")
+      ]);
       return json({ ok: true, status: "accepted" });
     }
     if (action === "decline" || action === "remove") {

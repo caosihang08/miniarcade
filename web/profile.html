@@ -3,23 +3,23 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#121110">
+  <meta name="theme-color" content="#151210">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261212i" type="image/svg+xml">
-  <title>MiniArcade — 个人主页</title>
-  <link rel="stylesheet" href="style.css?v=20261212i">
-  <script src="a11y.js?v=20261212i"></script>
-  <script src="prefs.js?v=20261212i"></script>
-  <script src="settings.js?v=20261212i"></script>
+  <link rel="icon" href="img/icon.svg?v=20261212j" type="image/svg+xml">
+  <title>MiniArcade — 庄园档案</title>
+  <link rel="stylesheet" href="style.css?v=20261212j">
+  <script src="a11y.js?v=20261212j"></script>
+  <script src="prefs.js?v=20261212j"></script>
+  <script src="settings.js?v=20261212j"></script>
 </head>
 <body>
   <nav class="top-nav" data-nav="profile" data-guide="site" data-back="auto" data-back-label="返回上一页"></nav>
 
   <div class="app profile-app">
     <div class="profile-shell">
-      <!-- 左栏：玩家身份与账号管理（不混入长列表） -->
+      <!-- 左栏：庄园侦探档案卡 + 荣誉陈列架 + 账号隐私 -->
       <aside class="profile-sidebar">
-        <section class="pf-card pf-id-card">
+        <section class="pf-card pf-id-card manor-ornate">
           <div class="pf-identity-top">
             <div class="profile-avatar" id="avatar">
               <span id="avatarLetter">玩</span>
@@ -28,6 +28,9 @@
               <div class="name-row">
                 <h1 id="displayName">加载中…</h1>
                 <button id="editBtn" class="pf-edit-btn" type="button" title="编辑资料" aria-label="编辑资料">编辑</button>
+              </div>
+              <div class="pf-title-row">
+                <span class="pf-rank-seal" id="pfRankSeal">Lv.1 · 庄园初访客</span>
               </div>
               <div class="uid-row">
                 <span class="uid-badge">UID <b id="uidValue">—</b></span>
@@ -43,7 +46,16 @@
 
           <p class="motto" id="motto">这个人很神秘，还没有写下宣言</p>
 
-          <!-- 核心生涯数据（克制排版，tabular-nums） -->
+          <!-- 庄园阅历进度条 -->
+          <div class="pf-exp-wrap">
+            <div class="pf-exp-head">
+              <span id="pfExpLabel">庄园阅历</span>
+              <b id="pfExpVal">0 pts</b>
+            </div>
+            <div class="pf-exp-bar"><div class="pf-exp-fill" id="pfExpFill"></div></div>
+          </div>
+
+          <!-- 核心生涯数据（2×2 细线排版，tabular-nums） -->
           <div class="pf-kpi-grid stats-grid">
             <div class="pf-kpi">
               <span class="pf-kpi-cap">主积分</span>
@@ -69,7 +81,16 @@
           </div>
         </section>
 
-        <!-- 账号与隐私（独立区块，仅本人展示完整管理项） -->
+        <!-- 火漆荣誉陈列架（3 枚精选成就槽） -->
+        <section class="pf-card pf-showcase-card">
+          <div class="section-head">
+            <h2 class="pf-side-title">荣誉陈列架</h2>
+            <span class="section-hint" id="pfShowcaseHint">精选 3 枚勋章</span>
+          </div>
+          <div id="pfShowcaseGrid" class="pf-showcase-grid"></div>
+        </section>
+
+        <!-- 账号与隐私 -->
         <section class="pf-card pf-account-card profile-meta">
           <h2 class="pf-side-title">账号与隐私</h2>
           <div class="meta-row" id="metaUserRow"><span>登录账号</span><b id="username">—</b></div>
@@ -90,17 +111,31 @@
         </section>
       </aside>
 
-      <!-- 右栏：分标签档案工作台，告别无限纵向堆叠 -->
+      <!-- 右栏：四大语义档案页签 -->
       <main class="profile-main">
         <div class="pf-tabs" role="tablist" aria-label="个人主页内容分类">
-          <button type="button" class="pf-tab is-active" id="pfTabOverview" data-pf-tab="overview" role="tab" aria-selected="true" aria-controls="pfPanelOverview">战绩与对局</button>
-          <button type="button" class="pf-tab" id="pfTabAch" data-pf-tab="achievements" role="tab" aria-selected="false" aria-controls="pfPanelAchievements">成就徽章 <span class="pf-tab-count" id="pfAchCount">—</span></button>
+          <button type="button" class="pf-tab is-active" id="pfTabOverview" data-pf-tab="overview" role="tab" aria-selected="true" aria-controls="pfPanelOverview">战绩与侧写</button>
+          <button type="button" class="pf-tab" id="pfTabAch" data-pf-tab="achievements" role="tab" aria-selected="false" aria-controls="pfPanelAchievements">成就典藏 <span class="pf-tab-count" id="pfAchCount">—</span></button>
           <button type="button" class="pf-tab" id="pfTabBoard" data-pf-tab="board" role="tab" aria-selected="false" aria-controls="pfPanelBoard">留言板 <span class="pf-tab-count" id="pfBoardCount">0</span></button>
-          <button type="button" class="pf-tab hidden" id="pfTabFriends" data-pf-tab="friends" role="tab" aria-selected="false" aria-controls="pfPanelFriends">好友 <span class="pf-tab-count" id="pfFriendsCount">0</span></button>
+          <button type="button" class="pf-tab hidden" id="pfTabFriends" data-pf-tab="friends" role="tab" aria-selected="false" aria-controls="pfPanelFriends">庄园好友 <span class="pf-tab-count" id="pfFriendsCount">0</span></button>
         </div>
 
-        <!-- Tab 1：战绩与最近对局 -->
+        <!-- Tab 1：六维侧写雷达 + 分项目战绩 + 最近对局 -->
         <div id="pfPanelOverview" class="pf-panel" role="tabpanel" aria-labelledby="pfTabOverview">
+          <section class="pf-card pf-section pf-radar-section manor-ornate">
+            <div class="section-head">
+              <h2>侦探能力侧写</h2>
+              <span id="pfStyleTag" class="pf-style-tag">分析中…</span>
+            </div>
+            <div class="pf-radar-layout">
+              <div id="pfRadarMount" class="pf-radar-mount" aria-label="六维能力雷达图"></div>
+              <div class="pf-radar-notes">
+                <p id="pfStyleDesc" class="pf-style-desc">依据你在 11 款联机游戏与成就体系中的真实表现生成专属庄园侧写。</p>
+                <div id="pfRadarMetrics" class="pf-radar-metrics"></div>
+              </div>
+            </div>
+          </section>
+
           <section class="pf-card pf-section">
             <div class="section-head">
               <h2>分项目战绩</h2>
@@ -120,20 +155,35 @@
           </section>
         </div>
 
-        <!-- Tab 2：成就徽章（支持筛选，已解锁置顶） -->
+        <!-- Tab 2：160 项庄园成就典藏室 -->
         <div id="pfPanelAchievements" class="pf-panel hidden" role="tabpanel" aria-labelledby="pfTabAch">
-          <section class="pf-card pf-section ach-section" id="achSection">
-            <div class="section-head pf-ach-head">
-              <div>
-                <h2>成就徽章</h2>
-                <span id="achHint" class="section-hint">加载中…</span>
+          <section class="pf-card pf-section ach-section manor-ornate" id="achSection">
+            <!-- 成就典藏总览板 -->
+            <div class="ach-vault-hero">
+              <div class="ach-vault-summary">
+                <span class="ach-vault-kicker">庄园典藏印鉴</span>
+                <div class="ach-vault-nums">
+                  <b id="achUnlockedBig">0</b>
+                  <span>/ <i id="achTotalBig">160</i> 枚</span>
+                </div>
+                <p id="achHint" class="section-hint">加载中…</p>
               </div>
-              <div class="pf-filter-group" id="achFilters" role="group" aria-label="成就筛选">
-                <button type="button" class="pf-filter is-active" data-ach-filter="all">全部</button>
-                <button type="button" class="pf-filter" data-ach-filter="unlocked">已解锁</button>
-                <button type="button" class="pf-filter" data-ach-filter="locked">未解锁</button>
+              <div id="achTierMatrix" class="ach-tier-matrix"></div>
+            </div>
+
+            <!-- 分类页签 + 状态筛选 + 搜索 -->
+            <div class="ach-toolbar">
+              <div id="achCatTabs" class="ach-cat-tabs" role="tablist" aria-label="成就分类"></div>
+              <div class="ach-toolbar-right">
+                <input id="achSearch" class="field-input ach-search" type="search" maxlength="20" placeholder="搜索成就名 / 游戏…">
+                <div class="pf-filter-group" id="achFilters" role="group" aria-label="解锁状态筛选">
+                  <button type="button" class="pf-filter is-active" data-ach-filter="all">全部</button>
+                  <button type="button" class="pf-filter" data-ach-filter="unlocked">已解锁</button>
+                  <button type="button" class="pf-filter" data-ach-filter="locked">未解锁</button>
+                </div>
               </div>
             </div>
+
             <div id="achGrid" class="ach-grid"></div>
           </section>
         </div>
@@ -146,10 +196,10 @@
               <span id="boardHint" class="section-hint"></span>
             </div>
             <div id="boardForm" class="board-form hidden">
-              <textarea id="boardInput" class="field-input field-textarea" maxlength="120" placeholder="说点什么…（不带链接与联系方式）"></textarea>
+              <textarea id="boardInput" class="field-input field-textarea" maxlength="120" placeholder="写下你的庄园寄语…（不带链接与联系方式）"></textarea>
               <div class="board-form-foot">
                 <span id="boardCounter" class="board-counter">0 / 120</span>
-                <button id="boardSend" class="btn btn-small" type="button">发布留言</button>
+                <button id="boardSend" class="btn btn-small" type="button">盖章留言</button>
               </div>
               <p id="boardMsg" class="auth-msg"></p>
             </div>
@@ -159,16 +209,16 @@
           </section>
         </div>
 
-        <!-- Tab 4：好友列表（仅本人可见） -->
+        <!-- Tab 4：庄园好友（仅本人可见） -->
         <div id="pfPanelFriends" class="pf-panel hidden" role="tabpanel" aria-labelledby="pfTabFriends">
           <section class="pf-card pf-section">
             <div class="section-head">
-              <h2>好友与申请</h2>
+              <h2>庄园好友与申请</h2>
               <span id="pfFriendsHint" class="section-hint">通过 UID 添加好友，实时查看对局状态</span>
             </div>
             <div class="pf-friend-add">
               <input id="pfFriendUid" class="field-input" type="text" maxlength="16" placeholder="输入对方 8 位 UID 发送好友申请">
-              <button id="pfFriendAddBtn" type="button" class="btn btn-small">添加好友</button>
+              <button id="pfFriendAddBtn" type="button" class="btn btn-small">发送邀请</button>
             </div>
             <p id="pfFriendMsg" class="section-hint pf-friend-msg"></p>
             <div id="pfFriendRequests" class="friend-requests"></div>
@@ -182,8 +232,8 @@
 
     <!-- 编辑资料弹层 -->
     <div id="editPanel" class="edit-panel hidden">
-      <div class="edit-card">
-        <h2>编辑资料</h2>
+      <div class="edit-card manor-ornate">
+        <h2>编辑庄园档案</h2>
         <label class="field-label" for="editName">昵称</label>
         <input id="editName" class="field-input" type="text" maxlength="12" placeholder="1-12 字">
         <p id="nameHint" class="field-hint"></p>
@@ -199,7 +249,7 @@
 
     <!-- UNO 综合评分结算 -->
     <div id="scorePanel" class="edit-panel hidden">
-      <div class="score-card">
+      <div class="score-card manor-ornate">
         <div class="replay-head">
           <h2>UNO 对局结算</h2>
           <button id="closeScoreBtn" class="link-btn" type="button">关闭</button>
@@ -210,13 +260,13 @@
       </div>
     </div>
   </div>
-  <script src="scoreboard.js?v=20261212i"></script>
-  <script src="guide-data.js?v=20261212i"></script>
-  <script src="guide.js?v=20261212i"></script>
-  <script src="nav.js?v=20261212i"></script>
-  <script src="sound-synth.js?v=20261212i"></script>
-  <script src="sound-files.js?v=20261212i"></script>
-  <script src="sound.js?v=20261212i"></script>
-  <script src="profile.js?v=20261212i"></script>
+  <script src="scoreboard.js?v=20261212j"></script>
+  <script src="guide-data.js?v=20261212j"></script>
+  <script src="guide.js?v=20261212j"></script>
+  <script src="nav.js?v=20261212j"></script>
+  <script src="sound-synth.js?v=20261212j"></script>
+  <script src="sound-files.js?v=20261212j"></script>
+  <script src="sound.js?v=20261212j"></script>
+  <script src="profile.js?v=20261212j"></script>
 </body>
 </html>

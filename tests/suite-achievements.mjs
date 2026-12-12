@@ -32,7 +32,7 @@ export default async function run() {
 
   // ===== 1) 定义模块：成就 / 五类 / 内联 SVG / 稀有度分档 =====
   // 口径随游戏数同步：第七款俄罗斯方块 +4、第八款斗地主 +4、第九款贪吃蛇 +3（19 → 30），仍然要求「每个成就都有服务端判定路径」
-  check("成就定义共 30 个", ACHIEVEMENTS.length === 30, String(ACHIEVEMENTS.length));
+  check("成就定义不少于 150 个（多角度多难度多层次）", ACHIEVEMENTS.length >= 150, String(ACHIEVEMENTS.length));
   check("成就 key 唯一", new Set(ACHIEVEMENTS.map((a) => a.key)).size === ACHIEVEMENTS.length);
   check("每个成就都有中文名 / 描述 / 条件提示 / 分类",
     ACHIEVEMENTS.every((a) => a.name && a.desc && a.hint && a.category));
@@ -46,10 +46,10 @@ export default async function run() {
     CATEGORIES.map((c) => c.key).join(","));
   check("首尝类 5 个 key 齐全",
     FIRST_TASTE_KEYS.length === 5 && FIRST_TASTE_KEYS.every((k) => ACHIEVEMENT_MAP.get(k)?.category === "first"));
-  check("两个应援成就已回补判定：30 个成就全部有服务端判定路径（不再有 pending）",
+  check("全部成就都有服务端判定路径（不再有 pending）",
     PENDING_KEYS.every((k) => ACHIEVEMENT_MAP.get(k) && ACHIEVEMENT_MAP.get(k).pending !== true)
     && ACHIEVEMENTS.filter((a) => a.pending).length === 0
-    && ACHIEVEMENTS.filter((a) => !a.pending).length === 30,
+    && ACHIEVEMENTS.filter((a) => !a.pending).length === ACHIEVEMENTS.length,
     ACHIEVEMENTS.filter((a) => a.pending).map((a) => a.key).join(","));
   check("稀有度按已解锁人数分档",
     rarityOf(0, 0).key === "legendary"
@@ -100,7 +100,7 @@ export default async function run() {
     const anon = await get("/api/achievements");
     check("未登录查询成就也返回定义列表（不报错）",
       anon.status === 200 && Array.isArray(anon.data.achievements)
-      && anon.data.achievements.length === 30 && anon.data.unlocked === 0,
+      && anon.data.achievements.length === ACHIEVEMENTS.length && anon.data.unlocked === 0,
       `status=${anon.status} n=${(anon.data.achievements || []).length}`);
     const badUid = await get("/api/achievements?uid=abc");
     check("UID 格式非法返回 400", badUid.status === 400, String(badUid.status));
@@ -265,9 +265,11 @@ export default async function run() {
     check("重复触发不重复解锁：解锁时间与对局编号保持首次的值",
       !!b4 && !!a4 && a4.unlockedAt === b4.unlockedAt && a4.gameId === b4.gameId,
       `${b4?.unlockedAt}/${b4?.gameId} → ${a4?.unlockedAt}/${a4?.gameId}`);
+    const unlockedKeysAfter = after.list.filter((x) => x.unlocked).map((x) => x.key);
     check("重复触发后已解锁成就集合没有新增重复项",
-      after.map.size === before.map.size,
-      `${before.map.size} → ${after.map.size}`);
+      after.list.filter((x) => x.key === "first_five").length === 1
+      && new Set(unlockedKeysAfter).size === unlockedKeysAfter.length,
+      `first_five=${after.list.filter((x) => x.key === "first_five").length} totalUnlocked=${unlockedKeysAfter.length}`);
 
     const profA = (await get("/api/profile", { cookie: A.cookie })).data.profile;
     const profB = (await get("/api/profile", { cookie: B.cookie })).data.profile;

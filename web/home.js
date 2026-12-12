@@ -759,3 +759,54 @@ function startInvitePoll() {
   pollInvitesOnce();
   invitePollTimer = setInterval(pollInvitesOnce, 25000);
 }
+
+// ===== M5 首页「今日庄园线索签」趣味占卜 =====
+const MANOR_FORTUNES = [
+  { seal: "上上签", title: "烛影先机", luck: "宜：先手抢攻 · 忌：犹豫不决", text: "今夜庄园雾散月明，直觉敏锐，适合在词盘推理与快棋里一击制胜。", game: "行动代号", href: "codenames.html" },
+  { seal: "奇谋签", title: "楚河暗渡", luck: "宜：弃子谋势 · 忌：贪吃边卒", text: "暗流涌动的一日，布局阶段多算两步，中盘自有卧槽绝杀之机。", game: "中国象棋", href: "chess.html" },
+  { seal: "疾风签", title: "霓虹破门", luck: "宜：高速反击 · 忌：死守底线", text: "手速与节奏双双在线，挑一场 60fps 冰球高速碰撞酣畅淋漓。", game: "霓虹桌面冰球", href: "hockey.html" },
+  { seal: "鸿运签", title: "连掷双六", luck: "宜：果断出击 · 忌：龟缩营地", text: "今日骰运高涨，航路顺畅无阻，大运直达地道近在咫尺。", game: "老北京飞行棋", href: "ludo.html" },
+  { seal: "慧眼签", title: "纹枰收官", luck: "宜：以静制动 · 忌：无理强杀", text: "心境沉稳如古井，适合在黑白纹枰间慢慢铺陈厚势，稳步收官。", game: "围棋", href: "go-online.html" },
+  { seal: "狂宴签", title: "王炸定音", luck: "宜：敢叫敢抢 · 忌：拆散连牌", text: "牌桌气场全开，关键时刻保留底牌炸弹，反手一击便能锁定春天。", game: "斗地主", href: "doudizhu.html" },
+  { seal: "破阵签", title: "四消清场", luck: "宜：预留右井 · 忌：盲目堆高", text: "空间感绝佳的一天，耐心码齐四层深井，一记长条打出华丽清屏。", game: "俄罗斯方块", href: "tetris.html" },
+  { seal: "灵犀签", title: "一笔传神", luck: "宜：抓大放小 · 忌：纠结细节", text: "灵感如泉涌，寥寥几笔便能让全场秒懂，正是派对高光时刻。", game: "你画我猜", href: "draw.html" },
+  { seal: "孤狼签", title: "金果长蛇", luck: "宜：借势截杀 · 忌：贪吃贴壁", text: "十二人混战正酣，灵巧绕尾抢食金果，笑到最后方显猎手本色。", game: "12 人贪吃蛇", href: "snake.html" },
+  { seal: "妙手签", title: "反转制胜", luck: "宜：留存变色 · 忌：忘喊 UNO", text: "牌局瞬息万变，留一张万能牌掌控节奏，终盘一举清光手牌。", game: "UNO", href: "uno.html" },
+  { seal: "连珠签", title: "天元活四", luck: "宜：占尽中腹 · 忌：只守不攻", text: "落子干脆利落，先占天元要津，四三杀机便在谈笑间悄然成型。", game: "五子棋", href: "multiplayer.html" }
+];
+
+(() => {
+  const seal = document.getElementById("fortuneSeal");
+  const title = document.getElementById("fortuneTitle");
+  const luck = document.getElementById("fortuneLuck");
+  const text = document.getElementById("fortuneText");
+  const go = document.getElementById("fortuneGo");
+  const drawBtn = document.getElementById("fortuneDrawBtn");
+  const box = document.getElementById("manorFortune");
+  if (!seal || !title || !go) return;
+
+  const d = new Date();
+  let curIdx = (d.getFullYear() * 31 + (d.getMonth() + 1) * 13 + d.getDate()) % MANOR_FORTUNES.length;
+  const applyFortune = (idx) => {
+    const f = MANOR_FORTUNES[idx % MANOR_FORTUNES.length];
+    seal.textContent = f.seal;
+    title.textContent = "今日庄园签 · " + f.title;
+    if (luck) luck.textContent = f.luck;
+    if (text) text.textContent = f.text;
+    go.href = f.href;
+    go.textContent = "去玩" + f.game;
+  };
+  applyFortune(curIdx);
+  if (drawBtn) {
+    drawBtn.addEventListener("click", () => {
+      curIdx = (curIdx + 1 + Math.floor(Math.random() * (MANOR_FORTUNES.length - 1))) % MANOR_FORTUNES.length;
+      applyFortune(curIdx);
+      if (box) {
+        box.classList.remove("is-flipped");
+        void box.offsetWidth;
+        box.classList.add("is-flipped");
+      }
+      if (window.MiniArcadeSound) MiniArcadeSound.play("click");
+    });
+  }
+})();

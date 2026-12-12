@@ -93,60 +93,386 @@ async function loadAchievements() {
   }
 }
 
+let cachedAchData = null;
 let cachedAchList = [];
 let achFilterMode = "all";
+let achCatFilter = "all";
+let achTierFilter = "all";
+let achSearchQuery = "";
+
+const TIER_ORDER = { legendary: 5, epic: 4, rare: 3, uncommon: 2, common: 1 };
+const TIER_NAMES = { common: "灰铅", uncommon: "松青", rare: "奇珍", epic: "稀世", legendary: "典藏" };
+
+function showcaseKey() {
+  return "miniarcade_showcase_" + (profile && profile.uid ? profile.uid : "me");
+}
+function titleKey() {
+  return "miniarcade_title_" + (profile && profile.uid ? profile.uid : "me");
+}
+function getPinnedKeys() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(showcaseKey()) || "[]");
+    return Array.isArray(arr) ? arr.slice(0, 3) : [];
+  } catch (e) { return []; }
+}
+function setPinnedKeys(arr) {
+  try { localStorage.setItem(showcaseKey(), JSON.stringify(arr.slice(0, 3))); } catch (e) { /* 忽略 */ }
+}
+function getCustomTitle() {
+  try { return localStorage.getItem(titleKey()) || ""; } catch (e) { return ""; }
+}
+function setCustomTitle(name) {
+  try {
+    if (name) localStorage.setItem(titleKey(), name);
+    else localStorage.removeItem(titleKey());
+  } catch (e) { /* 忽略 */ }
+}
+
+function updateRankAndTitle() {
+  const rank = (cachedAchData && cachedAchData.rank) || { level: 1, title: "庄园初访客", points: 0, nextPoints: 40 };
+  const custom = isSelf ? getCustomTitle() : "";
+  const seal = el("pfRankSeal");
+  if (seal) {
+    seal.textContent = custom ? `Lv.${rank.level} · ${custom}` : `Lv.${rank.level} · ${rank.title}`;
+  }
+  const expVal = el("pfExpVal");
+  if (expVal) {
+    expVal.textContent = rank.nextPoints > rank.points
+      ? `${rank.points} / ${rank.nextPoints} pts`
+      : `${rank.points} pts · 满级`;
+  }
+  const expFill = el("pfExpFill");
+  if (expFill) {
+    const pct = rank.nextPoints > 0 ? Math.min(100, Math.round((rank.points / rank.nextPoints) * 100)) : 100;
+    expFill.style.width = pct + "%";
+  }
+}
+
+function renderShowcase() {
+  const box = el("pfShowcaseGrid");
+  if (!box) return;
+  box.textContent = "";
+  const unlocked = cachedAchList.filter((a) => a.unlocked);
+  const pinned = isSelf ? getPinnedKeys() : [];
+  const chosen = [];
+  for (const k of pinned) {
+    const found = unlocked.find((a) => a.key === k);
+    if (found) chosen.push(found);
+  }
+  const byRare = unlocked.slice().sort((a, b) => (TIER_ORDER[b.tier] || 0) - (TIER_ORDER[a.tier] || 0));
+  for (const a of byRare) {
+    if (chosen.length >= 3) break;
+    if (!chosen.some((x) => x.key === a.key)) chosen.push(a);
+  }
+  const hint = el("pfShowcaseHint");
+  if (hint) hint.textContent = unlocked.length ? `已展示 ${chosen.length} / 3 枚` : "解锁成就后自动陈列";
+
+  for (let i = 0; i < 3; i++) {
+    const a = chosen[i];
+    const slot = document.createElement("div");
+    slot.className = "pf-showcase-slot" + (a ? " is-filled tier-" + a.tier : " is-empty");
+    if (a) {
+      const badge = document.createElement("div");
+      badge.className = "pf-showcase-svg";
+      if (typeof a.svg === "string" && a.svg.startsWith("<svg")) badge.innerHTML = a.svg;
+      const nm = document.createElement("b");
+      nm.textContent = a.name;
+      const tr = document.createElement("span");
+      tr.textContent = a.tierLabel || TIER_NAMES[a.tier] || "";
+      slot.title = a.desc;
+      slot.append(badge, nm, tr);
+    } else {
+      const emptyMark = document.createElement("span");
+      emptyMark.className = "pf-showcase-empty-seal";
+      emptyMark.textContent = "❖";
+      const emptyTxt = document.createElement("span");
+      emptyTxt.textContent = "虚位以待";
+      slot.append(emptyMark, emptyTxt);
+    }
+    box.appendChild(slot);
+  }
+}
 
 function renderAchievements(data) {
+  cachedAchData = data || {};
   const list = Array.isArray(data && data.achievements) ? data.achievements : [];
-  cachedAchList = list.slice().sort((a, b) => (b.unlocked ? 1 : 0) - (a.unlocked ? 1 : 0));
+  cachedAchList = list.slice().sort((a, b) => {
+    if (!!b.unlocked !== !!a.unlocked) return (b.unlocked ? 1 : 0) - (a.unlocked ? 1 : 0);
+    return (TIER_ORDER[b.tier] || 0) - (TIER_ORDER[a.tier] || 0);
+  });
   const got = cachedAchList.filter((a) => a.unlocked).length;
   const tabCnt = el("pfAchCount");
   if (tabCnt) tabCnt.textContent = `${got}/${cachedAchList.length}`;
-  if (el("achHint")) el("achHint").textContent = `已解锁 ${got} / ${cachedAchList.length}`;
+  if (el("achUnlockedBig")) el("achUnlockedBig").textContent = String(got);
+  if (el("achTotalBig")) el("achTotalBig").textContent = String(cachedAchList.length);
+  if (el("achHint")) {
+    const pts = Number(data && data.points) || 0;
+    const maxPts = Number(data && data.maxPoints) || 0;
+    el("achHint").textContent = `阅历点数 ${pts} / ${maxPts} · 点击右侧品阶可快捷筛选`;
+  }
+
+  // 5 档品阶进度矩阵
+  const matrix = el("achTierMatrix");
+  if (matrix) {
+    matrix.textContent = "";
+    const ts = (data && data.tierSummary) || {};
+    for (const tk of ["common", "uncommon", "rare", "epic", "legendary"]) {
+      const info = ts[tk] || { unlocked: 0, total: 0, label: TIER_NAMES[tk] };
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ach-tier-cell tier-" + tk + (achTierFilter === tk ? " is-active" : "");
+      const pct = info.total > 0 ? Math.round((info.unlocked / info.total) * 100) : 0;
+      const top = document.createElement("div");
+      top.className = "ach-tier-top";
+      const lbl = document.createElement("span");
+      lbl.textContent = info.label || TIER_NAMES[tk];
+      const num = document.createElement("b");
+      num.textContent = `${info.unlocked}/${info.total}`;
+      top.append(lbl, num);
+      const bar = document.createElement("div");
+      bar.className = "ach-tier-bar";
+      const fill = document.createElement("div");
+      fill.className = "ach-tier-fill";
+      fill.style.width = pct + "%";
+      bar.appendChild(fill);
+      btn.append(top, bar);
+      btn.addEventListener("click", () => {
+        achTierFilter = achTierFilter === tk ? "all" : tk;
+        matrix.querySelectorAll(".ach-tier-cell").forEach((x) => x.classList.remove("is-active"));
+        if (achTierFilter === tk) btn.classList.add("is-active");
+        paintAchievements();
+      });
+      matrix.appendChild(btn);
+    }
+  }
+
+  // 7 大分类页签
+  const catBox = el("achCatTabs");
+  if (catBox) {
+    catBox.textContent = "";
+    const cats = [{ key: "all", label: "全部" }, ...((data && data.categories) || [])];
+    for (const c of cats) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ach-cat-tab" + (achCatFilter === c.key ? " is-active" : "");
+      const subCnt = c.key === "all"
+        ? cachedAchList.length
+        : cachedAchList.filter((a) => a.category === c.key).length;
+      b.textContent = `${c.label} (${subCnt})`;
+      b.addEventListener("click", () => {
+        achCatFilter = c.key;
+        catBox.querySelectorAll(".ach-cat-tab").forEach((x) => x.classList.toggle("is-active", x === b));
+        paintAchievements();
+      });
+      catBox.appendChild(b);
+    }
+  }
+
+  updateRankAndTitle();
+  renderShowcase();
+  renderRadar();
   paintAchievements();
 }
 
 function paintAchievements() {
   const grid = el("achGrid");
   if (!grid) return;
+  const q = achSearchQuery.trim().toLowerCase();
   const filtered = cachedAchList.filter((a) => {
-    if (achFilterMode === "unlocked") return !!a.unlocked;
-    if (achFilterMode === "locked") return !a.unlocked;
+    if (achFilterMode === "unlocked" && !a.unlocked) return false;
+    if (achFilterMode === "locked" && a.unlocked) return false;
+    if (achCatFilter !== "all" && a.category !== achCatFilter) return false;
+    if (achTierFilter !== "all" && a.tier !== achTierFilter) return false;
+    if (q) {
+      const hay = `${a.name} ${a.desc} ${a.hint} ${a.categoryLabel} ${a.tierLabel}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
+
   grid.textContent = "";
   if (!filtered.length) {
     const p = document.createElement("p");
     p.className = "ach-empty";
-    p.textContent = achFilterMode === "unlocked" ? "尚未解锁任何成就，开一局即可点亮首枚徽章" : "没有符合筛选条件的成就";
+    p.textContent = "没有符合当前筛选条件的庄园成就，换个分类或关键词试试";
     grid.appendChild(p);
     return;
   }
+
+  const pinned = isSelf ? getPinnedKeys() : [];
+  const equipped = isSelf ? getCustomTitle() : "";
+
   for (const a of filtered) {
     const card = document.createElement("div");
-    card.className = "ach-card" + (a.unlocked ? " is-unlocked" : " is-locked") + (a.pending ? " is-pending" : "");
+    card.className = "ach-card tier-" + (a.tier || "common") + (a.unlocked ? " is-unlocked" : " is-locked");
 
     const badge = document.createElement("div");
     badge.className = "ach-badge";
-    // 徽章是服务端模块里的常量内联 SVG（无外部素材、无脚本），只接受 <svg 开头的字符串
     if (typeof a.svg === "string" && a.svg.startsWith("<svg")) badge.innerHTML = a.svg;
 
+    const body = document.createElement("div");
+    body.className = "ach-body";
+
+    const head = document.createElement("div");
+    head.className = "ach-card-head";
     const name = document.createElement("b");
     name.className = "ach-name";
     name.textContent = a.name;
+    const pill = document.createElement("span");
+    pill.className = "ach-tier-pill tier-" + (a.tier || "common");
+    pill.textContent = `${a.tierLabel || "灰铅"} +${a.points || 10}`;
+    head.append(name, pill);
 
     const desc = document.createElement("p");
     desc.className = "ach-desc";
-    desc.textContent = a.unlocked ? a.desc : a.hint;   // 未解锁显示条件提示
+    desc.textContent = a.unlocked ? a.desc : a.hint;
 
-    const meta = document.createElement("span");
-    meta.className = "ach-meta";
-    meta.textContent = a.pending
-      ? "即将开放"
-      : a.unlocked ? `解锁于 ${fmtTime(a.unlockedAt)}` : `${a.rarityLabel} · ${a.categoryLabel}`;
+    const meta = document.createElement("div");
+    meta.className = "ach-meta-row";
+    const mTxt = document.createElement("span");
+    mTxt.className = "ach-meta";
+    mTxt.textContent = a.unlocked
+      ? `${a.categoryLabel} · 解锁于 ${fmtTime(a.unlockedAt)}`
+      : `${a.categoryLabel} · 全站 ${a.rarityLabel}`;
+    meta.appendChild(mTxt);
 
-    card.append(badge, name, desc, meta);
+    if (isSelf && a.unlocked) {
+      const acts = document.createElement("div");
+      acts.className = "ach-card-acts";
+      const isPin = pinned.includes(a.key);
+      const pinBtn = document.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = "ach-mini-btn" + (isPin ? " is-on" : "");
+      pinBtn.textContent = isPin ? "已陈列" : "陈列";
+      pinBtn.addEventListener("click", () => {
+        let next = getPinnedKeys();
+        if (next.includes(a.key)) next = next.filter((k) => k !== a.key);
+        else next = [a.key, ...next].slice(0, 3);
+        setPinnedKeys(next);
+        renderShowcase();
+        paintAchievements();
+      });
+
+      const isTitle = equipped === a.name;
+      const titleBtn = document.createElement("button");
+      titleBtn.type = "button";
+      titleBtn.className = "ach-mini-btn" + (isTitle ? " is-on" : "");
+      titleBtn.textContent = isTitle ? "已佩戴" : "戴头衔";
+      titleBtn.addEventListener("click", () => {
+        setCustomTitle(isTitle ? "" : a.name);
+        updateRankAndTitle();
+        paintAchievements();
+      });
+      acts.append(pinBtn, titleBtn);
+      meta.appendChild(acts);
+    }
+
+    body.append(head, desc, meta);
+    card.append(badge, body);
     grid.appendChild(card);
+  }
+}
+
+// ===== 纯 SVG 复古羊皮纸六维能力雷达图 =====
+function renderRadar() {
+  const mount = el("pfRadarMount");
+  const metricsBox = el("pfRadarMetrics");
+  if (!mount || !profile) return;
+  const g = profile.byGame || {};
+  const countGroup = (keys) => {
+    let w = 0, tot = 0, maxR = 1000;
+    for (const k of keys) {
+      const st = g[k];
+      if (!st) continue;
+      w += st.wins || 0;
+      tot += (st.wins || 0) + (st.losses || 0) + (st.draws || 0);
+      if ((st.rating || 1000) > maxR) maxR = st.rating || 1000;
+    }
+    return { w, tot, maxR };
+  };
+  const board = countGroup(["gomoku", "go", "chess"]);
+  const party = countGroup(["uno", "doudizhu", "ludo", "drawguess", "codenames"]);
+  const arcade = countGroup(["tetris", "snake", "hockey"]);
+  const totalGames = (profile.wins || 0) + (profile.losses || 0) + (profile.draws || 0);
+  const winRate = totalGames > 0 ? Math.round(((profile.wins || 0) / totalGames) * 100) : 0;
+  const distinct = Object.values(g).filter((st) => ((st.wins || 0) + (st.losses || 0) + (st.draws || 0)) > 0).length;
+  const achPts = Number(cachedAchData && cachedAchData.points) || 0;
+
+  const scoreCat = (grp) => Math.min(100, Math.round(
+    (grp.tot > 0 ? 22 : 8) + Math.min(48, grp.tot * 5) + Math.min(30, Math.max(0, grp.maxR - 980) * 0.22)
+  ));
+  const dims = [
+    { label: "棋艺谋略", val: scoreCat(board) },
+    { label: "派对博弈", val: scoreCat(party) },
+    { label: "街机反应", val: scoreCat(arcade) },
+    { label: "胜率压制", val: totalGames > 0 ? Math.max(16, Math.min(100, winRate)) : 12 },
+    { label: "涉猎广度", val: Math.max(10, Math.min(100, Math.round((distinct / 11) * 100))) },
+    { label: "庄园阅历", val: Math.max(10, Math.min(100, Math.round(Math.min(1, achPts / 1200) * 100))) }
+  ];
+
+  // 生成侦探侧写称号与评语
+  let styleTag = "蓄势待发 · 庄园新客";
+  let styleDesc = "尚未留下大量对局痕迹，挑一款拿手项目开启你的欧利蒂丝档案吧。";
+  if (totalGames >= 3) {
+    if (distinct >= 5) {
+      styleTag = "全能博弈 · 庄园常客";
+      styleDesc = `足迹遍布 ${distinct} 款游戏，棋牌街机皆能从容应战。`;
+    } else if (board.tot >= party.tot && board.tot >= arcade.tot) {
+      styleTag = "沉着缜密 · 棋盘策士";
+      styleDesc = "偏爱深度思考与布局算杀，在纵横方寸间步步为营。";
+    } else if (arcade.tot >= party.tot) {
+      styleTag = "电光火石 · 街机猎手";
+      styleDesc = "手速与直觉兼备，擅长在毫秒级节奏中抢占先机。";
+    } else {
+      styleTag = "纵横捭阖 · 派对智囊";
+      styleDesc = "擅长心理博弈与局势把控，是多人牌桌上的氛围核心。";
+    }
+  }
+  if (el("pfStyleTag")) el("pfStyleTag").textContent = styleTag;
+  if (el("pfStyleDesc")) el("pfStyleDesc").textContent = styleDesc;
+
+  const cx = 130, cy = 116, R = 74;
+  const pt = (i, ratio) => {
+    const ang = -Math.PI / 2 + (i * Math.PI * 2) / 6;
+    return [cx + Math.cos(ang) * R * ratio, cy + Math.sin(ang) * R * ratio];
+  };
+  let rings = "";
+  for (const r of [0.33, 0.66, 1]) {
+    const pts = dims.map((_, i) => pt(i, r).map((n) => n.toFixed(1)).join(",")).join(" ");
+    rings += `<polygon points="${pts}" fill="none" stroke="currentColor" stroke-opacity="0.16" stroke-width="1"/>`;
+  }
+  let spokes = "";
+  let labels = "";
+  dims.forEach((d, i) => {
+    const [x, y] = pt(i, 1);
+    const [lx, ly] = pt(i, 1.24);
+    spokes += `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-opacity="0.16" stroke-width="1"/>`;
+    labels += `<text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.78">${d.label}</text>`;
+  });
+  const polyPts = dims.map((d, i) => pt(i, d.val / 100).map((n) => n.toFixed(1)).join(",")).join(" ");
+  const dots = dims.map((d, i) => {
+    const [x, y] = pt(i, d.val / 100);
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="var(--accent)"/>`;
+  }).join("");
+
+  mount.innerHTML = `<svg class="pf-radar-svg" viewBox="0 0 260 232" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    ${rings}${spokes}
+    <polygon points="${polyPts}" fill="var(--accent)" fill-opacity="0.22" stroke="var(--accent)" stroke-width="2"/>
+    ${dots}${labels}
+  </svg>`;
+
+  if (metricsBox) {
+    metricsBox.textContent = "";
+    for (const d of dims) {
+      const item = document.createElement("div");
+      item.className = "pf-radar-metric";
+      const sp = document.createElement("span");
+      sp.textContent = d.label;
+      const b = document.createElement("b");
+      b.textContent = String(d.val);
+      item.append(sp, b);
+      metricsBox.appendChild(item);
+    }
   }
 }
 
@@ -215,6 +541,7 @@ function render() {
   el("totalGames").textContent = total > 0 ? `共 ${total} 场对局` : "还没有对局记录";
   el("rateFill").style.width = (rate || 0) + "%";
   renderPerGame(p);
+  renderRadar();
 
   // 别人的主页：隐藏私密管理项与本人对局记录
   const metaUserRow = el("metaUserRow");
@@ -970,6 +1297,14 @@ function initProfileTabs() {
     activate("overview");
   }
 
+  // 成就搜索框
+  const searchEl = el("achSearch");
+  if (searchEl) {
+    searchEl.addEventListener("input", () => {
+      achSearchQuery = searchEl.value || "";
+      paintAchievements();
+    });
+  }
   // 成就筛选按钮
   const filterBtns = [...document.querySelectorAll("[data-ach-filter]")];
   filterBtns.forEach((b) => {

@@ -253,7 +253,7 @@ const MiniArcadeSettings = (() => {
     // 通用
     const g1 = group("通用", "外观主题、音效、动效与操作手感");
     g1.append(
-      segmentRow("theme", "界面主题", "深炭暗色适合专注对弈，暖纸浅色适合白天清爽阅读", [["dark", "深炭暗色"], ["light", "暖纸浅色"]]),
+      segmentRow("theme", "庄园主题配色", "四套复古庄园与侦探手记配色，随时切换并随账号同步", [["dark", "烛夜庄园"], ["light", "手记羊皮"], ["emerald", "湖景雾林"], ["crimson", "红教堂"]]),
       switchRow("sound", "游戏音效", "落子、出牌与胜负提示音；手机静音或震动模式可能屏蔽网页声音"),
       rangeRow("volume", "音量", "70% 为默认音量", !get("sound")),
       segmentRow("motion", "动画效果", "减弱后关闭大部分过渡与胜利动画", [["full", "完整"], ["reduced", "减弱"]]),

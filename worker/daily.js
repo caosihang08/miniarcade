@@ -6,6 +6,7 @@ import { readJsonLimited } from "./security.js";
 import { isBotPid } from "./ai-bot.js";
 import { dayKey } from "./rating.js";
 import { PUZZLES } from "./puzzle-data.js";
+import { judgeDailyAchievements } from "./achievements.js";
 import { parseFen, findLegalMove, applyMove, outcome, BLACK } from "./chess-rules.js";
 import { createBoard, collide, SHAPES, TYPE_ID, ROWS, COLS } from "./tetris-rules.js";
 
@@ -370,6 +371,12 @@ export async function handleDaily(pathname, request, env) {
     } catch (e) { /* 忽略重复 */ }
     await recordDailyProgress(env, user.userId, "solve_puzzle", 1, now);
     personal = await loadUserDaily(env, user.userId, now);
+    await judgeDailyAchievements(env, user.userId, {
+      puzzleId: puzzle.id,
+      puzzleType: puzzle.type,
+      elapsedMs,
+      streak: personal ? personal.streak : 0
+    });
   } else if (user) {
     personal = await loadUserDaily(env, user.userId, now);
   }

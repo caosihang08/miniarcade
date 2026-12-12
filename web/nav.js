@@ -27,11 +27,14 @@ const MiniArcadeNav = (() => {
 
   const currentTheme = () => (window.MiniArcadeSettings ? MiniArcadeSettings.get("theme") : "dark");
 
+  const THEME_ORDER = ["dark", "light", "emerald", "crimson"];
+  const THEME_NAMES = { dark: "烛夜庄园", light: "手记羊皮", emerald: "湖景雾林", crimson: "红教堂" };
   function syncThemeBtn(btn) {
     if (!btn) return;
-    const isLight = currentTheme() === "light";
-    btn.innerHTML = icon(isLight ? "moon" : "sun");
-    const label = isLight ? "切换为深炭暗色" : "切换为暖纸浅色";
+    const cur = currentTheme();
+    const next = THEME_ORDER[(THEME_ORDER.indexOf(cur) + 1) % THEME_ORDER.length];
+    btn.innerHTML = icon(cur === "light" ? "moon" : "sun");
+    const label = `当前「${THEME_NAMES[cur] || cur}」· 点击切换为「${THEME_NAMES[next]}」`;
     btn.title = label;
     btn.setAttribute("aria-label", label);
   }
@@ -109,7 +112,8 @@ const MiniArcadeNav = (() => {
     syncThemeBtn(themeBtn);
     if (themeBtn) {
       themeBtn.addEventListener("click", () => {
-        const next = currentTheme() === "light" ? "dark" : "light";
+        const cur = currentTheme();
+        const next = THEME_ORDER[(THEME_ORDER.indexOf(cur) + 1) % THEME_ORDER.length];
         if (window.MiniArcadeSettings) MiniArcadeSettings.set("theme", next);
         else document.documentElement.dataset.theme = next;
         syncThemeBtn(themeBtn);

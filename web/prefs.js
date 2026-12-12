@@ -37,7 +37,7 @@ const MiniArcadePrefs = (() => {
   };
 
   const OPTIONS = {
-    theme: ["dark", "light"],
+    theme: ["dark", "light", "emerald", "crimson"],
     motion: ["full", "reduced"],
     snakeControl: ["buttons", "joystick"],
     guideAuto: ["first", "always", "off"]

@@ -4031,19 +4031,19 @@ html[data-motion="reduced"] *::after {
 
 /* UNO 牌面：纸纹 + 内描边，牌面字符仍由 CSS 文字绘制 */
 .uno-card.card-r {
-  background: url("img/card-face-r.jpg?v=20261212i") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
+  background: url("img/card-face-r.jpg?v=20261212j") center / cover no-repeat, linear-gradient(160deg, #f26d6d, #d13438);
 }
 .uno-card.card-y {
-  background: url("img/card-face-y.jpg?v=20261212i") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
+  background: url("img/card-face-y.jpg?v=20261212j") center / cover no-repeat, linear-gradient(160deg, #ffd452, #d9a400);
 }
 .uno-card.card-g {
-  background: url("img/card-face-g.jpg?v=20261212i") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
+  background: url("img/card-face-g.jpg?v=20261212j") center / cover no-repeat, linear-gradient(160deg, #45c98a, #1f8a5b);
 }
 .uno-card.card-b {
-  background: url("img/card-face-b.jpg?v=20261212i") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
+  background: url("img/card-face-b.jpg?v=20261212j") center / cover no-repeat, linear-gradient(160deg, #5b9bff, #2563eb);
 }
 .uno-card.card-w {
-  background: url("img/card-face-w.jpg?v=20261212i") center / cover no-repeat,
+  background: url("img/card-face-w.jpg?v=20261212j") center / cover no-repeat,
     conic-gradient(from 45deg, #e5484d 0 25%, #f5c518 0 50%, #30a46c 0 75%, #3b82f6 0 100%);
 }
 
@@ -4056,14 +4056,14 @@ html[data-motion="reduced"] *::after {
     radial-gradient(circle at 18% 12%, rgba(123, 63, 181, 0.1), transparent 34%),
     radial-gradient(circle at 82% 88%, rgba(31, 138, 91, 0.1), transparent 36%),
     linear-gradient(158deg, rgba(42, 33, 25, 0.72), rgba(23, 19, 16, 0.78) 55%, rgba(34, 25, 16, 0.72)),
-    url("img/board-brick.jpg?v=20261212i");
+    url("img/board-brick.jpg?v=20261212j");
   background-size: auto, auto, auto, auto, auto, auto, 256px 256px;
   background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
 }
 
 /* 中央地道门楼：贴图做底，原有 SVG 门楼叠在上面 */
 .ludo-board .cell.center {
-  background-image: url("img/ludo-gate.jpg?v=20261212i");
+  background-image: url("img/ludo-gate.jpg?v=20261212j");
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -4073,7 +4073,7 @@ html[data-motion="reduced"] *::after {
 body.home {
   background-image:
     radial-gradient(circle at 50% 0%, rgba(163, 113, 247, 0.12), transparent 55%),
-    url("img/home-bg.jpg?v=20261212i");
+    url("img/home-bg.jpg?v=20261212j");
   background-size: auto, cover;
   background-position: center top, center center;
   background-repeat: no-repeat, no-repeat;
@@ -4233,7 +4233,7 @@ body.home {
     linear-gradient(rgba(24, 13, 5, 0.34), rgba(24, 13, 5, 0.34)),
     radial-gradient(120% 120% at 18% 8%, rgba(255, 224, 170, 0.14), transparent 52%),
     radial-gradient(120% 120% at 82% 96%, rgba(0, 0, 0, 0.34), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261212i") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261212j") center / cover no-repeat,
     #8a5a2b;
   border: 1px solid rgba(255, 214, 150, 0.22);
   border-radius: 12px;
@@ -4300,7 +4300,7 @@ body.home {
   background:
     radial-gradient(ellipse at 50% 26%, rgba(52, 196, 120, 0.18), transparent 62%),
     radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.55) 88%),
-    url("img/uno-felt.jpg?v=20261212i") center / cover no-repeat,
+    url("img/uno-felt.jpg?v=20261212j") center / cover no-repeat,
     #0a1710;
   border-color: rgba(120, 220, 165, 0.14);
   box-shadow:
@@ -4358,7 +4358,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.2), rgba(30, 17, 6, 0.2)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.2), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261212i") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261212j") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -5160,7 +5160,7 @@ body.home {
     linear-gradient(rgba(30, 17, 6, 0.18), rgba(30, 17, 6, 0.18)),
     radial-gradient(120% 120% at 16% 6%, rgba(255, 232, 180, 0.22), transparent 52%),
     radial-gradient(120% 120% at 86% 96%, rgba(0, 0, 0, 0.3), transparent 58%),
-    url("img/gomoku-wood.jpg?v=20261212i") center / cover no-repeat,
+    url("img/gomoku-wood.jpg?v=20261212j") center / cover no-repeat,
     #b98a4a;
   border: 1px solid rgba(255, 214, 150, 0.24);
   border-radius: 12px;
@@ -8165,4 +8165,738 @@ body {
   border: 1px solid var(--accent);
   color: var(--ink-1);
   box-shadow: var(--shadow-md);
+}
+
+
+/* ===== 2026-12 M5 第五人格庄园美学体系 + 四套多彩主题 + 布局/对比度彻底修复 ===== */
+
+/* ----- 1. 四套《第五人格》风庄园配色体系（丰富多彩、古雅克制、零廉价 AI 霓虹） ----- */
+:root {
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "PMingLiU", Georgia, serif;
+  /* 烛夜庄园（默认暗色）：深胡桃木 + 古铜鎏金 + 猩红火漆 + 幽雾松青 */
+  --bg: #14110e;
+  --surface-1: #1d1814;
+  --surface-2: #26201a;
+  --surface-3: #312922;
+  --nav-bg: rgba(20, 17, 14, 0.90);
+  --border: rgba(214, 178, 124, 0.16);
+  --border-strong: rgba(214, 178, 124, 0.30);
+  --ink-1: #f4ecdc;
+  --ink-2: #b9ad99;
+  --ink-3: #857a69;
+  --accent: #c9513f;
+  --accent-hover: #dc614e;
+  --accent-ink: #fff8ef;
+  --accent-soft: rgba(201, 81, 63, 0.16);
+  --brass: #d4a355;
+  --brass-soft: rgba(212, 163, 85, 0.16);
+  --wax: #b83a35;
+  --wax-soft: rgba(184, 58, 53, 0.18);
+  --pine: #3e8f83;
+  --pine-soft: rgba(62, 143, 131, 0.17);
+  --indigo: #6382b8;
+  --violet: #9e73c9;
+  --live: #3ea87b;
+  --live-soft: rgba(62, 168, 123, 0.16);
+  --danger: #d44d46;
+  --danger-soft: rgba(212, 77, 70, 0.16);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.44);
+  --manor-glow: radial-gradient(ellipse 80% 45% at 50% 0%, rgba(212, 163, 85, 0.08), transparent 72%);
+  --manor-pattern: url("data:image/svg+xml,%3Csvg width='36' height='36' viewBox='0 0 36 36' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M18 0L36 18L18 36L0 18Z' fill='none' stroke='%23d4a355' stroke-opacity='0.045' stroke-width='0.8'/%3E%3C/svg%3E");
+}
+
+/* 手记羊皮纸（浅色）：温润泛黄侦探纸卷 + 深胡桃墨水 + 火漆猩红 + 古铜金 */
+html[data-theme="light"] {
+  --bg: #ede5d4;
+  --surface-1: #faf5e9;
+  --surface-2: #f0e8d7;
+  --surface-3: #e4d9c3;
+  --nav-bg: rgba(237, 229, 212, 0.92);
+  --border: rgba(88, 66, 40, 0.16);
+  --border-strong: rgba(88, 66, 40, 0.30);
+  --ink-1: #231b14;
+  --ink-2: #5a4b3c;
+  --ink-3: #867664;
+  --accent: #a8382d;
+  --accent-hover: #912c22;
+  --accent-ink: #fffaf2;
+  --accent-soft: rgba(168, 56, 45, 0.11);
+  --brass: #9e6d24;
+  --brass-soft: rgba(158, 109, 36, 0.13);
+  --wax: #a8332e;
+  --wax-soft: rgba(168, 51, 46, 0.12);
+  --pine: #246e62;
+  --pine-soft: rgba(36, 110, 98, 0.12);
+  --indigo: #2e5984;
+  --violet: #6c4691;
+  --live: #1f8258;
+  --live-soft: rgba(31, 130, 88, 0.12);
+  --danger: #b5342d;
+  --danger-soft: rgba(181, 52, 45, 0.11);
+  --shadow-sm: 0 2px 5px rgba(56, 40, 20, 0.07);
+  --shadow-md: 0 12px 28px rgba(56, 40, 20, 0.13);
+  --manor-glow: radial-gradient(ellipse 85% 45% at 50% 0%, rgba(168, 121, 56, 0.11), transparent 72%);
+  --manor-pattern: url("data:image/svg+xml,%3Csvg width='36' height='36' viewBox='0 0 36 36' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M18 0L36 18L18 36L0 18Z' fill='none' stroke='%23785a32' stroke-opacity='0.06' stroke-width='0.8'/%3E%3C/svg%3E");
+}
+
+/* 湖景雾林（松青暗色）：孔雀松青 + 鎏金黄铜 + 翠雾碧玉 + 朱砂火漆 */
+html[data-theme="emerald"] {
+  --bg: #0d1616;
+  --surface-1: #132121;
+  --surface-2: #1a2c2b;
+  --surface-3: #223837;
+  --nav-bg: rgba(13, 22, 22, 0.90);
+  --border: rgba(124, 198, 184, 0.16);
+  --border-strong: rgba(214, 174, 98, 0.32);
+  --ink-1: #ebf4f0;
+  --ink-2: #a5beb9;
+  --ink-3: #6e8c86;
+  --accent: #d4a04c;
+  --accent-hover: #e3b261;
+  --accent-ink: #16120c;
+  --accent-soft: rgba(212, 160, 76, 0.16);
+  --brass: #d9ac5e;
+  --brass-soft: rgba(217, 172, 94, 0.16);
+  --wax: #c75046;
+  --wax-soft: rgba(199, 80, 70, 0.18);
+  --pine: #4ab09c;
+  --pine-soft: rgba(74, 176, 156, 0.18);
+  --indigo: #6392c7;
+  --violet: #a782d4;
+  --live: #49c095;
+  --live-soft: rgba(73, 192, 149, 0.16);
+  --manor-glow: radial-gradient(ellipse 80% 45% at 50% 0%, rgba(74, 176, 156, 0.11), transparent 72%);
+  --manor-pattern: url("data:image/svg+xml,%3Csvg width='36' height='36' viewBox='0 0 36 36' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M18 0L36 18L18 36L0 18Z' fill='none' stroke='%235dbca9' stroke-opacity='0.055' stroke-width='0.8'/%3E%3C/svg%3E");
+}
+
+/* 红教堂丝绒（绯红暗色）：暗酒红天鹅绒 + 象牙金 + 绯红印泥 + 午夜蓝 */
+html[data-theme="crimson"] {
+  --bg: #170f13;
+  --surface-1: #23161b;
+  --surface-2: #2e1e24;
+  --surface-3: #3b272f;
+  --nav-bg: rgba(23, 15, 19, 0.90);
+  --border: rgba(226, 182, 114, 0.17);
+  --border-strong: rgba(226, 182, 114, 0.34);
+  --ink-1: #f7eee8;
+  --ink-2: #c4afb4;
+  --ink-3: #8f777f;
+  --accent: #d44d52;
+  --accent-hover: #e36065;
+  --accent-ink: #fff7f7;
+  --accent-soft: rgba(212, 77, 82, 0.18);
+  --brass: #e0b469;
+  --brass-soft: rgba(224, 180, 105, 0.17);
+  --wax: #d44d52;
+  --wax-soft: rgba(212, 77, 82, 0.20);
+  --pine: #549c96;
+  --pine-soft: rgba(84, 156, 150, 0.18);
+  --indigo: #6e92c9;
+  --violet: #b785db;
+  --live: #49ba8b;
+  --live-soft: rgba(73, 186, 139, 0.16);
+  --manor-glow: radial-gradient(ellipse 80% 45% at 50% 0%, rgba(212, 77, 82, 0.12), transparent 72%);
+  --manor-pattern: url("data:image/svg+xml,%3Csvg width='36' height='36' viewBox='0 0 36 36' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M18 0L36 18L18 36L0 18Z' fill='none' stroke='%23e0b469' stroke-opacity='0.05' stroke-width='0.8'/%3E%3C/svg%3E");
+}
+
+/* ----- 2. 彻底根治全站页面错位与浅色对比度 Bug ----- */
+body {
+  display: block !important;
+  min-height: 100vh;
+  background-color: var(--bg) !important;
+  background-image: var(--manor-glow), var(--manor-pattern) !important;
+  background-attachment: fixed;
+  color: var(--ink-1);
+}
+body > .top-nav {
+  position: sticky;
+  top: 0;
+  z-index: 70;
+  width: 100%;
+  margin: 0 !important;
+  padding: 10px max(20px, calc((100vw - 1140px) / 2 + 20px)) !important;
+  border-radius: 0 !important;
+  border: none !important;
+  border-bottom: 1px solid var(--border) !important;
+  background: var(--nav-bg) !important;
+}
+.app {
+  margin-left: auto;
+  margin-right: auto;
+}
+.daily-app,
+.cn-app,
+.hk-app,
+.profile-app {
+  text-align: left !important;
+  padding: 26px 20px 72px;
+}
+
+/* 修复浅色模式「最近对局」文字近乎隐形的对比度缺陷 + 复古火漆胜负印章 */
+.recent-row {
+  background: var(--surface-2) !important;
+  border: 1px solid var(--border) !important;
+}
+.recent-opp {
+  color: var(--ink-1) !important;
+  font-weight: 600 !important;
+}
+.recent-sub {
+  color: var(--ink-2) !important;
+}
+.recent-result {
+  border-radius: 50% !important;
+  font-family: var(--font-serif);
+  font-weight: 800;
+}
+.recent-result.win {
+  background: var(--wax-soft) !important;
+  color: var(--wax) !important;
+  border: 1.5px solid var(--wax) !important;
+}
+.recent-result.lose {
+  background: var(--surface-3) !important;
+  color: var(--ink-2) !important;
+  border: 1px solid var(--border-strong) !important;
+}
+.recent-result.draw {
+  background: var(--brass-soft) !important;
+  color: var(--brass) !important;
+  border: 1px solid var(--brass) !important;
+}
+
+/* ----- 3. 庄园衬线排版 + 维多利亚黄铜书角装饰 ----- */
+h1, .home-title, .section-title, .season-title, .daily-puzzle-title,
+.pf-section .section-head h2, .ach-name, .fortune-title-row b {
+  font-family: var(--font-serif);
+  letter-spacing: 0.01em;
+}
+.nav-brand-text {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  letter-spacing: 0.02em;
+}
+
+.manor-ornate {
+  position: relative;
+}
+.manor-ornate::before,
+.manor-ornate::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  border-color: var(--brass);
+  opacity: 0.55;
+}
+.manor-ornate::before {
+  top: 7px;
+  left: 7px;
+  border-top: 1.5px solid var(--brass);
+  border-left: 1.5px solid var(--brass);
+}
+.manor-ornate::after {
+  bottom: 7px;
+  right: 7px;
+  border-bottom: 1.5px solid var(--brass);
+  border-right: 1.5px solid var(--brass);
+}
+
+/* 首页游戏库：按三大品类赋予精致的庄园阵营色条，告别单调灰白 */
+.game-card {
+  border-top: 2.5px solid var(--brass) !important;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.game-card[data-cat="board"] { border-top-color: var(--brass) !important; }
+.game-card[data-cat="party"] { border-top-color: var(--wax) !important; }
+.game-card[data-cat="arcade"] { border-top-color: var(--pine) !important; }
+.game-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+.game-card[data-cat="board"] .game-meta { color: var(--brass); }
+.game-card[data-cat="party"] .game-meta { color: var(--wax); }
+.game-card[data-cat="arcade"] .game-meta { color: var(--pine); }
+
+.season-section {
+  border-left: 3px solid var(--brass) !important;
+}
+
+/* ----- 4. 首页创意亮点：今日庄园线索签 ----- */
+.manor-fortune {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  padding: 16px 22px;
+  margin-bottom: 30px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(100deg, var(--surface-1) 0%, var(--surface-2) 100%);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.manor-fortune.is-flipped {
+  animation: fortuneFlip 0.32s ease;
+}
+@keyframes fortuneFlip {
+  0% { opacity: 0.45; transform: translateY(3px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.fortune-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.fortune-seal {
+  width: 50px;
+  height: 50px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--wax);
+  color: #fff6e8;
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 800;
+  border: 2px solid var(--brass);
+  box-shadow: inset 0 0 0 2px rgba(255, 246, 232, 0.22), 0 3px 10px rgba(0, 0, 0, 0.22);
+}
+.fortune-copy { min-width: 0; }
+.fortune-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.fortune-title-row b {
+  font-size: 15.5px;
+  color: var(--ink-1);
+}
+.fortune-luck {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brass);
+  background: var(--brass-soft);
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+.fortune-text {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.55;
+}
+.fortune-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ----- 5. 个人主页：庄园阅历、荣誉陈列架、六维雷达图 ----- */
+.pf-title-row {
+  margin-top: 5px;
+}
+.pf-rank-seal {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--brass);
+  background: var(--brass-soft);
+  border: 1px solid rgba(212, 163, 85, 0.35);
+}
+.pf-exp-wrap {
+  margin-top: 14px;
+}
+.pf-exp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  margin-bottom: 5px;
+}
+.pf-exp-head b {
+  color: var(--brass);
+  font-variant-numeric: tabular-nums;
+}
+.pf-exp-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.pf-exp-fill {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, var(--brass), var(--wax));
+  transition: width 0.35s ease;
+}
+
+/* 火漆荣誉陈列架 */
+.pf-showcase-card {
+  padding: 18px 20px;
+}
+.pf-showcase-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.pf-showcase-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 5px;
+  padding: 10px 6px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  min-height: 98px;
+}
+.pf-showcase-slot.is-empty {
+  border-style: dashed;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.pf-showcase-empty-seal {
+  font-size: 20px;
+  opacity: 0.35;
+  color: var(--brass);
+}
+.pf-showcase-svg {
+  width: 40px;
+  height: 40px;
+}
+.pf-showcase-svg svg { width: 100%; height: 100%; display: block; }
+.pf-showcase-slot b {
+  font-size: 11.5px;
+  color: var(--ink-1);
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pf-showcase-slot span {
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+.pf-showcase-slot.tier-legendary { border-color: rgba(224, 178, 92, 0.65); }
+.pf-showcase-slot.tier-epic { border-color: rgba(168, 116, 212, 0.55); }
+.pf-showcase-slot.tier-rare { border-color: rgba(88, 137, 201, 0.55); }
+
+/* 六维能力雷达图 */
+.pf-style-tag {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--wax);
+  background: var(--wax-soft);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+.pf-radar-layout {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+.pf-radar-mount {
+  display: flex;
+  justify-content: center;
+  color: var(--ink-1);
+}
+.pf-radar-svg {
+  width: 224px;
+  max-width: 100%;
+  height: auto;
+}
+.pf-style-desc {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+.pf-radar-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.pf-radar-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.pf-radar-metric span { font-size: 11px; color: var(--ink-3); }
+.pf-radar-metric b { font-size: 15px; font-weight: 800; color: var(--ink-1); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 680px) {
+  .pf-radar-layout { grid-template-columns: 1fr; }
+  .pf-radar-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ----- 6. 160 项庄园成就典藏室（五品阶彩色金属与火漆陈列盒） ----- */
+.ach-vault-hero {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.85fr) minmax(0, 1.45fr);
+  gap: 18px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  align-items: center;
+}
+.ach-vault-kicker {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--brass);
+  letter-spacing: 0.04em;
+}
+.ach-vault-nums {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+.ach-vault-nums b {
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 800;
+  color: var(--ink-1);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ach-vault-nums span {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.ach-vault-nums i { font-style: normal; font-variant-numeric: tabular-nums; }
+
+.ach-tier-matrix {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.ach-tier-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--ink-1);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, transform 0.12s ease;
+}
+.ach-tier-cell:hover { transform: translateY(-1px); border-color: var(--border-strong); }
+.ach-tier-cell.is-active { box-shadow: 0 0 0 2px var(--brass); }
+.ach-tier-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+}
+.ach-tier-top span { font-weight: 700; }
+.ach-tier-top b { font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ach-tier-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.ach-tier-fill { height: 100%; border-radius: 999px; }
+
+.ach-tier-cell.tier-common .ach-tier-top span { color: var(--ink-2); }
+.ach-tier-cell.tier-common .ach-tier-fill { background: #8f877b; }
+.ach-tier-cell.tier-uncommon .ach-tier-top span { color: var(--pine); }
+.ach-tier-cell.tier-uncommon .ach-tier-fill { background: var(--pine); }
+.ach-tier-cell.tier-rare .ach-tier-top span { color: var(--indigo); }
+.ach-tier-cell.tier-rare .ach-tier-fill { background: var(--indigo); }
+.ach-tier-cell.tier-epic .ach-tier-top span { color: var(--violet); }
+.ach-tier-cell.tier-epic .ach-tier-fill { background: var(--violet); }
+.ach-tier-cell.tier-legendary .ach-tier-top span { color: var(--brass); }
+.ach-tier-cell.tier-legendary .ach-tier-fill { background: linear-gradient(90deg, var(--brass), var(--wax)); }
+
+.ach-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.ach-cat-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.ach-cat-tabs::-webkit-scrollbar { display: none; }
+.ach-cat-tab {
+  flex: none;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ach-cat-tab.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+.ach-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ach-search {
+  flex: 1 1 200px;
+  max-width: 300px;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+/* 成就典藏陈列盒网格 */
+.profile-app .ach-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+.profile-app .ach-card {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-start !important;
+  text-align: left !important;
+  gap: 12px !important;
+  padding: 13px 14px !important;
+  border-radius: 12px !important;
+  background: var(--surface-2) !important;
+  border: 1px solid var(--border) !important;
+  border-left-width: 3.5px !important;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.profile-app .ach-card.is-unlocked:hover {
+  transform: translateY(-1px);
+}
+.profile-app .ach-card.is-locked {
+  opacity: 0.72;
+}
+.profile-app .ach-card.is-locked .ach-badge {
+  filter: grayscale(0.75) opacity(0.68);
+}
+.profile-app .ach-card.tier-common { border-left-color: #8f877b !important; }
+.profile-app .ach-card.tier-uncommon { border-left-color: var(--pine) !important; }
+.profile-app .ach-card.tier-rare { border-left-color: var(--indigo) !important; }
+.profile-app .ach-card.tier-epic { border-left-color: var(--violet) !important; }
+.profile-app .ach-card.tier-legendary { border-left-color: var(--brass) !important; }
+
+.profile-app .ach-badge {
+  width: 48px !important;
+  height: 48px !important;
+  flex: none;
+  margin: 0 !important;
+}
+.ach-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ach-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.profile-app .ach-name {
+  font-size: 14.5px !important;
+  font-weight: 700;
+  color: var(--ink-1) !important;
+}
+.ach-tier-pill {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.ach-tier-pill.tier-common { background: rgba(143, 135, 123, 0.18); color: var(--ink-2); }
+.ach-tier-pill.tier-uncommon { background: var(--pine-soft); color: var(--pine); }
+.ach-tier-pill.tier-rare { background: rgba(99, 130, 184, 0.18); color: var(--indigo); }
+.ach-tier-pill.tier-epic { background: rgba(158, 115, 201, 0.20); color: var(--violet); }
+.ach-tier-pill.tier-legendary { background: var(--brass-soft); color: var(--brass); }
+
+.profile-app .ach-desc {
+  margin: 0 !important;
+  font-size: 12.5px !important;
+  line-height: 1.5;
+  color: var(--ink-2) !important;
+}
+.ach-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+.profile-app .ach-meta {
+  font-size: 11px !important;
+  color: var(--ink-3) !important;
+}
+.ach-card-acts {
+  display: inline-flex;
+  gap: 5px;
+}
+.ach-mini-btn {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ach-mini-btn:hover { color: var(--ink-1); border-color: var(--brass); }
+.ach-mini-btn.is-on {
+  background: var(--brass-soft);
+  color: var(--brass);
+  border-color: var(--brass);
+}
+
+@media (max-width: 900px) {
+  .ach-vault-hero { grid-template-columns: 1fr; }
+  .ach-tier-matrix { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .profile-app .ach-grid { grid-template-columns: 1fr !important; }
+  .ach-tier-matrix { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
