@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#121110">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261212g" type="image/svg+xml">
+  <link rel="icon" href="img/icon.svg?v=20261212i" type="image/svg+xml">
   <title>MiniArcade — 实时棋牌与经典街机大厅</title>
-  <link rel="stylesheet" href="style.css?v=20261212g">
-  <script src="a11y.js?v=20261212g"></script>
-  <script src="prefs.js?v=20261212g"></script>
-  <script src="settings.js?v=20261212g"></script>
+  <link rel="stylesheet" href="style.css?v=20261212i">
+  <script src="a11y.js?v=20261212i"></script>
+  <script src="prefs.js?v=20261212i"></script>
+  <script src="settings.js?v=20261212i"></script>
 </head>
 <body class="home">
   <nav class="top-nav" data-nav="home" data-guide="site"></nav>
@@ -31,121 +31,52 @@
 
     <div id="guideBannerMount"></div>
 
-    <!-- 首屏双栏：左「本周赛事 + 异步挑战书」，右「实时公开房间」 -->
-    <div class="home-stage">
-      <div class="stage-primary">
-        <!-- 本周赛事（T2 周赛制） -->
-        <section id="seasonSection" class="season-section hidden">
-          <div class="section-head">
-            <div class="section-head-title">
-              <span class="badge-live-dot" aria-hidden="true"></span>
-              <h2 class="section-title">本周赛事</h2>
-            </div>
-            <span id="seasonCountdown" class="season-countdown">—</span>
+    <!-- 第 1 层：极速行动带（快速开打 + 每日一题 + 异步挑战书） -->
+    <section class="home-ribbon" aria-label="快捷入口">
+      <div class="quick-match-bar ribbon-match" id="quickMatchBar">
+        <div class="qm-row">
+          <span class="ribbon-kicker">快速匹配</span>
+          <select id="qmGame" class="qm-select" aria-label="选择快速匹配的游戏">
+            <option value="snake">12 人贪吃蛇</option>
+            <option value="tetris">俄罗斯方块</option>
+            <option value="hockey">霓虹桌面冰球</option>
+            <option value="codenames">行动代号</option>
+            <option value="gomoku">五子棋</option>
+            <option value="chess">中国象棋</option>
+            <option value="go">围棋</option>
+            <option value="uno">UNO</option>
+            <option value="doudizhu">斗地主</option>
+            <option value="ludo">老北京飞行棋</option>
+            <option value="drawguess">你画我猜</option>
+          </select>
+          <button type="button" id="qmStartBtn" class="btn btn-small qm-btn">快速开打</button>
+        </div>
+        <div id="qmStatus" class="qm-status hidden">
+          <span id="qmText" class="qm-text">正在匹配…</span>
+          <div class="qm-actions">
+            <button type="button" id="qmFallbackBtn" class="btn btn-small hidden">直接开房（可补电脑）</button>
+            <button type="button" id="qmCancelBtn" class="btn btn-ghost btn-small">取消</button>
           </div>
-          <div class="season-card">
-            <div class="season-main">
-              <p id="seasonTitle" class="season-title">加载中…</p>
-              <p id="seasonDesc" class="season-desc"></p>
-              <p id="seasonRule" class="season-rule"></p>
-              <p id="seasonMe" class="season-me"></p>
-            </div>
-            <div class="season-actions">
-              <a id="seasonGo" class="btn btn-small season-go" href="#">去参赛</a>
-              <button id="seasonToggle" class="btn btn-ghost btn-small" type="button"
-                      aria-expanded="false" aria-controls="seasonBoard">查看周榜</button>
-            </div>
-          </div>
-          <div id="seasonBoard" class="season-board hidden">
-            <div class="season-board-head">
-              <label for="seasonWeek" class="season-week-label">往期周榜</label>
-              <select id="seasonWeek" class="season-week"></select>
-              <button id="seasonBack" class="btn btn-ghost btn-small hidden" type="button">回到本周</button>
-            </div>
-            <ol id="seasonList" class="season-list"></ol>
-            <p id="seasonBoardHint" class="season-hint"></p>
-          </div>
-          <p class="season-note">独立周榜，每周一 00:00（北京时间）换周清零，往期保留可查。</p>
-        </section>
-
-        <!-- 每日一题 & 任务（M3.1） -->
-        <section class="challenge-entry daily-home-entry" id="dailyHomeEntry">
-          <div class="challenge-entry-info">
-            <div class="section-head">
-              <h2 class="section-title">每日一题与任务</h2>
-              <span id="homeDailyBadge" class="section-hint">今日残局 · 象棋 / 围棋 / 方块</span>
-            </div>
-            <p id="homeDailyDesc" class="challenge-entry-desc">攻克今日精选残局、完成 3 项日常任务，累计连续全勤天数。</p>
-          </div>
-          <a class="btn btn-small challenge-entry-go" href="daily.html">去解题</a>
-        </section>
-
-        <!-- 挑战书（T5 异步对弈） -->
-        <section class="challenge-entry">
-          <div class="challenge-entry-info">
-            <div class="section-head">
-              <h2 class="section-title">异步挑战书</h2>
-              <span class="section-hint">五子棋 / 中国象棋 · 每步 72 小时</span>
-            </div>
-            <p class="challenge-entry-desc">对方不在线也能随时走一步，超时自动判负。</p>
-          </div>
-          <a class="btn btn-ghost btn-small challenge-entry-go" href="challenge.html">打开挑战书</a>
-        </section>
+        </div>
       </div>
 
-      <!-- 公开房间 + 一键快速匹配前置到首屏 -->
-      <section id="rooms" class="rooms-section">
-        <div class="quick-match-bar" id="quickMatchBar">
-          <div class="qm-row">
-            <select id="qmGame" class="qm-select" aria-label="选择快速匹配的游戏">
-              <option value="snake">12 人贪吃蛇</option>
-              <option value="tetris">俄罗斯方块</option>
-              <option value="gomoku">五子棋</option>
-              <option value="chess">中国象棋</option>
-              <option value="go">围棋</option>
-              <option value="uno">UNO</option>
-              <option value="doudizhu">斗地主</option>
-              <option value="ludo">老北京飞行棋</option>
-              <option value="drawguess">你画我猜</option>
-              <option value="codenames">行动代号</option>
-              <option value="hockey">霓虹桌面冰球</option>
-            </select>
-            <button type="button" id="qmStartBtn" class="btn btn-small qm-btn">快速开打</button>
+      <div class="ribbon-links">
+        <a class="ribbon-link daily-home-entry" id="dailyHomeEntry" href="daily.html">
+          <div class="ribbon-link-top">
+            <b>每日一题</b>
+            <span id="homeDailyBadge" class="ribbon-tag">今日残局</span>
           </div>
-          <div id="qmStatus" class="qm-status hidden">
-            <span id="qmText" class="qm-text">正在匹配…</span>
-            <div class="qm-actions">
-              <button type="button" id="qmFallbackBtn" class="btn btn-small hidden">直接开房（可补电脑）</button>
-              <button type="button" id="qmCancelBtn" class="btn btn-ghost btn-small">取消</button>
-            </div>
+          <span id="homeDailyDesc" class="ribbon-link-sub">象棋 / 围棋 / 方块残局挑战</span>
+        </a>
+        <a class="ribbon-link" href="challenge.html">
+          <div class="ribbon-link-top">
+            <b>异步挑战书</b>
+            <span class="ribbon-tag">72h / 步</span>
           </div>
-        </div>
-        <div class="section-head">
-          <div class="section-head-title">
-            <span class="badge-live-dot" aria-hidden="true"></span>
-            <h2 class="section-title">实时公开房</h2>
-          </div>
-          <span id="roomsHint" class="section-hint"></span>
-        </div>
-        <div id="roomList" class="room-list">
-          <p class="rooms-empty">加载中…</p>
-        </div>
-        <!-- 好友与邀请面板（M3.3，仅正式登录用户可见） -->
-        <div id="friendsPanel" class="friends-panel hidden">
-          <div class="section-head">
-            <h3 class="friends-title">好友动态</h3>
-            <span id="friendsHint" class="section-hint"></span>
-          </div>
-          <div id="friendRequests" class="friend-requests"></div>
-          <div id="friendsList" class="friends-list"></div>
-          <div class="friend-add-row">
-            <input id="friendAddUid" class="friend-uid-input" type="text" maxlength="16" placeholder="输入好友 UID 添加">
-            <button id="friendAddBtn" type="button" class="btn btn-ghost btn-small">加好友</button>
-          </div>
-          <p id="friendAddMsg" class="section-hint"></p>
-        </div>
-      </section>
-    </div>
+          <span class="ribbon-link-sub">五子棋与象棋离线慢棋对弈</span>
+        </a>
+      </div>
+    </section>
 
     <!-- 游戏库：9 款统一入口 + 分类筛选 + 实机微缩封面 -->
     <section id="games" class="games-section">
@@ -570,6 +501,72 @@
       </div>
     </section>
 
+    <!-- 第 3 层：赛事与实时大厅（本周赛事 | 实时公开房） -->
+    <div class="home-stage home-live-hub">
+      <div class="stage-primary">
+        <!-- 本周赛事（T2 周赛制） -->
+        <section id="seasonSection" class="season-section hidden">
+          <div class="section-head">
+            <div class="section-head-title">
+              <span class="badge-live-dot" aria-hidden="true"></span>
+              <h2 class="section-title">本周赛事</h2>
+            </div>
+            <span id="seasonCountdown" class="season-countdown">—</span>
+          </div>
+          <div class="season-card">
+            <div class="season-main">
+              <p id="seasonTitle" class="season-title">加载中…</p>
+              <p id="seasonDesc" class="season-desc"></p>
+              <p id="seasonRule" class="season-rule"></p>
+              <p id="seasonMe" class="season-me"></p>
+            </div>
+            <div class="season-actions">
+              <a id="seasonGo" class="btn btn-small season-go" href="#">去参赛</a>
+              <button id="seasonToggle" class="btn btn-ghost btn-small" type="button"
+                      aria-expanded="false" aria-controls="seasonBoard">查看周榜</button>
+            </div>
+          </div>
+          <div id="seasonBoard" class="season-board hidden">
+            <div class="season-board-head">
+              <label for="seasonWeek" class="season-week-label">往期周榜</label>
+              <select id="seasonWeek" class="season-week"></select>
+              <button id="seasonBack" class="btn btn-ghost btn-small hidden" type="button">回到本周</button>
+            </div>
+            <ol id="seasonList" class="season-list"></ol>
+            <p id="seasonBoardHint" class="season-hint"></p>
+          </div>
+          <p class="season-note">独立周榜，每周一 00:00（北京时间）换周清零，往期保留可查。</p>
+        </section>
+
+        <!-- 好友动态摘要（仅正式登录用户显示；完整管理在个人主页#friends） -->
+        <section id="friendsPanel" class="friends-panel home-friends-card hidden">
+          <div class="section-head">
+            <h2 class="section-title">好友动态</h2>
+            <div class="friends-head-right">
+              <span id="friendsHint" class="section-hint"></span>
+              <a class="link-btn" href="profile.html#friends">管理好友 →</a>
+            </div>
+          </div>
+          <div id="friendRequests" class="friend-requests"></div>
+          <div id="friendsList" class="friends-list"></div>
+        </section>
+      </div>
+
+      <!-- 右栏：纯粹的实时公开房列表 -->
+      <section id="rooms" class="rooms-section">
+        <div class="section-head">
+          <div class="section-head-title">
+            <span class="badge-live-dot" aria-hidden="true"></span>
+            <h2 class="section-title">实时公开房</h2>
+          </div>
+          <span id="roomsHint" class="section-hint"></span>
+        </div>
+        <div id="roomList" class="room-list">
+          <p class="rooms-empty">加载中…</p>
+        </div>
+      </section>
+    </div>
+
     <!-- 排行榜 -->
     <section id="leaderboardSection" class="leaderboard-section">
       <div class="lb-head">
@@ -599,6 +596,7 @@
     <footer class="home-footer">
       <span>MiniArcade</span>
       <div class="home-footer-links">
+        <a href="daily.html">每日一题</a>
         <a href="challenge.html">挑战书</a>
         <a href="profile.html">个人主页</a>
       </div>
@@ -625,13 +623,13 @@
     </a>
   </nav>
 
-  <script src="guide-data.js?v=20261212g"></script>
-  <script src="guide.js?v=20261212g"></script>
-  <script src="nav.js?v=20261212g"></script>
-  <script src="sound-synth.js?v=20261212g"></script>
-  <script src="sound-files.js?v=20261212g"></script>
-  <script src="sound.js?v=20261212g"></script>
-  <script src="seasons.js?v=20261212g"></script>
-  <script src="home.js?v=20261212g"></script>
+  <script src="guide-data.js?v=20261212i"></script>
+  <script src="guide.js?v=20261212i"></script>
+  <script src="nav.js?v=20261212i"></script>
+  <script src="sound-synth.js?v=20261212i"></script>
+  <script src="sound-files.js?v=20261212i"></script>
+  <script src="sound.js?v=20261212i"></script>
+  <script src="seasons.js?v=20261212i"></script>
+  <script src="home.js?v=20261212i"></script>
 </body>
 </html>

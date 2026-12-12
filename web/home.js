@@ -596,8 +596,8 @@ async function loadHomeDaily() {
     const d = await res.json();
     const done = (d.quests || []).filter((q) => q.progress >= q.target).length;
     const pTitle = d.puzzle ? d.puzzle.title : "今日残局";
-    badge.textContent = d.streak > 0 ? `连续全勤 ${d.streak} 天 · 任务 ${done}/3` : `今日任务 ${done}/3`;
-    desc.textContent = `今日残局：《${pTitle}》${d.solvedToday ? "（今日已通关）" : " · 等你来破"}`;
+    badge.textContent = d.streak > 0 ? `全勤 ${d.streak} 天 · ${done}/3` : `任务 ${done}/3`;
+    desc.textContent = `《${pTitle}》${d.solvedToday ? " · 已通关" : " · 去破局"}`;
   } catch (e) { /* 忽略 */ }
 }
 
@@ -616,10 +616,14 @@ async function loadHomeFriends() {
     if (!res.ok) return;
     const d = await res.json();
     if (d.isGuest) return;
-    panel.classList.remove("hidden");
     const friends = d.friends || [];
     const incoming = d.incoming || [];
-    if (hint) hint.textContent = friends.length ? `${friends.length} 位好友` : "通过 UID 添加好友";
+    if (!friends.length && !incoming.length) {
+      panel.classList.add("hidden");
+      return;
+    }
+    panel.classList.remove("hidden");
+    if (hint) hint.textContent = `${friends.length} 位好友`;
 
     reqBox.textContent = "";
     for (const r of incoming) {

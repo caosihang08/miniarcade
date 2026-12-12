@@ -5,159 +5,204 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#121110">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261212g" type="image/svg+xml">
+  <link rel="icon" href="img/icon.svg?v=20261212i" type="image/svg+xml">
   <title>MiniArcade — 个人主页</title>
-  <link rel="stylesheet" href="style.css?v=20261212g">
-  <script src="a11y.js?v=20261212g"></script>
-  <script src="prefs.js?v=20261212g"></script>
-  <script src="settings.js?v=20261212g"></script>
+  <link rel="stylesheet" href="style.css?v=20261212i">
+  <script src="a11y.js?v=20261212i"></script>
+  <script src="prefs.js?v=20261212i"></script>
+  <script src="settings.js?v=20261212i"></script>
 </head>
 <body>
+  <nav class="top-nav" data-nav="profile" data-guide="site" data-back="auto" data-back-label="返回上一页"></nav>
+
   <div class="app profile-app">
-    <nav class="top-nav" data-nav="profile" data-guide="site" data-back="auto" data-back-label="返回上一页"></nav>
-
-    <div class="profile-card">
-      <!-- 封面 -->
-      <div class="profile-cover">
-        <div class="cover-grid"></div>
-        <span class="cover-label">MINIARCADE / PROFILE</span>
-      </div>
-
-      <!-- 头像与身份 -->
-      <div class="profile-head">
-        <div class="profile-avatar" id="avatar">
-          <span id="avatarLetter">玩</span>
-        </div>
-        <div class="profile-identity">
-          <div class="name-row">
-            <h1 id="displayName">加载中…</h1>
-            <button id="editBtn" class="icon-btn" title="编辑资料">✎</button>
+    <div class="profile-shell">
+      <!-- 左栏：玩家身份与账号管理（不混入长列表） -->
+      <aside class="profile-sidebar">
+        <section class="pf-card pf-id-card">
+          <div class="pf-identity-top">
+            <div class="profile-avatar" id="avatar">
+              <span id="avatarLetter">玩</span>
+            </div>
+            <div class="pf-identity-meta">
+              <div class="name-row">
+                <h1 id="displayName">加载中…</h1>
+                <button id="editBtn" class="pf-edit-btn" type="button" title="编辑资料" aria-label="编辑资料">编辑</button>
+              </div>
+              <div class="uid-row">
+                <span class="uid-badge">UID <b id="uidValue">—</b></span>
+                <button id="copyUidBtn" class="link-btn" type="button">复制</button>
+              </div>
+            </div>
           </div>
-          <div class="uid-row">
-            <span class="uid-badge">UID <b id="uidValue">—</b></span>
-            <button id="copyUidBtn" class="link-btn">复制</button>
+
+          <div class="pf-status-actions">
+            <a id="liveBadge" class="live-badge hidden" href="multiplayer.html">● 正在对局 · 进入观战</a>
             <button id="friendActionBtn" class="btn btn-small hidden" type="button">加为好友</button>
-            <a id="liveBadge" class="live-badge hidden" href="multiplayer.html">● 正在对局 · 观战</a>
           </div>
+
           <p class="motto" id="motto">这个人很神秘，还没有写下宣言</p>
-        </div>
-      </div>
 
-      <!-- 战绩统计 -->
-      <div class="stats-grid stats-grid-5">
-        <div class="stat-card stat-card-rating">
-          <span class="stat-num stat-rating" id="rating">1000</span>
-          <span class="stat-cap">积分</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-num stat-win" id="wins">0</span>
-          <span class="stat-cap">胜场</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-num stat-loss" id="losses">0</span>
-          <span class="stat-cap">负场</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-num" id="draws">0</span>
-          <span class="stat-cap">平局</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-num stat-rate" id="winRate">—</span>
-          <span class="stat-cap">胜率</span>
-        </div>
-      </div>
-
-      <!-- 分游戏战绩 -->
-      <div class="pergame" id="perGame"></div>
-
-      <!-- 胜率进度条 -->
-      <div class="rate-bar-wrap">
-        <div class="rate-bar"><div class="rate-bar-fill" id="rateFill"></div></div>
-        <span class="rate-caption" id="totalGames">共 0 场对局</span>
-      </div>
-
-      <!-- 成就徽章：异步加载，不阻塞首屏；未登录 / 无成就都不报错 -->
-      <section class="ach-section" id="achSection">
-        <div class="section-head">
-          <h2>成就徽章</h2>
-          <span id="achHint" class="section-hint">加载中…</span>
-        </div>
-        <div id="achGrid" class="ach-grid"></div>
-      </section>
-
-      <!-- 账号信息 -->
-      <div class="profile-meta">
-        <div class="meta-row"><span>登录账号</span><b id="username">—</b></div>
-        <div class="meta-row"><span>加入时间</span><b id="createdAt">—</b></div>
-        <div class="meta-row"><span>UID</span><b>终身固定，不可修改</b></div>
-      </div>
-
-      <!-- 静默行动：只有本人能看到这个开关 -->
-      <div class="silent-row hidden" id="silentRow">
-        <div class="silent-text">
-          <b>静默行动</b>
-          <p>开启后，你观战别人时不会出现在观战列表里；排行榜和个人主页仍然可见。</p>
-        </div>
-        <button id="silentToggle" class="switch" role="switch" aria-checked="false">
-          <span class="switch-dot"></span>
-        </button>
-      </div>
-
-      <p id="cooldownHint" class="cooldown-hint"></p>
-
-      <!-- 留言板 -->
-      <section class="board-section">
-        <div class="section-head">
-          <h2 id="boardTitle">留言板</h2>
-          <span id="boardHint" class="section-hint"></span>
-        </div>
-        <div id="boardForm" class="board-form hidden">
-          <textarea id="boardInput" class="field-input field-textarea" maxlength="120" placeholder="说点什么…（不带链接与联系方式）"></textarea>
-          <div class="board-form-foot">
-            <span id="boardCounter" class="board-counter">0 / 120</span>
-            <button id="boardSend" class="btn btn-small">留言</button>
+          <!-- 核心生涯数据（克制排版，tabular-nums） -->
+          <div class="pf-kpi-grid stats-grid">
+            <div class="pf-kpi">
+              <span class="pf-kpi-cap">主积分</span>
+              <b class="pf-kpi-num stat-rating" id="rating">1000</b>
+            </div>
+            <div class="pf-kpi">
+              <span class="pf-kpi-cap">综合胜率</span>
+              <b class="pf-kpi-num stat-rate" id="winRate">—</b>
+            </div>
+            <div class="pf-kpi">
+              <span class="pf-kpi-cap">胜场</span>
+              <b class="pf-kpi-num stat-win" id="wins">0</b>
+            </div>
+            <div class="pf-kpi">
+              <span class="pf-kpi-cap">负 / 平</span>
+              <b class="pf-kpi-num"><span id="losses" class="stat-loss">0</span><span class="pf-kpi-sep"> / </span><span id="draws">0</span></b>
+            </div>
           </div>
-          <p id="boardMsg" class="auth-msg"></p>
-        </div>
-        <div id="boardList" class="board-list">
-          <p class="board-empty">加载中…</p>
-        </div>
-      </section>
 
-      <!-- 最近对局 -->
-      <section class="recent-section">
-        <div class="section-head">
-          <h2>最近对局</h2>
-          <span id="recentHint" class="section-hint"></span>
+          <div class="rate-bar-wrap">
+            <div class="rate-bar"><div class="rate-bar-fill" id="rateFill"></div></div>
+            <span class="rate-caption" id="totalGames">共 0 场对局</span>
+          </div>
+        </section>
+
+        <!-- 账号与隐私（独立区块，仅本人展示完整管理项） -->
+        <section class="pf-card pf-account-card profile-meta">
+          <h2 class="pf-side-title">账号与隐私</h2>
+          <div class="meta-row" id="metaUserRow"><span>登录账号</span><b id="username">—</b></div>
+          <div class="meta-row"><span>加入时间</span><b id="createdAt">—</b></div>
+          <div class="meta-row" id="metaUidNote"><span>身份编号</span><b>UID 终身固定</b></div>
+
+          <div class="silent-row hidden" id="silentRow">
+            <div class="silent-text">
+              <b>静默观战</b>
+              <p>开启后，你观战时不会出现在房间观战列表里。</p>
+            </div>
+            <button id="silentToggle" class="switch" type="button" role="switch" aria-checked="false">
+              <span class="switch-dot"></span>
+            </button>
+          </div>
+
+          <p id="cooldownHint" class="cooldown-hint"></p>
+        </section>
+      </aside>
+
+      <!-- 右栏：分标签档案工作台，告别无限纵向堆叠 -->
+      <main class="profile-main">
+        <div class="pf-tabs" role="tablist" aria-label="个人主页内容分类">
+          <button type="button" class="pf-tab is-active" id="pfTabOverview" data-pf-tab="overview" role="tab" aria-selected="true" aria-controls="pfPanelOverview">战绩与对局</button>
+          <button type="button" class="pf-tab" id="pfTabAch" data-pf-tab="achievements" role="tab" aria-selected="false" aria-controls="pfPanelAchievements">成就徽章 <span class="pf-tab-count" id="pfAchCount">—</span></button>
+          <button type="button" class="pf-tab" id="pfTabBoard" data-pf-tab="board" role="tab" aria-selected="false" aria-controls="pfPanelBoard">留言板 <span class="pf-tab-count" id="pfBoardCount">0</span></button>
+          <button type="button" class="pf-tab hidden" id="pfTabFriends" data-pf-tab="friends" role="tab" aria-selected="false" aria-controls="pfPanelFriends">好友 <span class="pf-tab-count" id="pfFriendsCount">0</span></button>
         </div>
-        <div id="recentList" class="recent-list">
-          <p class="recent-empty">加载中…</p>
+
+        <!-- Tab 1：战绩与最近对局 -->
+        <div id="pfPanelOverview" class="pf-panel" role="tabpanel" aria-labelledby="pfTabOverview">
+          <section class="pf-card pf-section">
+            <div class="section-head">
+              <h2>分项目战绩</h2>
+              <span id="perGameHint" class="section-hint">按活跃场次与积分排序</span>
+            </div>
+            <div class="pergame" id="perGame"></div>
+          </section>
+
+          <section class="pf-card pf-section recent-section">
+            <div class="section-head">
+              <h2>最近对局</h2>
+              <span id="recentHint" class="section-hint"></span>
+            </div>
+            <div id="recentList" class="recent-list">
+              <p class="recent-empty">加载中…</p>
+            </div>
+          </section>
         </div>
-      </section>
+
+        <!-- Tab 2：成就徽章（支持筛选，已解锁置顶） -->
+        <div id="pfPanelAchievements" class="pf-panel hidden" role="tabpanel" aria-labelledby="pfTabAch">
+          <section class="pf-card pf-section ach-section" id="achSection">
+            <div class="section-head pf-ach-head">
+              <div>
+                <h2>成就徽章</h2>
+                <span id="achHint" class="section-hint">加载中…</span>
+              </div>
+              <div class="pf-filter-group" id="achFilters" role="group" aria-label="成就筛选">
+                <button type="button" class="pf-filter is-active" data-ach-filter="all">全部</button>
+                <button type="button" class="pf-filter" data-ach-filter="unlocked">已解锁</button>
+                <button type="button" class="pf-filter" data-ach-filter="locked">未解锁</button>
+              </div>
+            </div>
+            <div id="achGrid" class="ach-grid"></div>
+          </section>
+        </div>
+
+        <!-- Tab 3：留言板 -->
+        <div id="pfPanelBoard" class="pf-panel hidden" role="tabpanel" aria-labelledby="pfTabBoard">
+          <section class="pf-card pf-section board-section">
+            <div class="section-head">
+              <h2 id="boardTitle">留言板</h2>
+              <span id="boardHint" class="section-hint"></span>
+            </div>
+            <div id="boardForm" class="board-form hidden">
+              <textarea id="boardInput" class="field-input field-textarea" maxlength="120" placeholder="说点什么…（不带链接与联系方式）"></textarea>
+              <div class="board-form-foot">
+                <span id="boardCounter" class="board-counter">0 / 120</span>
+                <button id="boardSend" class="btn btn-small" type="button">发布留言</button>
+              </div>
+              <p id="boardMsg" class="auth-msg"></p>
+            </div>
+            <div id="boardList" class="board-list">
+              <p class="board-empty">加载中…</p>
+            </div>
+          </section>
+        </div>
+
+        <!-- Tab 4：好友列表（仅本人可见） -->
+        <div id="pfPanelFriends" class="pf-panel hidden" role="tabpanel" aria-labelledby="pfTabFriends">
+          <section class="pf-card pf-section">
+            <div class="section-head">
+              <h2>好友与申请</h2>
+              <span id="pfFriendsHint" class="section-hint">通过 UID 添加好友，实时查看对局状态</span>
+            </div>
+            <div class="pf-friend-add">
+              <input id="pfFriendUid" class="field-input" type="text" maxlength="16" placeholder="输入对方 8 位 UID 发送好友申请">
+              <button id="pfFriendAddBtn" type="button" class="btn btn-small">添加好友</button>
+            </div>
+            <p id="pfFriendMsg" class="section-hint pf-friend-msg"></p>
+            <div id="pfFriendRequests" class="friend-requests"></div>
+            <div id="pfFriendsList" class="friends-list">
+              <p class="board-empty">加载中…</p>
+            </div>
+          </section>
+        </div>
+      </main>
     </div>
 
     <!-- 编辑资料弹层 -->
     <div id="editPanel" class="edit-panel hidden">
       <div class="edit-card">
         <h2>编辑资料</h2>
-        <label class="field-label">昵称</label>
+        <label class="field-label" for="editName">昵称</label>
         <input id="editName" class="field-input" type="text" maxlength="12" placeholder="1-12 字">
         <p id="nameHint" class="field-hint"></p>
-        <label class="field-label">个性宣言</label>
+        <label class="field-label" for="editMotto">个性宣言</label>
         <textarea id="editMotto" class="field-input field-textarea" maxlength="60" placeholder="写点什么介绍自己，最多 60 字"></textarea>
         <p id="editMsg" class="auth-msg"></p>
         <div class="edit-actions">
-          <button id="cancelEditBtn" class="btn btn-ghost">取消</button>
-          <button id="saveEditBtn" class="btn">保存</button>
+          <button id="cancelEditBtn" class="btn btn-ghost" type="button">取消</button>
+          <button id="saveEditBtn" class="btn" type="button">保存</button>
         </div>
       </div>
     </div>
+
     <!-- UNO 综合评分结算 -->
     <div id="scorePanel" class="edit-panel hidden">
       <div class="score-card">
         <div class="replay-head">
           <h2>UNO 对局结算</h2>
-          <button id="closeScoreBtn" class="link-btn">关闭</button>
+          <button id="closeScoreBtn" class="link-btn" type="button">关闭</button>
         </div>
         <p id="scoreSummary" class="score-summary"></p>
         <div id="scoreRows" class="score-rows"></div>
@@ -165,13 +210,13 @@
       </div>
     </div>
   </div>
-  <script src="scoreboard.js?v=20261212g"></script>
-  <script src="guide-data.js?v=20261212g"></script>
-  <script src="guide.js?v=20261212g"></script>
-  <script src="nav.js?v=20261212g"></script>
-  <script src="sound-synth.js?v=20261212g"></script>
-  <script src="sound-files.js?v=20261212g"></script>
-  <script src="sound.js?v=20261212g"></script>
-  <script src="profile.js?v=20261212g"></script>
+  <script src="scoreboard.js?v=20261212i"></script>
+  <script src="guide-data.js?v=20261212i"></script>
+  <script src="guide.js?v=20261212i"></script>
+  <script src="nav.js?v=20261212i"></script>
+  <script src="sound-synth.js?v=20261212i"></script>
+  <script src="sound-files.js?v=20261212i"></script>
+  <script src="sound.js?v=20261212i"></script>
+  <script src="profile.js?v=20261212i"></script>
 </body>
 </html>

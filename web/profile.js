@@ -61,9 +61,11 @@ async function boot() {
 
   render();
   renderSilent();
+  initProfileTabs();
   if (isSelf) {
     startTimer();
     loadRecent();
+    if (viewer && !viewer.isGuest) loadSelfFriends();
   }
   loadBoard();
   loadAchievements();   // 异步加载徽章，不阻塞首屏
@@ -91,23 +93,36 @@ async function loadAchievements() {
   }
 }
 
+let cachedAchList = [];
+let achFilterMode = "all";
+
 function renderAchievements(data) {
-  const grid = el("achGrid");
-  const hint = el("achHint");
-  if (!grid) return;
   const list = Array.isArray(data && data.achievements) ? data.achievements : [];
+  cachedAchList = list.slice().sort((a, b) => (b.unlocked ? 1 : 0) - (a.unlocked ? 1 : 0));
+  const got = cachedAchList.filter((a) => a.unlocked).length;
+  const tabCnt = el("pfAchCount");
+  if (tabCnt) tabCnt.textContent = `${got}/${cachedAchList.length}`;
+  if (el("achHint")) el("achHint").textContent = `已解锁 ${got} / ${cachedAchList.length}`;
+  paintAchievements();
+}
+
+function paintAchievements() {
+  const grid = el("achGrid");
+  if (!grid) return;
+  const filtered = cachedAchList.filter((a) => {
+    if (achFilterMode === "unlocked") return !!a.unlocked;
+    if (achFilterMode === "locked") return !a.unlocked;
+    return true;
+  });
   grid.textContent = "";
-  if (!list.length) {
+  if (!filtered.length) {
     const p = document.createElement("p");
     p.className = "ach-empty";
-    p.textContent = "还没有成就可显示";
+    p.textContent = achFilterMode === "unlocked" ? "尚未解锁任何成就，开一局即可点亮首枚徽章" : "没有符合筛选条件的成就";
     grid.appendChild(p);
-    if (hint) hint.textContent = "";
     return;
   }
-  const got = list.filter((a) => a.unlocked).length;
-  if (hint) hint.textContent = `已解锁 ${got} / ${list.length}`;
-  for (const a of list) {
+  for (const a of filtered) {
     const card = document.createElement("div");
     card.className = "ach-card" + (a.unlocked ? " is-unlocked" : " is-locked") + (a.pending ? " is-pending" : "");
 
@@ -159,9 +174,10 @@ function render() {
   el("displayName").textContent = p.displayName;
   el("avatarLetter").textContent = p.displayName.slice(0, 1) || "玩";
 
-  // 用 UID 生成稳定的头像配色，同一个号永远是同一个颜色
-  const hue = (parseInt(String(p.uid).replace(/\D/g, ""), 10) || 0) % 360;
-  el("avatar").style.background = `linear-gradient(145deg, hsl(${hue},62%,55%), hsl(${(hue + 55) % 360},62%,38%))`;
+  // 用 UID 映射到 8 款克制实色印章色，稳定且耐看
+  const AVATAR_PALETTE = ["#c25934", "#3b6998", "#2f7d57", "#a67433", "#6f538c", "#495867", "#9e4444", "#3b7a75"];
+  const idx = (parseInt(String(p.uid).replace(/\D/g, ""), 10) || 0) % AVATAR_PALETTE.length;
+  el("avatar").style.background = AVATAR_PALETTE[idx];
 
   el("uidValue").textContent = p.uid;
   el("motto").textContent = p.motto || "这个人很神秘，还没有写下宣言";
@@ -200,41 +216,106 @@ function render() {
   el("rateFill").style.width = (rate || 0) + "%";
   renderPerGame(p);
 
-  // 别人的主页：隐藏账号信息与编辑入口
+  // 别人的主页：隐藏私密管理项与本人对局记录
+  const metaUserRow = el("metaUserRow");
+  const metaUidNote = el("metaUidNote");
   if (!isSelf) {
-    el("username").textContent = "—（仅本人可见）";
+    el("username").textContent = "";
+    if (metaUserRow) metaUserRow.classList.add("hidden");
+    if (metaUidNote) metaUidNote.classList.add("hidden");
     el("editBtn").classList.add("hidden");
     el("cooldownHint").classList.add("hidden");
     const recent = document.querySelector(".recent-section");
     if (recent) recent.classList.add("hidden");
   } else {
     el("username").textContent = p.username || "—";
+    if (metaUserRow) metaUserRow.classList.remove("hidden");
+    if (metaUidNote) metaUidNote.classList.remove("hidden");
     el("editBtn").classList.remove("hidden");
   }
 }
 
-// 分游戏战绩：五子棋与 UNO 各自独立积分
+// 分游戏战绩：有对局的项目按活跃度与积分优先呈现，未开局项目折叠收起，降低噪音
+const GAME_ENTRY_PAGE = {
+  gomoku: "multiplayer.html", go: "go-online.html", uno: "uno.html",
+  ludo: "ludo.html", chess: "chess.html", drawguess: "draw.html",
+  tetris: "tetris.html", doudizhu: "doudizhu.html", snake: "snake.html",
+  codenames: "codenames.html", hockey: "hockey.html"
+};
+
 function renderPerGame(p) {
   const box = el("perGame");
   if (!box) return;
   const games = p.byGame || {};
-  const items = [["gomoku", "五子棋"], ["go", "围棋"], ["uno", "UNO"], ["ludo", "老北京飞行棋"], ["chess", "中国象棋"], ["drawguess", "你画我猜"], ["tetris", "俄罗斯方块"], ["doudizhu", "斗地主"], ["snake", "贪吃蛇"], ["codenames", "行动代号"], ["hockey", "桌面冰球"]];
-  box.innerHTML = "";
-  for (const [key, label] of items) {
+  const defs = [
+    ["gomoku", "五子棋"], ["go", "围棋"], ["chess", "中国象棋"],
+    ["uno", "UNO"], ["doudizhu", "斗地主"], ["ludo", "老北京飞行棋"],
+    ["drawguess", "你画我猜"], ["codenames", "行动代号"],
+    ["tetris", "俄罗斯方块"], ["snake", "贪吃蛇"], ["hockey", "桌面冰球"]
+  ];
+  const entries = defs.map(([key, label]) => {
     const st = games[key] || { wins: 0, losses: 0, draws: 0, rating: 1000 };
+    const total = (st.wins || 0) + (st.losses || 0) + (st.draws || 0);
+    return { key, label, st, total, rating: st.rating ?? 1000 };
+  });
+  const active = entries.filter((e) => e.total > 0).sort((a, b) => (b.rating - a.rating) || (b.total - a.total));
+  const idle = entries.filter((e) => e.total === 0);
+
+  box.textContent = "";
+  const hint = el("perGameHint");
+  if (hint) hint.textContent = active.length ? `已参与 ${active.length} / ${defs.length} 款游戏` : "尚无对局记录，挑一款开局吧";
+
+  const buildRow = (e, muted) => {
     const row = document.createElement("div");
-    row.className = "pergame-item";
-    const name = document.createElement("span");
+    row.className = "pergame-row" + (muted ? " is-idle" : "");
+    const name = document.createElement("a");
     name.className = "pergame-name";
-    name.textContent = label;
+    name.href = GAME_ENTRY_PAGE[e.key] || "index.html";
+    name.textContent = e.label;
+
     const score = document.createElement("span");
     score.className = "pergame-score";
-    score.textContent = `${st.rating ?? 1000} 分`;
+    score.textContent = String(e.rating);
+
     const rec = document.createElement("span");
     rec.className = "pergame-rec";
-    rec.textContent = `${st.wins} 胜 ${st.losses} 负${st.draws ? ` ${st.draws} 平` : ""}`;
+    if (e.total > 0) {
+      const wr = Math.round((e.st.wins || 0) / e.total * 100);
+      rec.textContent = `${e.st.wins} 胜 ${e.st.losses} 负${e.st.draws ? ` ${e.st.draws} 平` : ""} · ${wr}%`;
+    } else {
+      rec.textContent = "未开局";
+    }
     row.append(name, score, rec);
-    box.appendChild(row);
+    return row;
+  };
+
+  if (active.length) {
+    const head = document.createElement("div");
+    head.className = "pergame-head";
+    head.innerHTML = "<span>项目</span><span>积分</span><span>战绩</span>";
+    box.appendChild(head);
+    for (const e of active) box.appendChild(buildRow(e, false));
+  } else {
+    const empty = document.createElement("p");
+    empty.className = "pergame-empty";
+    empty.textContent = "还没有任何项目的积分记录，完成首场对局后将自动记录在此。";
+    box.appendChild(empty);
+  }
+
+  if (idle.length) {
+    const wrap = document.createElement("div");
+    wrap.className = "pergame-idle-wrap hidden";
+    for (const e of idle) wrap.appendChild(buildRow(e, true));
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "pergame-toggle";
+    toggle.textContent = `展开其余 ${idle.length} 款未开局项目`;
+    toggle.addEventListener("click", () => {
+      const open = wrap.classList.toggle("hidden");
+      toggle.textContent = open ? `展开其余 ${idle.length} 款未开局项目` : "收起未开局项目";
+    });
+    box.append(toggle, wrap);
   }
 }
 
@@ -292,6 +373,8 @@ async function loadBoard() {
 }
 
 function renderBoard(data) {
+  const cntEl = el("pfBoardCount");
+  if (cntEl) cntEl.textContent = String((data && data.messages && data.messages.length) || 0);
   const list = el("boardList");
   list.innerHTML = "";
 
@@ -846,4 +929,160 @@ async function loadFriendAction() {
       }
     };
   } catch (e) { /* 忽略 */ }
+}
+
+
+// ===== 个人主页标签页与筛选交互 =====
+function initProfileTabs() {
+  const tabs = [...document.querySelectorAll(".pf-tab")];
+  const panels = {
+    overview: el("pfPanelOverview"),
+    achievements: el("pfPanelAchievements"),
+    board: el("pfPanelBoard"),
+    friends: el("pfPanelFriends")
+  };
+  const fTab = el("pfTabFriends");
+  if (fTab) fTab.classList.toggle("hidden", !(isSelf && viewer && !viewer.isGuest));
+
+  const activate = (key) => {
+    const targetKey = panels[key] ? key : "overview";
+    tabs.forEach((t) => {
+      const on = t.dataset.pfTab === targetKey;
+      t.classList.toggle("is-active", on);
+      t.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    Object.entries(panels).forEach(([k, p]) => {
+      if (p) p.classList.toggle("hidden", k !== targetKey);
+    });
+  };
+
+  tabs.forEach((t) => {
+    t.addEventListener("click", () => {
+      activate(t.dataset.pfTab);
+      if (history.replaceState) history.replaceState(null, "", location.pathname + location.search + "#" + t.dataset.pfTab);
+    });
+  });
+
+  const hash = (location.hash || "").replace(/^#/, "");
+  if (hash && panels[hash] && (hash !== "friends" || (isSelf && viewer && !viewer.isGuest))) {
+    activate(hash);
+  } else {
+    activate("overview");
+  }
+
+  // 成就筛选按钮
+  const filterBtns = [...document.querySelectorAll("[data-ach-filter]")];
+  filterBtns.forEach((b) => {
+    b.addEventListener("click", () => {
+      achFilterMode = b.dataset.achFilter || "all";
+      filterBtns.forEach((x) => x.classList.toggle("is-active", x === b));
+      paintAchievements();
+    });
+  });
+}
+
+// ===== 本人好友列表标签页（从首页独立沉淀到个人主页，条理更纯粹）=====
+async function loadSelfFriends() {
+  const listBox = el("pfFriendsList");
+  const reqBox = el("pfFriendRequests");
+  const cntBadge = el("pfFriendsCount");
+  if (!listBox || !reqBox) return;
+  try {
+    const res = await fetch("/api/friends");
+    if (!res.ok) return;
+    const d = await res.json();
+    const friends = d.friends || [];
+    const incoming = d.incoming || [];
+    if (cntBadge) cntBadge.textContent = String(friends.length + (incoming.length ? " +" + incoming.length : ""));
+
+    reqBox.textContent = "";
+    for (const r of incoming) {
+      const row = document.createElement("div");
+      row.className = "friend-req-row";
+      const txt = document.createElement("span");
+      txt.textContent = `${r.displayName} #${r.uid} 申请加你为好友`;
+      const acts = document.createElement("div");
+      acts.className = "pf-friend-acts";
+      const ok = document.createElement("button");
+      ok.type = "button"; ok.className = "btn btn-small"; ok.textContent = "同意";
+      ok.onclick = async () => {
+        await fetch("/api/friends/respond", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid: r.uid, action: "accept" }) });
+        loadSelfFriends();
+      };
+      const no = document.createElement("button");
+      no.type = "button"; no.className = "btn btn-ghost btn-small"; no.textContent = "忽略";
+      no.onclick = async () => {
+        await fetch("/api/friends/respond", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid: r.uid, action: "decline" }) });
+        loadSelfFriends();
+      };
+      acts.append(ok, no);
+      row.append(txt, acts);
+      reqBox.appendChild(row);
+    }
+
+    listBox.textContent = "";
+    if (!friends.length) {
+      const empty = document.createElement("p");
+      empty.className = "board-empty";
+      empty.textContent = "还没有好友，输入对方 UID 或在他人主页点击「加为好友」即可建立联系";
+      listBox.appendChild(empty);
+    } else {
+      for (const f of friends) {
+        const row = document.createElement("div");
+        row.className = "friend-item";
+        const left = document.createElement("a");
+        left.className = "friend-name";
+        left.href = "profile.html?uid=" + encodeURIComponent(f.uid);
+        left.textContent = `${f.displayName} #${f.uid}`;
+
+        const right = document.createElement("div");
+        right.className = "pf-friend-acts";
+        if (f.inGame && f.activeRoom) {
+          const go = document.createElement("a");
+          go.className = "lb-live-btn";
+          go.href = (GAME_ENTRY_PAGE[f.activeGame] || "multiplayer.html") + "?room=" + encodeURIComponent(f.activeRoom);
+          go.textContent = "● 对局中 · 观战";
+          right.appendChild(go);
+        } else {
+          const idle = document.createElement("span");
+          idle.className = "section-hint";
+          idle.textContent = "空闲";
+          right.appendChild(idle);
+        }
+        const rm = document.createElement("button");
+        rm.type = "button"; rm.className = "link-btn"; rm.textContent = "移除";
+        rm.onclick = async () => {
+          await fetch("/api/friends/respond", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid: f.uid, action: "remove" }) });
+          loadSelfFriends();
+        };
+        right.appendChild(rm);
+        row.append(left, right);
+        listBox.appendChild(row);
+      }
+    }
+  } catch (e) { /* 忽略 */ }
+}
+
+const pfFriendAddBtn = el("pfFriendAddBtn");
+const pfFriendUid = el("pfFriendUid");
+const pfFriendMsg = el("pfFriendMsg");
+if (pfFriendAddBtn && pfFriendUid) {
+  pfFriendAddBtn.addEventListener("click", async () => {
+    const uid = pfFriendUid.value.trim();
+    if (!uid) return;
+    pfFriendAddBtn.disabled = true;
+    try {
+      const r = await fetch("/api/friends/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uid })
+      });
+      const d = await r.json();
+      if (pfFriendMsg) pfFriendMsg.textContent = r.ok ? (d.message || "已发送好友申请") : (d.error || "添加失败");
+      if (r.ok) { pfFriendUid.value = ""; loadSelfFriends(); }
+    } catch (e) {
+      if (pfFriendMsg) pfFriendMsg.textContent = "网络异常，请重试";
+    }
+    pfFriendAddBtn.disabled = false;
+  });
 }
