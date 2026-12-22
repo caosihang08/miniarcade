@@ -44,6 +44,8 @@ function enterUpgradeMode(user) {
     const isReg = t.dataset.tab === "register";
     t.classList.toggle("active", isReg);
     t.classList.toggle("hidden", !isReg);
+    t.setAttribute("aria-selected", isReg ? "true" : "false");
+    t.tabIndex = isReg ? 0 : -1;
   });
   Object.entries(forms).forEach(([k, f]) => f.classList.toggle("hidden", k !== "register"));
   const submitBtn = forms.register && forms.register.querySelector(".auth-submit");
@@ -79,13 +81,23 @@ if (guestBtn) {
 }
 
 // 页签切换
-tabs.forEach(tab => {
-  tab.addEventListener("click", () => {
-    tabs.forEach(t => t.classList.toggle("active", t === tab));
-    Object.entries(forms).forEach(([k, f]) => f.classList.toggle("hidden", k !== tab.dataset.tab));
-    authMsg.textContent = "";
+function activateTab(tab) {
+  tabs.forEach(t => {
+    const on = t === tab;
+    t.classList.toggle("active", on);
+    t.setAttribute("aria-selected", on ? "true" : "false");
+    t.tabIndex = on ? 0 : -1;
   });
+  Object.entries(forms).forEach(([k, f]) => f.classList.toggle("hidden", k !== tab.dataset.tab));
+  authMsg.textContent = "";
+}
+tabs.forEach(tab => {
+  tab.addEventListener("click", () => activateTab(tab));
 });
+const authTabsBar = document.querySelector(".auth-tabs");
+if (authTabsBar && window.MiniArcadeA11y && MiniArcadeA11y.bindTablist) {
+  MiniArcadeA11y.bindTablist(authTabsBar, activateTab);
+}
 
 function showError(text) {
   authMsg.textContent = text;
@@ -97,13 +109,17 @@ function showOk(text) {
 }
 
 async function post(path, body) {
-  const res = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body)
-  });
-  const data = await res.json().catch(() => ({}));
-  return { ok: res.ok, data };
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, data };
+  } catch (e) {
+    return { ok: false, data: { error: "网络异常，请检查网络后重试" } };
+  }
 }
 
 // 注册成功：UID + 恢复码（都只显示一次）
@@ -140,38 +156,59 @@ function showRecovery(code, uid) { showWelcome(uid, code); }
 // 登录
 forms.login.addEventListener("submit", async (e) => {
   e.preventDefault();
+  const btn = forms.login.querySelector(".auth-submit");
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   showOk("正在登录…");
-  const { ok, data } = await post("/api/login", {
-    username: document.getElementById("loginUsername").value.trim(),
-    password: document.getElementById("loginPassword").value
-  });
-  if (!ok) return showError(data.error || "登录失败");
-  location.href = nextUrl;
+  try {
+    const { ok, data } = await post("/api/login", {
+      username: document.getElementById("loginUsername").value.trim(),
+      password: document.getElementById("loginPassword").value
+    });
+    if (!ok) { showError(data.error || "登录失败"); return; }
+    location.href = nextUrl;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 });
 
 // 注册 / 游客转正
 forms.register.addEventListener("submit", async (e) => {
   e.preventDefault();
+  const btn = forms.register.querySelector(".auth-submit");
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   showOk(isUpgradingGuest ? "正在保存战绩并升级账号…" : "正在创建账号…");
-  const endpoint = isUpgradingGuest ? "/api/auth/upgrade" : "/api/register";
-  const { ok, data } = await post(endpoint, {
-    username: document.getElementById("regUsername").value.trim(),
-    displayName: document.getElementById("regDisplayName").value.trim(),
-    password: document.getElementById("regPassword").value
-  });
-  if (!ok) return showError(data.error || (isUpgradingGuest ? "升级失败" : "注册失败"));
-  showWelcome(data.uid, data.recoveryCode);
+  try {
+    const endpoint = isUpgradingGuest ? "/api/auth/upgrade" : "/api/register";
+    const { ok, data } = await post(endpoint, {
+      username: document.getElementById("regUsername").value.trim(),
+      displayName: document.getElementById("regDisplayName").value.trim(),
+      password: document.getElementById("regPassword").value
+    });
+    if (!ok) { showError(data.error || (isUpgradingGuest ? "升级失败" : "注册失败")); return; }
+    showWelcome(data.uid, data.recoveryCode);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 });
 
 // 找回密码
 forms.recover.addEventListener("submit", async (e) => {
   e.preventDefault();
+  const btn = forms.recover.querySelector(".auth-submit");
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   showOk("正在验证…");
-  const { ok, data } = await post("/api/recover", {
-    username: document.getElementById("recUsername").value.trim(),
-    recoveryCode: document.getElementById("recCode").value.trim(),
-    newPassword: document.getElementById("recPassword").value
-  });
-  if (!ok) return showError(data.error || "重置失败");
-  showWelcome(null, data.recoveryCode);
+  try {
+    const { ok, data } = await post("/api/recover", {
+      username: document.getElementById("recUsername").value.trim(),
+      recoveryCode: document.getElementById("recCode").value.trim(),
+      newPassword: document.getElementById("recPassword").value
+    });
+    if (!ok) { showError(data.error || "重置失败"); return; }
+    showWelcome(null, data.recoveryCode);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 });

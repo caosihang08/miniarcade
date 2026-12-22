@@ -716,7 +716,7 @@ if (playBtn) {
     // 前端先做一次合法性提示（最终以服务端为准）
     let info = null;
     if (D) {
-      const prev = freePlay ? null : (lastPlay ? { type: lastPlay.type, rank: lastPlay.rank, len: lastPlay.len } : null);
+      const prev = freePlay ? null : (lastPlay ? { type: lastPlay.type, rank: lastPlay.rank, len: lastPlay.len, core: lastPlay.core || 0, wings: lastPlay.wings || "" } : null);
       const v = D.validatePlay(myHand, cards, prev);
       if (!v.ok) { showNotice(v.reason + "（服务端会再校验一次）", "error"); return; }
       info = v.info;
@@ -1119,7 +1119,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    D = await import("/doudizhu-core.js?v=20261212k");
+    D = await import("/doudizhu-core.js?v=20261222a");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

@@ -116,9 +116,13 @@ export function stepPiece(pos, color, steps, jump = true) {
       p = truck.pos;
       events.push({ t: "truck", color, from, to: p.i === undefined ? -1 : p.i });
     } else if (cellColor(p.i) === color) {
-      const hop = stepPiece(p, color, 4, false);
-      p = hop.pos;
-      events.push({ t: "jump", color });
+      // 距离自家归家道入口不足 4 格时不触发 +4 跳（否则会越过入口直接蹦进归家道）
+      const distToEntry = (ENTRIES[color] - p.i + TRACK.length) % TRACK.length;
+      if (distToEntry >= 4) {
+        const hop = stepPiece(p, color, 4, false);
+        p = hop.pos;
+        events.push({ t: "jump", color });
+      }
     }
   }
   return { pos: p, events };

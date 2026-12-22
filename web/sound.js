@@ -11,7 +11,12 @@ window.MiniArcadeHaptics = (() => {
   return {
     tap() { buzz(10); },
     impact() { buzz(20); },
-    win() { buzz([18, 40, 26]); }
+    win() { buzz([18, 40, 26]); },
+    pulse(kind) {
+      if (kind === "win") this.win();
+      else if (kind === "error" || kind === "impact") this.impact();
+      else this.tap();
+    }
   };
 })();
 
@@ -171,7 +176,14 @@ window.MiniArcadeSound = (() => {
     fileState: () => ({ ...F.fileState }),
     win() { play("win", (ctx, vol) => arp(ctx, [523.25, 659.25, 783.99, 1046.5], "triangle", 0.18, 0.13, 0.28, vol)); },
     resign() { play("resign", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.16, 0.14, 0.3, vol)); },
-    lose() { play("lose", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.12, 0.13, 0.2, vol)); }
+    lose() { play("lose", (ctx, vol) => arp(ctx, [392, 311, 262], "sine", 0.12, 0.13, 0.2, vol)); },
+    play(kind) {
+      const k = String(kind || "");
+      if (k === "error") return this.penalty();
+      if (k === "click" || k === "tap") return this.seat();
+      if (k !== "play" && typeof this[k] === "function") return this[k]();
+      return this.seat();
+    }
   };
 })();
 

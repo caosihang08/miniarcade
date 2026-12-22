@@ -101,11 +101,19 @@ function levelName() {
     : "电脑";
 }
 
-// ===== 开局 =====
-function newGame() {
+function cancelAiWork() {
   if (botTimer) { clearTimeout(botTimer); botTimer = null; }
   botThinking = false;
   aiToken++;
+  if (aiWorker) {
+    try { aiWorker.terminate(); } catch (e) { /* 忽略 */ }
+    aiWorker = null;
+  }
+}
+
+// ===== 开局 =====
+function newGame() {
+  cancelAiWork();
   board = Chess.fenToBoard(Chess.INIT_FEN);
   turn = RED;
   moves = [];
@@ -395,6 +403,7 @@ function hideResult() {
 // ===== 悔棋：把局面重建到指定手数（人机局连电脑那一手一起撤掉）=====
 function doUndo() {
   if (!moves.length || botThinking) return;
+  cancelAiWork();
   let count = moves.length - 1;
   if (botEnabled() && count > 0 && turn === humanSide) count -= 1;   // 人机局：连电脑刚应的那一手一起撤掉
   if (count < 0) count = 0;
@@ -460,8 +469,10 @@ function ensureWorker() {
     aiWorker.onmessage = (e) => {
       const data = e.data || {};
       if (data.type === "ready") return;
+      if (data.token !== undefined && data.token !== aiToken) return;
       if (data.error) { fallbackBot(); return; }
-      applyBotMove(data && data.from ? data : null);
+      const mv = Object.prototype.hasOwnProperty.call(data, "mv") ? data.mv : data;
+      applyBotMove(mv && mv.from ? mv : null);
     };
     aiWorker.onerror = () => {
       aiWorker = null;
@@ -496,6 +507,7 @@ function maybeBot() {
   renderAll();
   const worker = ensureWorker();
   const payload = {
+    token,
     board,
     side: botSide,
     level: botLevelEl.value,

@@ -45,8 +45,9 @@ const MiniArcadeNav = (() => {
     const backHref = back === "auto" ? "index.html" : back;
     const backLabel = nav.dataset.backLabel || "返回";
     const current = nav.dataset.nav || "";
-    const isChallenge = /\/challenge(\.html)?$/i.test(location.pathname);
-    const isDaily = /\/daily(\.html)?$/i.test(location.pathname);
+    const isChallenge = current === "challenge" || /\/challenge(\.html)?$/i.test(location.pathname);
+    const isDaily = current === "daily" || /\/daily(\.html)?$/i.test(location.pathname);
+    const isHome = current === "home" && !isChallenge && !isDaily;
     const hero = nav.querySelector(".nav-fallback");
     if (hero) hero.remove();
 
@@ -62,17 +63,17 @@ const MiniArcadeNav = (() => {
           <span class="nav-brand-text">MiniArcade</span>
         </a>
         <div class="nav-desktop-links" aria-label="主导航">
-          <a class="nav-link${current === "home" && !isChallenge ? " is-active" : ""}" href="index.html">大厅</a>
+          <a class="nav-link${isHome ? " is-active" : ""}"${isHome ? ' aria-current="page"' : ""} href="index.html">大厅</a>
           <a class="nav-link" href="index.html#rooms">公开房</a>
-          <a class="nav-link${isDaily ? " is-active" : ""}" href="daily.html">每日一题</a>
-          <a class="nav-link${isChallenge ? " is-active" : ""}" href="challenge.html">挑战书</a>
+          <a class="nav-link${isDaily ? " is-active" : ""}"${isDaily ? ' aria-current="page"' : ""} href="daily.html">每日一题</a>
+          <a class="nav-link${isChallenge ? " is-active" : ""}"${isChallenge ? ' aria-current="page"' : ""} href="challenge.html">挑战书</a>
           <a class="nav-link" href="index.html#leaderboardSection">排行榜</a>
         </div>
       </div>
       <div class="nav-right">
         ${back ? `<a class="nav-icon-btn nav-back" href="${esc(backHref)}" title="${esc(backLabel)}" aria-label="${esc(backLabel)}">${icon("back")}</a>` : ""}
         <button type="button" class="nav-icon-btn" data-nav-theme title="切换主题" aria-label="切换主题"></button>
-        <a class="nav-icon-btn${current === "profile" ? " is-current" : ""}" href="profile.html"
+        <a class="nav-icon-btn${current === "profile" ? " is-current" : ""}"${current === "profile" ? ' aria-current="page"' : ""} href="profile.html"
           title="个人主页" aria-label="个人主页">${icon("user")}</a>
         <button type="button" class="nav-icon-btn" data-nav-guide title="新手指南"
           aria-label="新手指南">${icon("book")}</button>

@@ -39,14 +39,14 @@ export class SnakeRoom extends RoomCore {
   }
 
   defaultRules() {
-    return { matchMinutes: 3 };
+    return { matchMinutes: 5 };
   }
 
   validateRules(raw) {
     const r = raw && typeof raw === "object" ? raw : {};
     const m = Number(r.matchMinutes);
-    const matchMinutes = (m === 2 || m === 3 || m === 5) ? m : 3;
-    return { rules: { matchMinutes }, customRules: matchMinutes !== 3 };
+    const matchMinutes = (m === 2 || m === 3 || m === 5) ? m : 5;
+    return { rules: { matchMinutes }, customRules: matchMinutes !== 5 };
   }
 
   // 复用 RoomCore.runExclusive，所有入口共享同一条房间串行链
@@ -54,6 +54,7 @@ export class SnakeRoom extends RoomCore {
   defaultState() {
     return {
       ...super.defaultState(),
+      rules: this.defaultRules(),
       phase: PHASE.WAITING,
       game: null,          // 规则引擎状态（snakes / food / tick …）
       lastTickAt: 0,
@@ -210,6 +211,7 @@ export class SnakeRoom extends RoomCore {
 
   // ===== 消息入口（走串行链）=====
   async webSocketMessage(ws, message) {
+    if (typeof message === "string" && message.length > 32768) return;
     if (this.tryFastPong(ws, message)) return;
     await this.runExclusive(() => this.dispatch(ws, message));
   }
@@ -218,7 +220,7 @@ export class SnakeRoom extends RoomCore {
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
     const a = ws.deserializeAttachment();
-    if (!a) return;
+    if (!a || a.kicked) return;
     const state = await this.getState();
     const expired = await this.settleExpiredSeats(state);
     if (expired.removed && await this.hostVacancy(state)) return;
@@ -441,7 +443,7 @@ export class SnakeRoom extends RoomCore {
     for (const id of Object.keys(g.snakes)) {
       const sn = g.snakes[id];
       if (sn && !sn.alive && !state.deathSent?.[id]) {
-        deaths.push([sn.id, sn.body]);
+        deaths.push({ id: sn.id, body: sn.body });
         state.deathSent = state.deathSent || {};
         state.deathSent[id] = true;
       }
@@ -494,7 +496,11 @@ export class SnakeRoom extends RoomCore {
     this.advanceTo(state, now);
     const sn = state.game && state.game.snakes[String(seat)];
     if (!sn || !sn.alive) return;
-    if (!S.queueTurn(sn, Number(data && data.d))) return this.err(ws, "不能直接掉头");
+    const dir = Number(data && data.d);
+    if (!Number.isInteger(dir) || dir < 0 || dir > 3) return;
+    const last = sn.queue.length ? sn.queue[sn.queue.length - 1] : sn.dir;
+    if (S.opposite(last) === dir) return this.err(ws, "不能直接掉头");
+    if (!S.queueTurn(sn, dir)) return;
     await this.afterAction(state);
   }
 
@@ -530,10 +536,13 @@ export class SnakeRoom extends RoomCore {
     sn.boost = false;
     sn.queue = [];
     if (!this._pendingFoodAdded) this._pendingFoodAdded = new Map();
+    const existingFood = new Set((state.game.food || []).map((f) => f.y * S.COLS + f.x));
     for (const [x, y] of sn.body || []) {
-      if (S.inBounds(x, y)) {
+      const k = y * S.COLS + x;
+      if (S.inBounds(x, y) && !existingFood.has(k)) {
+        existingFood.add(k);
         state.game.food.push({ x, y, kind: 0, bornAt: now });
-        this._pendingFoodAdded.set(y * S.COLS + x, 0);
+        this._pendingFoodAdded.set(k, 0);
       }
     }
     state.maxLen[String(seat)] = Math.max(state.maxLen[String(seat)] || 0, sn.maxLen || sn.len);
@@ -551,9 +560,8 @@ export class SnakeRoom extends RoomCore {
       await this.broadcastState(state);
       return;
     }
-    // 强制允许这一 tick 补发死亡食物帧（先广播再落盘，绕过 DO Output Gate）
-    state.frameSentTick = -1;
-    this.broadcastFrame(state);
+    // 发 snake_full 同步最新存活蛇与尸体食物（常规 snake 帧若 tick 未变会被客户端 data.t <= lastTick 丢弃）
+    this.broadcastFull(state);
     await this.persistSoon(state);
   }
 
@@ -678,10 +686,13 @@ export class SnakeRoom extends RoomCore {
         sn.queue = [];
         const now = Date.now();
         if (!this._pendingFoodAdded) this._pendingFoodAdded = new Map();
+        const existingFood = new Set((state.game.food || []).map((f) => f.y * S.COLS + f.x));
         for (const [x, y] of sn.body || []) {
-          if (S.inBounds(x, y)) {
+          const k = y * S.COLS + x;
+          if (S.inBounds(x, y) && !existingFood.has(k)) {
+            existingFood.add(k);
             state.game.food.push({ x, y, kind: 0, bornAt: now });
-            this._pendingFoodAdded.set(y * S.COLS + x, 0);
+            this._pendingFoodAdded.set(k, 0);
           }
         }
         this.broadcast({ type: "dead", id: a.player, killer: 0 });
@@ -779,6 +790,7 @@ export class SnakeRoom extends RoomCore {
       this.broadcast({ type: "rematchDeclined", by: p.a.player });
       return;
     }
+    if (!othersAllBots(st, p.a.player)) return;
     if (!(await this.applyRestart(st))) return;
     const botSeat = firstBotSeat(st, p.a.player);
     if (botSeat) botRematchLine(this, st, botSeat);
@@ -930,8 +942,8 @@ export class SnakeRoom extends RoomCore {
                    wins = wins + excluded.wins,
                    losses = losses + excluded.losses,
                    rating = MAX(100, rating + ?),
-                   bot_day = excluded.bot_day,
-                   bot_gain = excluded.bot_gain,
+                   bot_day = CASE WHEN excluded.bot_day != '' THEN excluded.bot_day ELSE game_stats.bot_day END,
+                   bot_gain = CASE WHEN excluded.bot_day != '' THEN excluded.bot_gain ELSE game_stats.bot_gain END,
                    updated_at = excluded.updated_at`
               ).bind(p.s.pid, p.s.name, win, loss, clampRating(BASE_RATING + d),
                 p.botDay || "", p.botGain || 0, now, d)
@@ -1044,6 +1056,9 @@ export class SnakeRoom extends RoomCore {
       rematchBy: state.rematchBy || 0,
       maxLen: state.maxLen || {},
       kills: state.kills || {},
+      rules: state.rules || this.defaultRules(),
+      customRules: this.isCustomRules(state),
+      sessionBoard: this.sessionBoardList(state),
       seats: this.seatSnapshot(state),
       players: this.getPlayerList(state),
       host: hostInfo(state),

@@ -41,8 +41,8 @@ export const TRANSITIONS = {
 export const ROUND_DURATION_MS = 60 * 1000;   // 单回合时长（服务端下发 roundDuration）
 export const RESULT_DURATION_MS = 5 * 1000;   // 结果展示时长
 export const MAX_GUESS_LEN = 20;              // 猜词长度上限（字符数）
-// 只接受中文 / 英文 / 数字（允许词内空格，如 "Harry Potter"；其余标点与符号一律拒绝）
-const GUESS_CLEAN_RE = /^[\u4e00-\u9fffA-Za-z0-9 ]+$/;
+// 只接受中文 / 英文 / 数字（允许词内空格与连字符，如 "Harry Potter" / "Spider-Man"；其余标点与符号一律拒绝）
+const GUESS_CLEAN_RE = /^[\u4e00-\u9fffA-Za-z0-9 -]+$/;
 const ZERO_WIDTH_RE = /[\u200b-\u200f\u2028\u2029\ufeff]/g;
 
 export const VERDICT = { CORRECT: "correct", CLOSE: "close", WRONG: "wrong" };
@@ -100,7 +100,8 @@ export function judgeGuess(guess, answer, opts = {}) {
   if (g === a) return { verdict: VERDICT.CORRECT, reason: "exact", hint: "" };
   if (aliases.includes(g)) return { verdict: VERDICT.CORRECT, reason: "alias", hint: "" };
   if (roots.includes(g)) return { verdict: VERDICT.CLOSE, reason: "root", hint: "很接近了" };
-  if (g.length >= 2 && a.length >= 2 && (a.includes(g) || g.includes(a))) {
+  // 限制 g.includes(a) 仅在长度接近（差 ≤ 2）时判接近，杜绝把 10 个候选词拼进一条 20 字猜词套答案
+  if (g.length >= 2 && a.length >= 2 && (a.includes(g) || (g.includes(a) && g.length <= a.length + 2))) {
     return { verdict: VERDICT.CLOSE, reason: "contains", hint: "方向对了，再想想" };
   }
   return { verdict: VERDICT.WRONG, reason: "miss", hint: "" };

@@ -952,34 +952,48 @@ async function requireLogin() {
   }
 }
 
-el("createBtn").addEventListener("click", async () => {
-  if (!nameInput.value.trim()) return;
+const createBtn = el("createBtn");
+createBtn.addEventListener("click", async () => {
+  if (!nameInput.value.trim() || createBtn.disabled) return;
   const isPublic = !publicRoom || publicRoom.checked;
   if (window.MiniArcadeSettings) MiniArcadeSettings.set("autoPublic", isPublic);
-  const res = await fetch("/api/room/new?game=ludo" + (isPublic ? "" : "&private=1"), { method: "POST" });
-  const data = await res.json();
-  if (!data.room) { lobbyMsg.textContent = data.error || "建房失败"; return; }
-  lobbyMsg.textContent = "";
-  // 建房后把房间号写进地址栏，复制邀请链接才带得上房间号
-  try { history.replaceState(null, "", "ludo.html?room=" + encodeURIComponent(data.room)); } catch (e) { /* 忽略 */ }
-  connect(data.room, intentMode);
+  createBtn.disabled = true;
+  lobbyMsg.textContent = "正在分配房间号…";
+  try {
+    const res = await fetch("/api/room/new?game=ludo" + (isPublic ? "" : "&private=1"), { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.room) { lobbyMsg.textContent = data.error || "建房失败"; return; }
+    lobbyMsg.textContent = "";
+    // 建房后把房间号写进地址栏，复制邀请链接才带得上房间号
+    try { history.replaceState(null, "", "ludo.html?room=" + encodeURIComponent(data.room)); } catch (e) { /* 忽略 */ }
+    connect(data.room, intentMode);
+  } catch (e) {
+    lobbyMsg.textContent = "创建房间失败：" + (e.message || "网络异常");
+  } finally {
+    createBtn.disabled = false;
+  }
 });
 // 建房默认公开与否跟设置走
 if (window.MiniArcadeSettings && publicRoom) {
   publicRoom.checked = MiniArcadeSettings.get("autoPublic");
 }
 
-el("joinBtn").addEventListener("click", async () => {
+const joinBtn = el("joinBtn");
+joinBtn.addEventListener("click", async () => {
   const room = roomInput.value.trim();
   if (!/^\d{6}$/.test(room)) { lobbyMsg.textContent = "请输入 6 位房间号"; return; }
+  if (joinBtn.disabled) return;
+  joinBtn.disabled = true;
   try {
     const res = await fetch("/api/room/check?room=" + encodeURIComponent(room));
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!data.exists || data.game !== "ludo") { lobbyMsg.textContent = "房间不存在或不是老北京飞行棋"; return; }
     lobbyMsg.textContent = "";
     connect(room, intentMode);
   } catch (e) {
     lobbyMsg.textContent = "检查房间失败：" + e.message;
+  } finally {
+    joinBtn.disabled = false;
   }
 });
 

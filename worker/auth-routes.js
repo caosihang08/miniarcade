@@ -1,7 +1,7 @@
 // 账号相关 HTTP 接口
 import {
-  randomHex, derive, safeEqual, hashPassword, hashRecovery, hashToken,
-  validateUsername, validatePassword, validateDisplayName, validateMotto,
+  randomHex, derive, safeEqual, DUMMY_SALT_HEX, hashPassword, hashRecovery, hashToken,
+  validateUsername, validatePassword, validateDisplayName, validateMotto, sanitizeProfileText,
   getSessionToken, sessionCookie, clearCookie,
   getCurrentUser, createSession, cleanExpiredSessions,
   allocateUid, canChangeName, NAME_COOLDOWN_MS,
@@ -12,7 +12,8 @@ import {
 import { randomInt } from "./rng.js";
 import { readJsonLimited } from "./security.js";
 import { json } from "./http.js";
-import { liveRoomOf } from "./room-db.js";
+import { liveRoomOf, ALL_GAMES } from "./room-db.js";
+import { screenPublicProfileText } from "./moderation.js";
 
 // 生成易读的恢复码：16 位，显示成 XXXX-XXXX-XXXX-XXXX
 function makeRecoveryCode() {
@@ -64,34 +65,33 @@ export async function handleAuth(pathname, request, env) {
     return json({ user: { ...user, uid } });
   }
 
-  // 个人主页资料：账号信息 + 战绩 + 昵称冷却
+  // 个人主页资料：账号信息 + 战绩 + 昵称冷却（合并为单次 game_stats 读取）
   if (pathname === "/api/profile" && request.method === "GET") {
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
     const uid = user.uid || await allocateUid(env, user.userId);
-    const row = await env.DB.prepare(
-      "SELECT display_name, motto, name_changed_at, created_at, silent FROM users WHERE user_id = ?"
-    ).bind(user.userId).first();
-    // 每个游戏各自一份战绩；顶层字段保留五子棋，兼容旧前端
-    const stats = await env.DB.prepare(
-      "SELECT wins, losses, draws, rating FROM game_stats WHERE user_id = ? AND game = 'gomoku'"
-    ).bind(user.userId).first();
-    const { results: perGame } = await env.DB.prepare(
-      "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
-    ).bind(user.userId).all();
+    const [row, perGameRes, cooldown, live] = await Promise.all([
+      env.DB.prepare(
+        "SELECT display_name, motto, name_changed_at, created_at, silent FROM users WHERE user_id = ?"
+      ).bind(user.userId).first(),
+      env.DB.prepare(
+        "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
+      ).bind(user.userId).all(),
+      canChangeName(env, user.userId),
+      liveRoomOf(env, user.userId, 2 * 60 * 60 * 1000, { publicOnly: false })
+    ]);
+    const perGame = perGameRes?.results || [];
     const byGame = {};
-    for (const g of ["gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake", "codenames", "hockey"]) {
-      const row = (perGame || []).find(r => r.game === g);
+    for (const g of ALL_GAMES) {
+      const r = perGame.find((x) => x.game === g);
       byGame[g] = {
-        wins: row?.wins || 0,
-        losses: row?.losses || 0,
-        draws: row?.draws || 0,
-        rating: row?.rating ?? 1000
+        wins: r?.wins || 0,
+        losses: r?.losses || 0,
+        draws: r?.draws || 0,
+        rating: r?.rating ?? 1000
       };
     }
-    const cooldown = await canChangeName(env, user.userId);
-    // 正在对局：四款游戏的在局标记都要看（否则打 UNO / 飞行棋 / 围棋时自己主页没有观战入口）
-    const live = await liveRoomOf(env, user.userId);
+    const stats = byGame.gomoku;
     return json({
       profile: {
         userId: user.userId,
@@ -102,10 +102,10 @@ export async function handleAuth(pathname, request, env) {
         createdAt: row?.created_at || 0,
         silent: !!(row?.silent),
         isGuest: !!user.isGuest,
-        wins: stats?.wins || 0,
-        losses: stats?.losses || 0,
-        draws: stats?.draws || 0,
-        rating: stats?.rating ?? 1000,
+        wins: stats.wins,
+        losses: stats.losses,
+        draws: stats.draws,
+        rating: stats.rating,
         byGame,
         inGame: !!live,
         activeRoom: live ? live.room : "",
@@ -140,9 +140,12 @@ export async function handleAuth(pathname, request, env) {
     let cooldown = null;
 
     if (wantsMotto) {
-      const motto = String(body.motto).trim();
+      const motto = sanitizeProfileText(body.motto);
+      const modMotto = screenPublicProfileText(motto);
       if (!validateMotto(motto)) {
         mottoError = "宣言最多 60 字";
+      } else if (!modMotto.ok) {
+        mottoError = modMotto.reason;
       } else {
         await env.DB.prepare(
           "UPDATE users SET motto = ? WHERE user_id = ?"
@@ -151,9 +154,12 @@ export async function handleAuth(pathname, request, env) {
     }
 
     if (wantsName) {
-      const newName = String(body.displayName).trim();
+      const newName = sanitizeProfileText(body.displayName);
+      const modName = screenPublicProfileText(newName);
       if (!validateDisplayName(newName)) {
         nameError = "昵称需 1-12 个字符";
+      } else if (!modName.ok) {
+        nameError = modName.reason;
       } else {
         const current = await env.DB.prepare(
           "SELECT display_name FROM users WHERE user_id = ?"
@@ -209,11 +215,13 @@ export async function handleAuth(pathname, request, env) {
 
     const username = String(body.username || "").trim().toLowerCase();
     const password = String(body.password || "");
-    const displayName = String(body.displayName || "").trim();
+    const displayName = sanitizeProfileText(body.displayName);
 
     if (!validateUsername(username)) return json({ error: "账号需 3-20 位字母、数字或下划线" }, 400);
     if (!validatePassword(password)) return json({ error: "密码需 8-64 位" }, 400);
     if (!validateDisplayName(displayName)) return json({ error: "昵称需 1-12 个字符" }, 400);
+    const modName = screenPublicProfileText(displayName);
+    if (!modName.ok) return json({ error: modName.reason }, 400);
 
     // 弱密码拦截
     const pwIssue = passwordIssue(password);
@@ -273,8 +281,10 @@ export async function handleAuth(pathname, request, env) {
     const password = String(body.password || "");
 
     if (!username || !password) return json({ error: "请填写账号和密码" }, 400);
+    // 上限 64 位：防止构造超长密码拖垮 100k 次 PBKDF2 CPU 预算
+    if (password.length > 64) return json({ error: "账号或密码错误" }, 401);
 
-    // 限流：同一账号在同一网络下失败过多只锁该账号；IP 整体另有宽松上限
+    // 限流：同一账号在同一网络下失败过多只锁该账号；跨 IP 单账号与 IP 整体另有兜底上限
     const ip = clientIp(request);
     const blocked = await isLoginBlocked(env, ip, username);
     if (blocked) {
@@ -290,6 +300,8 @@ export async function handleAuth(pathname, request, env) {
       "SELECT user_id, username, display_name, password_hash, salt, is_guest FROM users WHERE username = ?"
     ).bind(username).first();
     if (!row || row.is_guest) {
+      // 执行一次等价 PBKDF2 均衡响应耗时，防止时序枚举用户名
+      await derive(password, DUMMY_SALT_HEX);
       await recordLoginFail(env, ip, username);
       return json({ error: "账号或密码错误" }, 401);
     }
@@ -325,8 +337,9 @@ export async function handleAuth(pathname, request, env) {
       const parsed = await readJsonLimited(request);
       if (!parsed.error && parsed.data && typeof parsed.data === "object") body = parsed.data;
     } catch (e) { /* 允许空请求体 */ }
-    const rawName = typeof body.displayName === "string" ? body.displayName.trim() : "";
-    const displayName = validateDisplayName(rawName) ? rawName : `游客·${1000 + randomInt(9000)}`;
+    const rawName = sanitizeProfileText(body.displayName);
+    const modGuest = screenPublicProfileText(rawName);
+    const displayName = (validateDisplayName(rawName) && modGuest.ok) ? rawName : `游客·${1000 + randomInt(9000)}`;
     const userId = "guest_" + randomHex(12);
     const username = "guest_" + randomHex(6);
     const dummy = randomHex(32);
@@ -355,11 +368,13 @@ export async function handleAuth(pathname, request, env) {
     const body = parsed.data;
     const username = String(body.username || "").trim().toLowerCase();
     const password = String(body.password || "");
-    const displayName = String(body.displayName || "").trim();
+    const displayName = sanitizeProfileText(body.displayName);
 
     if (!validateUsername(username)) return json({ error: "账号需 3-20 位字母、数字或下划线" }, 400);
     if (!validatePassword(password)) return json({ error: "密码需 8-64 位" }, 400);
     if (!validateDisplayName(displayName)) return json({ error: "昵称需 1-12 个字符" }, 400);
+    const modUp = screenPublicProfileText(displayName);
+    if (!modUp.ok) return json({ error: modUp.reason }, 400);
     const pwIssue = passwordIssue(password);
     if (pwIssue) return json({ error: pwIssue }, 400);
 
@@ -460,9 +475,13 @@ export async function handleAuth(pathname, request, env) {
     const passwordHash = await hashPassword(newPassword, salt);
     const newCode = makeRecoveryCode();
     const newCodeHash = await hashRecovery(normalizeCode(newCode));
-    await env.DB.prepare(
-      "UPDATE users SET password_hash = ?, salt = ?, recovery_hash = ? WHERE user_id = ?"
-    ).bind(passwordHash, salt, newCodeHash, row.user_id).run();
+    // 条件更新：校验 recovery_hash 仍是刚才匹配的值，彻底封堵同一恢复码并发重放竞态
+    const upd = await env.DB.prepare(
+      "UPDATE users SET password_hash = ?, salt = ?, recovery_hash = ? WHERE user_id = ? AND recovery_hash = ?"
+    ).bind(passwordHash, salt, newCodeHash, row.user_id, row.recovery_hash).run();
+    if (!upd.meta || upd.meta.changes !== 1) {
+      return json({ error: "恢复码已失效，请重新尝试" }, 409);
+    }
     // 旧会话全部失效
     await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.user_id).run();
 

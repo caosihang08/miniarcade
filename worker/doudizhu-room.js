@@ -24,7 +24,7 @@ const GRACE_MS = 60 * 1000;
 const PHASE = { WAITING: "waiting", BIDDING: "bidding", PLAYING: "playing", FINISHED: "finished" };
 const BID_MS = 30 * 1000;         // 叫分超时 → 自动不叫
 const PLAY_MS = 45 * 1000;        // 出牌超时 → 自动不出（自由出牌轮 → 自动出最小单张）
-const PLAY_MIN_INTERVAL_MS = 1000;   // 出牌带宽限 1 秒 1 次
+const PLAY_MIN_INTERVAL_MS = 200;   // 出牌带宽限 200ms 1 次（防双击/脚本刷包，同时不卡手）
 const BOT_DELAY_MS = { easy: 900, normal: 600, hard: 400 };
 
 export class DoudizhuRoom extends RoomCore {
@@ -123,6 +123,7 @@ export class DoudizhuRoom extends RoomCore {
 
   // ===== 消息入口（走串行链）=====
   async webSocketMessage(ws, message) {
+    if (typeof message === "string" && message.length > 32768) return;
     if (this.tryFastPong(ws, message)) return;
     await this.runExclusive(() => this.dispatch(ws, message));
   }
@@ -131,7 +132,7 @@ export class DoudizhuRoom extends RoomCore {
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
     const a = ws.deserializeAttachment();
-    if (!a) return;
+    if (!a || a.kicked) return;
     const state = await this.getState();
     const expired = await this.settleExpiredSeats(state);
     if (expired.removed && await this.hostVacancy(state)) return;
@@ -222,6 +223,7 @@ export class DoudizhuRoom extends RoomCore {
     };
     const first = SEATS[Math.floor(Math.random() * SEATS.length)];
     state.bid = D.createBidding(first, Number(state.redeals) || 0);
+    state.bids = [];
     state.turn = first;
     state.phase = PHASE.BIDDING;
     await this.queueTimer("bid", Date.now() + BID_MS);
@@ -346,7 +348,6 @@ export class DoudizhuRoom extends RoomCore {
     const seat = a.player;
     if (seat !== state.turn) return this.err(ws, "还没轮到你");
     if (this.isBotSeat(state, seat)) return this.err(ws, "电脑的回合由服务端处理");
-    if (!this.takePlayQuota(a, ws)) return;
     const seq = Number(data && data.seq);
     if (Number.isFinite(seq) && seq !== state.actSeq) return this.err(ws, "操作已过期，请重新操作");
     const ids = Array.isArray(data && data.cards) ? data.cards.map((x) => String(x)) : [];
@@ -356,6 +357,7 @@ export class DoudizhuRoom extends RoomCore {
     const prev = state.freePlay ? null : (state.lastPlay ? state.lastPlay.info : null);
     const v = D.validatePlay(hand, cards, prev);
     if (!v.ok) return this.err(ws, v.reason);
+    if (!this.takePlayQuota(a, ws)) return this.err(ws, "操作过快，请稍后再试");
     await this.applyPlay(state, seat, cards, v.info);
     await this.afterAction(state);
   }
@@ -365,10 +367,10 @@ export class DoudizhuRoom extends RoomCore {
     const seat = a.player;
     if (seat !== state.turn) return this.err(ws, "还没轮到你");
     if (this.isBotSeat(state, seat)) return this.err(ws, "电脑的回合由服务端处理");
-    if (!this.takePlayQuota(a, ws)) return;
     const seq = Number(data && data.seq);
     if (Number.isFinite(seq) && seq !== state.actSeq) return this.err(ws, "操作已过期，请重新操作");
     if (state.freePlay) return this.err(ws, "这一轮由你自由出牌，不能不出");
+    if (!this.takePlayQuota(a, ws)) return this.err(ws, "操作过快，请稍后再试");
     await this.applyPass(state, seat);
     await this.afterAction(state);
   }
@@ -598,8 +600,8 @@ export class DoudizhuRoom extends RoomCore {
     if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (state.rematchBy) return this.err(ws, "已经有人发起了，等对方回应");
     const botWillAgree = othersAllBots(state, a.player);
-    if (this.seatedSeats(state).length < 2 && !botWillAgree) {
-      return this.err(ws, "没有其他玩家，无法再来一局");
+    if (this.seatedSeats(state).length < 3 && !botWillAgree) {
+      return this.err(ws, "需要三人到齐才能再来一局");
     }
     state.rematchBy = a.player;
     await this.setState(state);
@@ -652,6 +654,7 @@ export class DoudizhuRoom extends RoomCore {
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.rematchBy !== p.a.player) return;
     if (!this.isSeatOwner(st, p.a.player, p.a.pid)) return;
+    if (!othersAllBots(st, p.a.player)) return;
     if (!(await this.applyRestart(st))) return;
     const botSeat = firstBotSeat(st, p.a.player);
     if (botSeat) botRematchLine(this, st, botSeat);
@@ -804,8 +807,8 @@ export class DoudizhuRoom extends RoomCore {
                  wins = wins + excluded.wins,
                  losses = losses + excluded.losses,
                  rating = MAX(100, rating + ?),
-                 bot_day = excluded.bot_day,
-                 bot_gain = excluded.bot_gain,
+                 bot_day = CASE WHEN excluded.bot_day != '' THEN excluded.bot_day ELSE game_stats.bot_day END,
+                 bot_gain = CASE WHEN excluded.bot_day != '' THEN excluded.bot_gain ELSE game_stats.bot_gain END,
                  updated_at = excluded.updated_at`
             ).bind(p.s.pid, p.s.name, win, loss, clampRating(BASE_RATING + d),
               p.botDay || "", p.botGain || 0, now, d)
@@ -972,6 +975,8 @@ export class DoudizhuRoom extends RoomCore {
             type: state.lastPlay.info.type,
             len: state.lastPlay.info.len,
             rank: state.lastPlay.info.rank,
+            core: state.lastPlay.info.core || 0,
+            wings: state.lastPlay.info.wings || "",
             cards: (state.lastPlay.cards || []).map((c) => ({ id: c.id, rank: c.rank, suit: c.suit }))
           }
         : null,
@@ -983,6 +988,7 @@ export class DoudizhuRoom extends RoomCore {
       reason: state.reason || "",
       eloDeltas: state.phase === PHASE.FINISHED ? (state.eloDeltas || {}) : {},
       rematchBy: state.rematchBy || 0,
+      sessionBoard: this.sessionBoardList(state),
       seats: this.seatSnapshot(state),
       players: this.getPlayerList(state),
       host,
@@ -1015,13 +1021,9 @@ export class DoudizhuRoom extends RoomCore {
   }
 
   async afterAction(state) {
-    if (state.phase === PHASE.FINISHED) {
-      await this.broadcastState(state);
-      await this.setState(state);
-      return;
-    }
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
+    if (state.phase === PHASE.FINISHED) return;
     await this.kickBotIfTurn(state);
   }
 

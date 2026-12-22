@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#121110">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261212k" type="image/svg+xml">
+  <link rel="icon" href="img/icon.svg?v=20261222a" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261222a">
   <title>MiniArcade — 登录</title>
-  <link rel="stylesheet" href="style.css?v=20261212k">
-  <script src="a11y.js?v=20261212k"></script>
-  <script src="prefs.js?v=20261212k"></script>
-  <script src="settings.js?v=20261212k"></script>
+  <link rel="stylesheet" href="style.css?v=20261222a">
+  <script src="a11y.js?v=20261222a"></script>
+  <script src="prefs.js?v=20261222a"></script>
+  <script src="settings.js?v=20261222a"></script>
 </head>
 <body>
   <div class="app auth-app">
@@ -21,44 +22,44 @@
 
     <div class="auth-card">
       <!-- 三个页签 -->
-      <div class="auth-tabs">
-        <button class="auth-tab active" data-tab="login">登录</button>
-        <button class="auth-tab" data-tab="register">注册</button>
-        <button class="auth-tab" data-tab="recover">忘记密码</button>
+      <div class="auth-tabs" role="tablist" aria-label="账号操作切换">
+        <button type="button" class="auth-tab active" data-tab="login" role="tab" aria-selected="true" aria-controls="loginForm">登录</button>
+        <button type="button" class="auth-tab" data-tab="register" role="tab" aria-selected="false" aria-controls="registerForm" tabindex="-1">注册</button>
+        <button type="button" class="auth-tab" data-tab="recover" role="tab" aria-selected="false" aria-controls="recoverForm" tabindex="-1">忘记密码</button>
       </div>
 
       <!-- 登录 -->
       <form id="loginForm" class="auth-form">
-        <label class="field-label">账号</label>
+        <label class="field-label" for="loginUsername">账号</label>
         <input id="loginUsername" class="field-input" type="text" autocomplete="username" placeholder="3-20 位字母数字下划线" required>
-        <label class="field-label">密码</label>
+        <label class="field-label" for="loginPassword">密码</label>
         <input id="loginPassword" class="field-input" type="password" autocomplete="current-password" placeholder="密码" required>
         <button type="submit" class="btn auth-submit">登录</button>
       </form>
 
       <!-- 注册 -->
       <form id="registerForm" class="auth-form hidden">
-        <label class="field-label">账号（用于登录，不可重复）</label>
+        <label class="field-label" for="regUsername">账号（用于登录，不可重复）</label>
         <input id="regUsername" class="field-input" type="text" autocomplete="username" placeholder="字母、数字、下划线" required>
-        <label class="field-label">昵称（游戏里显示）</label>
+        <label class="field-label" for="regDisplayName">昵称（游戏里显示）</label>
         <input id="regDisplayName" class="field-input" type="text" placeholder="最多 12 字" required>
-        <label class="field-label">密码</label>
+        <label class="field-label" for="regPassword">密码</label>
         <input id="regPassword" class="field-input" type="password" autocomplete="new-password" placeholder="至少 8 位" required>
         <button type="submit" class="btn auth-submit">注册并登录</button>
       </form>
 
       <!-- 忘记密码 -->
       <form id="recoverForm" class="auth-form hidden">
-        <label class="field-label">账号</label>
+        <label class="field-label" for="recUsername">账号</label>
         <input id="recUsername" class="field-input" type="text" placeholder="你的账号" required>
-        <label class="field-label">恢复码</label>
+        <label class="field-label" for="recCode">恢复码</label>
         <input id="recCode" class="field-input" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" required>
-        <label class="field-label">新密码</label>
+        <label class="field-label" for="recPassword">新密码</label>
         <input id="recPassword" class="field-input" type="password" autocomplete="new-password" placeholder="至少 8 位" required>
         <button type="submit" class="btn auth-submit">重置密码</button>
       </form>
 
-      <p id="authMsg" class="auth-msg"></p>
+      <p id="authMsg" class="auth-msg" role="alert" aria-live="assertive"></p>
 
       <div id="guestBox" class="auth-guest-box">
         <div class="auth-guest-divider"><span>或者先试玩</span></div>
@@ -77,26 +78,26 @@
         <span class="credential-label">你的固定 UID</span>
         <div id="uidValue" class="credential-value"></div>
         <p class="credential-note">这是你的终身身份号，<b>永久不可修改</b>。朋友可凭它找到你，换设备也不会变。</p>
-        <button id="copyUidBtn" class="btn btn-ghost btn-small">复制 UID</button>
+        <button type="button" id="copyUidBtn" class="btn btn-ghost btn-small">复制 UID</button>
       </div>
 
       <div class="credential-card recovery-card">
         <span class="credential-label">密码恢复码</span>
         <div id="recoveryCode" class="credential-value recovery-value"></div>
         <p class="credential-note">忘记密码时靠它重置。服务器不保存原文，<b>之后无法再次查看</b>。</p>
-        <button id="copyRecoveryBtn" class="btn btn-ghost btn-small">复制恢复码</button>
+        <button type="button" id="copyRecoveryBtn" class="btn btn-ghost btn-small">复制恢复码</button>
       </div>
 
       <p class="recovery-hint">建议截图保存，或抄到备忘录里。</p>
-      <button id="continueBtn" class="btn auth-submit">我已保存，进入网站</button>
+      <button type="button" id="continueBtn" class="btn auth-submit">我已保存，进入网站</button>
     </div>
   </div>
-  <script src="guide-data.js?v=20261212k"></script>
-  <script src="guide.js?v=20261212k"></script>
-  <script src="nav.js?v=20261212k"></script>
-  <script src="sound-synth.js?v=20261212k"></script>
-  <script src="sound-files.js?v=20261212k"></script>
-  <script src="sound.js?v=20261212k"></script>
-  <script src="auth.js?v=20261212k"></script>
+  <script src="guide-data.js?v=20261222a"></script>
+  <script src="guide.js?v=20261222a"></script>
+  <script src="nav.js?v=20261222a"></script>
+  <script src="sound-synth.js?v=20261222a"></script>
+  <script src="sound-files.js?v=20261222a"></script>
+  <script src="sound.js?v=20261222a"></script>
+  <script src="auth.js?v=20261222a"></script>
 </body>
 </html>

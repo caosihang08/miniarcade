@@ -7,7 +7,7 @@
 //  - 胜率只写独立表 game_odds，不写 game_stats，不影响主积分与排行榜。
 //  - 计算是纯函数：同一局面重复计算结果逐位一致（测试里有断言）。
 import { getCurrentUser } from "./auth.js";
-import { json, parseJsonArray } from "./http.js";
+import { json, parseJsonArray, runBatch, stableStringify } from "./http.js";
 import { TRACK, ENTRIES, LANE_LEN, stepPiece, progressOf } from "./ludo-rules.js";
 import "../web/go-core.js";
 
@@ -167,13 +167,6 @@ function makeCounter(cap) {
       if (this.n > c) this.capped = true;
     }
   };
-}
-
-function stableStringify(value) {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
-  const keys = Object.keys(value).sort();
-  return "{" + keys.map((k) => JSON.stringify(k) + ":" + stableStringify(value[k])).join(",") + "}";
 }
 
 // 局面快照的 SHA-256（十六进制）：内存缓存与 D1 缓存的键
@@ -771,7 +764,7 @@ export async function computeAndStoreOdds(env, job) {
   });
 
   try {
-    await db.batch(rows.map((r) => db.prepare(ODDS_INSERT_SQL).bind(
+    await runBatch(db, rows.map((r) => db.prepare(ODDS_INSERT_SQL).bind(
       gameId, ply, r.seat, r.winProb, r.delta, core.method, core.computeMs, hash, now
     )));
   } catch (e) {
@@ -822,12 +815,18 @@ export async function handleOdds(pathname, request, env) {
       || participants.includes(user.userId);
     if (!isParticipant) return json({ error: "只能查看自己参与的对局胜率" }, 403);
   } else {
-    // 对局还没结算（games 行未写）：用 T0 事件表确认"我确实在这一局里"，
-    // 服务端权威、可索引、不会退化成全表扫描。
+    // 对局还没结算（games 行未写）：先查 T0 事件本人记录，再兜底核验是否正在该局房间内（避免后手玩家首步前 404）
     const mine = await db.prepare(
       "SELECT 1 AS ok FROM game_events WHERE game_id = ? AND actor_user_id = ? LIMIT 1"
     ).bind(gameId, user.userId).first();
-    if (!mine) return json({ error: "对局不存在" }, 404);
+    if (!mine) {
+      const liveMatch = await db.prepare(
+        `SELECT 1 AS ok FROM game_events ge
+           JOIN game_stats gs ON gs.active_room = ge.room_id AND gs.user_id = ? AND gs.active_at > ?
+          WHERE ge.game_id = ? AND ge.room_id != '' LIMIT 1`
+      ).bind(user.userId, Date.now() - 2 * 60 * 60 * 1000, gameId).first().catch(() => null);
+      if (!liveMatch) return json({ error: "对局不存在" }, 404);
+    }
   }
 
   const { results } = await db.prepare(
@@ -850,7 +849,6 @@ export async function handleOdds(pathname, request, env) {
     note: ODDS_NOTE,
     methods: [...new Set(rows.map((r) => r.method))],
     degradedRows: rows.filter((r) => DEGRADED_METHODS.has(r.method)).length,
-    stats: getOddsStats(),
     rows
   });
 }

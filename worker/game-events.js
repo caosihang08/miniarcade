@@ -2,7 +2,7 @@
 // 这里只做"记录"与"查询"：事件类型白名单、payload 规范化与哈希、幂等写入、按对局/按用户查询。
 // 不参与任何对局判定 —— 埋点方只负责把服务端已经判定的事实交过来。
 import { getCurrentUser } from "./auth.js";
-import { json, parseJsonArray } from "./http.js";
+import { json, parseJsonArray, stableStringify } from "./http.js";
 
 // 事件类型白名单：扩展现有战报分级，供成就 / 复盘 / 胜率共用。
 // 新增类型必须同时写进 innovation-log.md。
@@ -36,15 +36,6 @@ const MAX_GAME_EVENTS = 500;   // 单局事件上限，防止一次拉全表
 const MAX_USER_EVENTS = 100;   // 按用户查最近 N 条的上限
 const DEFAULT_USER_EVENTS = 20;
 const GAME_ID_RE = /^[\w.:-]{1,64}$/;
-
-// 稳定序列化：对象键按字典序排好，保证同一事件重复投递得到逐字节相同的 JSON，
-// 从而得到相同的 payload_hash（幂等的前提）。
-function stableStringify(value) {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
-  const keys = Object.keys(value).sort();
-  return "{" + keys.map((k) => JSON.stringify(k) + ":" + stableStringify(value[k])).join(",") + "}";
-}
 
 export function normalizePayload(payload) {
   try {

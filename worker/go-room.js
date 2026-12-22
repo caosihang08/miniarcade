@@ -46,14 +46,16 @@ export class GoRoom extends RoomCore {
   }
 
   async afterConnect({ server, state, player, name, justStarted }) {
-    server.send(JSON.stringify({
-      type: "welcome",
-      player,
-      roomId: state.roomId,
-      ...this.snapshotFor(state, player),
-      players: this.getPlayerList(state),
-      ...hostInfo(state)
-    }));
+    try {
+      server.send(JSON.stringify({
+        type: "welcome",
+        player,
+        roomId: state.roomId,
+        ...this.snapshotFor(state, player),
+        players: this.getPlayerList(state),
+        ...hostInfo(state)
+      }));
+    } catch (e) { /* 已断 */ }
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
     this.broadcast({ type: "presence", action: "join", player, name }, server);
     if (justStarted) this.broadcast({ type: "started" });
@@ -94,7 +96,14 @@ export class GoRoom extends RoomCore {
   }
 
   kickBotIfTurn(state) {
-    if (state.phase === PHASE.PLAYING && isBot(state, state.go.current)) this.scheduleBotMove();
+    if (state.phase === PHASE.PLAYING && isBot(state, state.go.current)) return this.scheduleBotMove();
+    return Promise.resolve();
+  }
+
+  onSeatVacated(state) {
+    if (state.phase === PHASE.FINISHED && this.seatedCount(state) < 2) {
+      this.resetBoard(state);
+    }
   }
 
   onSeatsExpired(state) {
@@ -112,12 +121,15 @@ export class GoRoom extends RoomCore {
 
   // ===== 消息入口 =====
   async webSocketMessage(ws, message) {
+    if (typeof message === "string" && message.length > 32768) return;
     if (this.tryFastPong(ws, message)) return;
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
-    const a = ws.deserializeAttachment();
-    if (!a) return;
-    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+    await this.runExclusive(async () => {
+      const a = ws.deserializeAttachment();
+      if (!a || a.kicked) return;
+      await this.dispatchMessage(ws, a, data);
+    });
   }
 
   async dispatchMessage(ws, a, data) {
@@ -168,7 +180,8 @@ export class GoRoom extends RoomCore {
     if (state.phase !== PHASE.WAITING) return this.err(ws, "对局开始后不能修改路数与让子");
     if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以修改对局设置");
     const size = SIZES.includes(Number(data && data.size)) ? Number(data.size) : state.go.size;
-    const handicap = Math.max(0, Math.min(9, Number(data && data.handicap) | 0));
+    const rawH = (data && data.handicap !== undefined) ? Number(data.handicap) : state.go.handicap;
+    const handicap = Math.max(0, Math.min(9, rawH | 0));
     state.go = Go.newState(size, handicap);
     await this.setState(state);
     await this.broadcastState(state);
@@ -277,7 +290,7 @@ export class GoRoom extends RoomCore {
 
     this.broadcast(payload);
     await this.setState(state);
-    if (isBot(state, go.current)) this.scheduleBotMove();
+    await this.kickBotIfTurn(state);
   }
 
   resultText(go) {
@@ -289,7 +302,7 @@ export class GoRoom extends RoomCore {
 
   // ===== 人机：与真人走同一套落盘 / 广播，只是跳过身份校验 =====
   scheduleBotMove() {
-    this.bot.schedule(420);
+    return this.bot.schedule(420);
   }
 
   // alarm 到点：重新读状态确认轮到电脑再落子（DO 休眠后到点仍会触发）
@@ -298,7 +311,14 @@ export class GoRoom extends RoomCore {
     if (state.phase !== PHASE.PLAYING || !isBot(state, state.go.current)) return;
     const seat = state.go.current;
     const level = state.bots[String(seat)].level;
-    const mv = Go.aiMove(state.go, level, { seed: Date.now() });
+    // Workers 同步执行期间 Date.now() 冻结，通过既有 opts.playouts 按路数给定确定性预算，避免 19 路 2000 次全跑触发 CPU 熔断
+    const sz = Number(state.go && state.go.size) || 19;
+    const playoutTable = sz >= 19
+      ? { easy: 24, normal: 60, hard: 120 }
+      : sz >= 13
+        ? { easy: 36, normal: 90, hard: 180 }
+        : { easy: 48, normal: 150, hard: 320 };
+    const mv = Go.aiMove(state.go, level, { seed: Date.now(), playouts: playoutTable[level] || 90 });
     this.accrue(state, seat);
     if (mv && !mv.pass && Number.isInteger(mv.row) && Number.isInteger(mv.col)) {
       const res = Go.play(state.go, mv.row, mv.col);
@@ -321,13 +341,14 @@ export class GoRoom extends RoomCore {
     });
   }
 
-  // 电脑替对手同意重开：到点重新确认邀请还在且发起者仍在座
+  // 电脑替对手同意重开：到点重新确认邀请还在、发起者仍在座且对手仍全是电脑
   async autoAgreeRematch(p) {
     if (!p) return;
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== p.player) return;
     if (p.pid && !this.isSeatOwner(st, p.player, p.pid)) return;
-    await this.applyRestart(st);
+    if (!othersAllBots(st, p.player)) return;
+    if (!(await this.applyRestart(st))) return;
     // 上一局的电脑已经销毁：让新补上的这台全新电脑说一声
     const botSeat = firstBotSeat(st, p.player);
     if (botSeat && st.phase === PHASE.PLAYING) botRematchLine(this, st, botSeat);
@@ -360,13 +381,13 @@ export class GoRoom extends RoomCore {
   }
 
   async applyRestart(state) {
-    const wasFinished = state.phase === PHASE.FINISHED;
+    if (state.phase !== PHASE.FINISHED) return false;
     const by = state.restartRequestedBy;
     const prevGameId = state.eventGameId || "";
     this.reseatBotsForNewGame(state);   // 上一局的电脑已销毁：这里补一台全新的临时人机
     this.resetBoard(state);
     // T0 埋点：重开属于新一局的事件，seq 从 0 起
-    if (wasFinished) this.emitGameEvent(state, "rematch", by, { by, prevGameId });
+    this.emitGameEvent(state, "rematch", by, { by, prevGameId });
     await this.setState(state);
     if (state.phase === PHASE.PLAYING) await this.markLive(state);
     await this.broadcastState(state);
@@ -374,8 +395,9 @@ export class GoRoom extends RoomCore {
       this.broadcast({ type: "started" });
       this.broadcast({ type: "system", text: "新的一局开始了" });
       botGreeting(this, state);
-      if (isBot(state, state.go.current)) this.scheduleBotMove();
+      await this.kickBotIfTurn(state);
     }
+    return true;
   }
 
   async handleRestartAccept(ws, a, state) {
@@ -636,8 +658,8 @@ export class GoRoom extends RoomCore {
              losses = losses + excluded.losses,
              draws = draws + excluded.draws,
              rating = MAX(100, rating + ?),
-             bot_day = excluded.bot_day,
-             bot_gain = excluded.bot_gain,
+             bot_day = CASE WHEN excluded.bot_day != '' THEN excluded.bot_day ELSE game_stats.bot_day END,
+             bot_gain = CASE WHEN excluded.bot_day != '' THEN excluded.bot_gain ELSE game_stats.bot_gain END,
              updated_at = excluded.updated_at`
         ).bind(s.pid, s.name, win, loss, draw, clampRating(BASE_RATING + d),
           p.botDay || "", p.botGain || 0, now, d)
@@ -786,12 +808,15 @@ export class GoRoom extends RoomCore {
     state.go = Go.newState(state.go.size, state.go.handicap);
     state.restartRequestedBy = null;
     state.undoRequestedBy = null;
+    state.lastStepMs = 0;
+    state.lastStepSeat = 0;
     state.phase = this.seatedCount(state) === 2 ? PHASE.PLAYING : PHASE.WAITING;
     if (state.phase === PHASE.PLAYING) {
       this.beginEventStream(state);
       this.startClock(state);
       this.noteOdds(state, 0, this.oddsSnapshot(state));   // T6：新一局的开局局面（ply=0）
     } else {
+      state.eventGameId = "";
       state.turnStartedAt = 0;
       state.gameStartedAt = 0;
       state.elapsed = { "1": 0, "2": 0 };
@@ -816,6 +841,7 @@ export class GoRoom extends RoomCore {
       serverNow: Date.now(),
       seatedCount: this.seatedCount(state),
       maxSeats: 2,
+      sessionBoard: this.sessionBoardList(state),
       ...hostInfo(state)
     };
   }

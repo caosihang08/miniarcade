@@ -86,20 +86,30 @@ export function snakeDeltas({ ranks = [] } = {}) {
     const pos = 1 - (2 * (rank - 1)) / (n - 1);   // 第 1 名 +1、末位 −1
     return K * pos;
   });
-  // 并列名次时 raw 均值可能非 0：先去均值再取整并逐个 ±1 归零，避免把所有偏差扣到第 0 人头上
+  // 并列名次时 raw 均值可能非 0：先去均值再取整，并按最大小数误差对称归零（不偏袒 0 号位）
   const mean = raw.reduce((a, b) => a + b, 0) / n;
-  const out = raw.map((v) => Math.round(v - mean));
+  const exact = raw.map((v) => v - mean);
+  const out = exact.map((v) => Math.round(v));
   let sum = out.reduce((a, b) => a + b, 0);
-  for (let i = 0; sum !== 0 && i < n; i++) {
+  if (sum !== 0) {
     const step = sum > 0 ? -1 : 1;
-    out[i] += step;
-    sum += step;
+    // sum > 0 需减 1：优先调整原本向上舍入最多的位置（out[i] - exact[i] 最大）
+    // sum < 0 需加 1：优先调整原本向下舍入最多的位置（exact[i] - out[i] 最大）
+    const order = out.map((_, i) => i).sort((a, b) => {
+      const errA = sum > 0 ? (out[a] - exact[a]) : (exact[a] - out[a]);
+      const errB = sum > 0 ? (out[b] - exact[b]) : (exact[b] - out[b]);
+      return errB - errA || (Number(ranks[a]) - Number(ranks[b]));
+    });
+    for (let k = 0; sum !== 0 && k < order.length; k++) {
+      out[order[k]] += step;
+      sum += step;
+    }
   }
   return out;
 }
 
 // 斗地主：地主 1 人 vs 农民 2 人的「队伍 Elo」。
-// 地主按「农民平均分」算期望；两农民各分摊一半。整数化且零和（不出现小数累积）。
+// 地主按「农民平均分」算期望；两农民各分摊一半。整数化、严格零和且保底 ±1 分。
 export function doudizhuDeltas({
   landlordRating = BASE_RATING,
   farmerRatings = [],
@@ -111,7 +121,9 @@ export function doudizhuDeltas({
   const avgRating = farmerRatings.reduce((a, b) => a + (Number(b) || 0), 0) / n;
   const avgGames = farmerGames.reduce((a, b) => a + (Number(b) || 0), 0) / n;
   const d = pairDelta(landlordRating, avgRating, landlordWon ? 1 : 0, landlordGames, avgGames);
-  const per = Math.round(d / n);
+  const sign = landlordWon ? 1 : -1;
+  const mag = Math.max(1, Math.round(Math.abs(d) / n));
+  const per = sign * mag;
   return { landlord: per * n, farmers: farmerRatings.map(() => -per) };
 }
 

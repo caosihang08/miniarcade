@@ -71,6 +71,13 @@ const MiniArcadePrefs = (() => {
   let state = load();
   const listeners = new Set();
 
+  const THEME_COLORS = {
+    dark: "#14110e",
+    light: "#ede5d4",
+    emerald: "#0d1616",
+    crimson: "#170f13"
+  };
+
   function apply() {
     const html = document.documentElement;
     html.dataset.theme = state.theme;
@@ -79,6 +86,8 @@ const MiniArcadePrefs = (() => {
     html.dataset.uid = state.showUid ? "1" : "0";
     html.dataset.tapConfirm = state.tapConfirm ? "1" : "0";
     html.dataset.guide = state.guide ? "1" : "0";
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute("content", THEME_COLORS[state.theme] || THEME_COLORS.dark);
   }
 
   function save() {

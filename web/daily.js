@@ -156,31 +156,34 @@
   }
 
   async function submitMove(move, onApplied) {
-    if (submitting || solved) return;
+    if (submitting || solved || !puzzle) return;
+    const targetId = puzzle.id;
     submitting = true;
     try {
       const res = await fetch("/api/daily/puzzle/solve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          puzzleId: puzzle.id,
+          puzzleId: targetId,
           move,
-          elapsedMs: Date.now() - startAt
+          elapsedMs: Date.now() - startAt,
+          startedToken: (state && state.startedToken) || ""
         })
       });
       const data = await res.json();
+      if (!puzzle || puzzle.id !== targetId) return;
       if (data.correct) {
         solved = true;
         clearInterval(timerHandle);
         if (onApplied) onApplied(data);
         showFeedback(true, data.message || "挑战成功！", data.explanation || "");
-        if (window.MiniArcadeSound) MiniArcadeSound.play("win");
-        if (window.MiniArcadeHaptics) MiniArcadeHaptics.pulse("win");
+        if (window.MiniArcadeSound) MiniArcadeSound.win();
+        if (window.MiniArcadeHaptics) MiniArcadeHaptics.win();
         if (data.quests) renderQuests(data.quests, data.streak, state.loggedIn);
       } else {
         showFeedback(false, data.message || "这步不太对，再想想！");
-        if (window.MiniArcadeSound) MiniArcadeSound.play("error");
-        if (window.MiniArcadeHaptics) MiniArcadeHaptics.pulse("error");
+        if (window.MiniArcadeSound) MiniArcadeSound.penalty();
+        if (window.MiniArcadeHaptics) MiniArcadeHaptics.impact();
       }
     } catch (e) {
       showFeedback(false, "网络异常，请稍后再试");
@@ -234,7 +237,7 @@
         chessSelected = { r, c };
         const moves = MiniArcadeChess.legalMoves(chessBoard, "r", { r, c });
         chessTargets = moves.map((m) => ({ r: m.to.r, c: m.to.c }));
-        if (window.MiniArcadeSound) MiniArcadeSound.play("click");
+        if (window.MiniArcadeSound) MiniArcadeSound.seat();
       } else {
         chessSelected = null;
         chessTargets = [];
@@ -252,7 +255,9 @@
     for (const [r, c, col] of puzzle.stones || []) {
       goGrid[r * N + c] = col;
     }
-    goApi = MiniArcadeGoBoard.mount(el("dailyGoBoard"), N, { hover: true });
+    if (!goApi || goApi.size !== N) {
+      goApi = MiniArcadeGoBoard.mount(el("dailyGoBoard"), N, { hover: true });
+    }
     const draw = (last) => {
       goApi.render({ board: goGrid, lastMove: last || null, interactive: !solved, current: 1 });
     };
@@ -293,24 +298,43 @@
     return y;
   }
 
+  let tetrisDpr = 0;
+  function tetrisThemePalette() {
+    const theme = document.documentElement.dataset.theme || "dark";
+    if (theme === "light") return { bg: "#ede7dc", grid: "rgba(0,0,0,0.08)" };
+    if (theme === "emerald") return { bg: "#101e1a", grid: "rgba(216,238,228,0.08)" };
+    if (theme === "crimson") return { bg: "#1d1114", grid: "rgba(244,218,220,0.08)" };
+    return { bg: "#171614", grid: "rgba(255,255,255,0.06)" };
+  }
+
   function drawTetris(clearedFlash) {
     const cv = el("dailyTetrisCanvas");
     if (!cv) return;
+    const cssW = 280, cssH = 336;
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    if (tetrisDpr !== dpr || cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+      tetrisDpr = dpr;
+      cv.style.width = cssW + "px";
+      cv.style.height = cssH + "px";
+      cv.width = Math.round(cssW * dpr);
+      cv.height = Math.round(cssH * dpr);
+    }
     const ctx = cv.getContext("2d");
-    const cw = cv.width / TCOLS;
-    const ch = cv.height / TVIS_ROWS;
-    const light = document.documentElement.dataset.theme === "light";
-    ctx.fillStyle = light ? "#ede7dc" : "#171614";
-    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cw = cssW / TCOLS;
+    const ch = cssH / TVIS_ROWS;
+    const pal = tetrisThemePalette();
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, cssW, cssH);
 
     // 网格线
-    ctx.strokeStyle = light ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.06)";
+    ctx.strokeStyle = pal.grid;
     ctx.lineWidth = 1;
     for (let r = 0; r <= TVIS_ROWS; r++) {
-      ctx.beginPath(); ctx.moveTo(0, r * ch); ctx.lineTo(cv.width, r * ch); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, r * ch); ctx.lineTo(cssW, r * ch); ctx.stroke();
     }
     for (let c = 0; c <= TCOLS; c++) {
-      ctx.beginPath(); ctx.moveTo(c * cw, 0); ctx.lineTo(c * cw, cv.height); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(c * cw, 0); ctx.lineTo(c * cw, cssH); ctx.stroke();
     }
 
     // 已有盘面
@@ -394,7 +418,7 @@
     });
   }
 
-  function mountPuzzle() {
+  function mountPuzzle(opts = {}) {
     solved = false;
     clearFeedback();
     el("puzzleHintText").classList.add("hidden");
@@ -404,7 +428,8 @@
     el("dailyTetrisWrap").classList.add("hidden");
 
     el("puzzleBadge").textContent = (TYPE_LABEL[puzzle.type] || puzzle.type) + ` · #${puzzle.index + 1}/${puzzle.total}`;
-    el("puzzleTitle").textContent = puzzle.title + (puzzle.isToday ? "（今日精选）" : "（练习题）");
+    const solvedBadge = (puzzle.isToday && state && state.solvedToday) ? " · 已通关" : "";
+    el("puzzleTitle").textContent = puzzle.title + (puzzle.isToday ? "（今日精选）" : "（练习题）") + solvedBadge;
     el("puzzleTodayBtn").classList.toggle("hidden", !!puzzle.isToday);
 
     if (puzzle.type === "chess") {
@@ -417,7 +442,11 @@
       el("puzzleGoal").textContent = `调整当前 ${puzzle.piece} 块的方向与列位，落块一次消除 ${puzzle.goalLines} 行！（支持键盘 ←/→/↑/空格）`;
       setupTetris();
     }
-    startTimer();
+    if (puzzle.isToday && state && state.solvedToday && !opts.preserveTimer) {
+      const sec = state.myElapsedMs ? Math.max(1, Math.round(state.myElapsedMs / 1000)) : 0;
+      showFeedback(true, "今日挑战已通关！", sec ? `你的通关用时：${sec} 秒，仍可自由重练或切换其他题目。` : "仍可自由重练或切换其他题目。");
+    }
+    if (!opts.preserveTimer) startTimer();
   }
 
   async function loadDaily(index) {
@@ -445,7 +474,7 @@
     el("puzzleHintText").classList.remove("hidden");
   });
   el("puzzleResetBtn").addEventListener("click", () => {
-    if (puzzle) mountPuzzle();
+    if (puzzle) mountPuzzle({ preserveTimer: true });
   });
   el("puzzlePrevBtn").addEventListener("click", () => {
     if (!puzzle) return;
@@ -464,12 +493,18 @@
 
   document.addEventListener("keydown", (e) => {
     if (!puzzle || puzzle.type !== "tetris" || solved) return;
-    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+    if (e.target && e.target.closest && e.target.closest("input, textarea, select, button, a")) return;
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") { e.preventDefault(); moveTetris(-1); }
     else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") { e.preventDefault(); moveTetris(1); }
     else if (e.key === "ArrowUp" || e.key === "w" || e.key === "W" || e.key === "r" || e.key === "R") { e.preventDefault(); rotTetris(); }
     else if (e.key === " " || e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); dropTetris(); }
   });
+
+  if (window.MiniArcadeSettings && typeof MiniArcadeSettings.subscribe === "function") {
+    MiniArcadeSettings.subscribe((key) => {
+      if ((key === "theme" || key === "*") && puzzle && puzzle.type === "tetris") drawTetris(false);
+    });
+  }
 
   loadDaily();
 })();

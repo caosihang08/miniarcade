@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS users (
   created_at INTEGER NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_users_guest_created ON users(is_guest, created_at);
+
 -- UID 分配计数器
 CREATE TABLE IF NOT EXISTS counters (
   k TEXT PRIMARY KEY,
@@ -27,6 +29,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_id TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
 -- 登录失败计数：按 IP 限流，防撞库
 CREATE TABLE IF NOT EXISTS login_fails (
@@ -34,6 +38,7 @@ CREATE TABLE IF NOT EXISTS login_fails (
   count INTEGER NOT NULL DEFAULT 0,
   window_start INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_login_fails_window ON login_fails(window_start);
 
 -- 房间号表：房间空置后由 Durable Object 回收删除
 -- created_at 创建时间；last_active_at 最后一次有人进房的时间（用于孤儿清理）
@@ -53,6 +58,8 @@ CREATE TABLE IF NOT EXISTS rooms (
 );
 
 CREATE INDEX IF NOT EXISTS idx_rooms_public ON rooms(is_public, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rooms_match ON rooms(is_public, game, phase, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rooms_host ON rooms(host_user_id, updated_at DESC);
 
 -- 个人偏好：设置与新手指引进度，跟着账号走（换设备可恢复）
 -- 空字符串表示"这个字段没有存过"，PUT 时用于保留原值
@@ -86,6 +93,8 @@ CREATE TABLE IF NOT EXISTS games (
 CREATE INDEX IF NOT EXISTS idx_games_black ON games(black_user_id, played_at DESC);
 CREATE INDEX IF NOT EXISTS idx_games_white ON games(white_user_id, played_at DESC);
 CREATE INDEX IF NOT EXISTS idx_games_played ON games(played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_games_game ON games(game, played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_games_multi ON games(played_at DESC) WHERE players_json != '';
 
 -- 留言板：每个用户一块，公开可读
 CREATE TABLE IF NOT EXISTS messages (
@@ -99,6 +108,7 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_board ON messages(board_user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_from ON messages(from_user_id, board_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_from_time ON messages(from_user_id, created_at DESC);
 
 -- 按游戏分开的战绩与积分（多游戏支持）
 CREATE TABLE IF NOT EXISTS game_stats (
@@ -183,8 +193,7 @@ CREATE TABLE IF NOT EXISTS game_odds (
   PRIMARY KEY (game_id, ply, seat)
 );
 
-CREATE INDEX IF NOT EXISTS idx_game_odds_game ON game_odds(game_id, ply, seat);
-CREATE INDEX IF NOT EXISTS idx_game_odds_hash ON game_odds(position_hash, game_id);
+CREATE INDEX IF NOT EXISTS idx_game_odds_hash ON game_odds(position_hash, computed_at DESC);
 
 -- 对局复盘报告（T3 AI 复盘教练，与 migrate-v16.sql 一致）：
 -- 一局一份，主键 game_id；第一次请求时预计算并落库，之后直接读缓存（回放播放不卡顿）。
@@ -276,6 +285,9 @@ CREATE INDEX IF NOT EXISTS idx_challenges_opponent ON challenges(opponent_user_i
 CREATE INDEX IF NOT EXISTS idx_challenges_deadline ON challenges(status, turn_deadline);
 -- 保留期清理用：已结束的挑战书按 finished_at 批量删除
 CREATE INDEX IF NOT EXISTS idx_challenges_finished ON challenges(status, finished_at);
+-- 原子约束：同一对玩家同款游戏同时最多一局活跃挑战书（防并发重复建单）
+CREATE UNIQUE INDEX IF NOT EXISTS idx_challenges_active_pair
+  ON challenges(game, challenger_user_id, opponent_user_id) WHERE status = 'active';
 
 -- 人机局每日加分流水（P1 周上限 / 递减收益，与 migrate-v21.sql 一致）：
 -- 每天每人每款游戏一行，只记实际入账的正分（输棋不写行），用于计算本周累计。
@@ -350,3 +362,4 @@ CREATE TABLE IF NOT EXISTS room_invites (
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_invites_to ON room_invites(to_user_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_invites_expires ON room_invites(expires_at);

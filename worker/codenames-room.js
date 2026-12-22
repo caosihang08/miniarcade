@@ -1,8 +1,13 @@
 // MiniArcade 第十款：行动代号（Codenames · 2–12 人词盘推理派对）
 // 服务端权威：词库与阵营色表仅留在服务端；非队长与观战者绝拿不到未翻开卡牌的真实颜色。
 import { RoomCore } from "./room-core.js";
-import { gamesPlayed, clampRating, BASE_RATING, dayKey } from "./rating.js";
+import {
+  gamesPlayed, BASE_RATING, dayKey, pairDelta,
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain
+} from "./rating.js";
 import { hostInfo } from "./room-host.js";
+import { loadGameStatsMap, loadWeeklyBotGains, upsertGameStatsStmt, upsertBotGainStmt } from "./room-settle.js";
+import { runBatch } from "./http.js";
 import { isBotPid, botLevelAt, BotScheduler, addBot, removeBot } from "./ai-bot.js";
 import * as CN from "./codenames-rules.js";
 
@@ -58,17 +63,28 @@ export class CodenamesRoom extends RoomCore {
     state.phase = PHASE.FINISHED;
     state.reason = "abort";
     state.winner = "";
+    if (state.game) {
+      state.game.step = "finished";
+      state.game.reason = "abort";
+      state.game.winner = "";
+    }
     this.broadcast({ type: "system", text: "有成员离席，本局作废" });
     return true;
   }
 
   async leaveDuringPlay(ws, a, state) {
     this.stopAiTimer();
+    await this.cancelTimer("ai");
     state.phase = PHASE.FINISHED;
     state.reason = "abort";
     state.winner = "";
-    await this.broadcastState(state);
+    if (state.game) {
+      state.game.step = "finished";
+      state.game.reason = "abort";
+      state.game.winner = "";
+    }
     await this.setState(state);
+    await this.broadcastState(state);
     await this.clearLive(state);
     this.broadcast({ type: "system", text: `${a.name} 离开了房间，本局作废` });
     return true;
@@ -115,12 +131,15 @@ export class CodenamesRoom extends RoomCore {
   }
 
   async webSocketMessage(ws, message) {
+    if (typeof message === "string" && message.length > 32768) return;
     if (this.tryFastPong(ws, message)) return;
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
-    const a = ws.deserializeAttachment();
-    if (!a) return;
-    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+    await this.runExclusive(async () => {
+      const a = ws.deserializeAttachment();
+      if (!a || a.kicked) return;
+      await this.dispatchMessage(ws, a, data);
+    });
   }
 
   async dispatchMessage(ws, a, data) {
@@ -146,26 +165,13 @@ export class CodenamesRoom extends RoomCore {
     }
   }
 
-  async webSocketClose(ws) {
-    await this.runExclusive(() => this.handleClose(ws));
-  }
-
-  async webSocketError(ws) {
-    await this.runExclusive(() => this.handleClose(ws));
-  }
-
-  async alarm() {
-    await this.runExclusive(async () => {
-      const state = await this.getState();
-      const expired = await this.settleExpiredSeats(state);
-      if (expired.removed) {
-        if (await this.hostVacancy(state)) return;
-        await this.broadcastState(state);
-      }
-      if (state.phase === PHASE.PLAYING) {
-        await this.maybeRunAiTurn(state);
-      }
-    });
+  async onTimer(t) {
+    if (t.kind === "ai") {
+      await this.runExclusive(async () => {
+        const state = await this.getState();
+        if (state.phase === PHASE.PLAYING) await this.maybeRunAiTurn(state);
+      });
+    }
   }
 
   isSpymasterSeat(state, seat) {
@@ -195,16 +201,24 @@ export class CodenamesRoom extends RoomCore {
     const spectators = new Map();
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
-      if (!a || a.player !== 0) continue;
+      if (!a || a.kicked || a.player !== 0) continue;
       const key = a.pid || a.name;
       if (!spectators.has(key)) {
-        spectators.set(key, { player: 0, name: a.name, uid: a.uid || "", connected: true, silent: !!a.silent });
+        spectators.set(key, {
+          player: 0, name: a.name, uid: a.uid || "", connected: true,
+          silent: !!a.silent, isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
+        });
       } else if (a.silent) {
         spectators.get(key).silent = true;
       }
     }
     for (const sp of spectators.values()) {
-      if (!sp.silent) list.push({ player: 0, name: sp.name, uid: sp.uid, connected: true });
+      if (!sp.silent) {
+        list.push({
+          player: 0, name: sp.name, uid: sp.uid, connected: true,
+          isHost: sp.isHost, joinedAt: sp.joinedAt
+        });
+      }
     }
     return list;
   }
@@ -255,8 +269,8 @@ export class CodenamesRoom extends RoomCore {
       }
     }
     state.roles[String(a.player)] = { team, role };
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
   }
 
   async handleBot(ws, a, state, data, adding) {
@@ -277,8 +291,8 @@ export class CodenamesRoom extends RoomCore {
       removeBot(state, seat);
       delete state.roles[String(seat)];
     }
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
   }
 
   async handleStart(ws, a, state) {
@@ -304,8 +318,8 @@ export class CodenamesRoom extends RoomCore {
     state.rematchBy = 0;
     this.beginEventStream(state);
 
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
     await this.markLive(state);
     this.scheduleAiIfNeeded(state);
   }
@@ -324,6 +338,8 @@ export class CodenamesRoom extends RoomCore {
     const needRole = g.step === "clue" ? "spymaster" : "operative";
     // 若当前回合对应角色没有真人（全电脑或该队仅 1 名队员充当猜手时由 AI 队长代发线索），自动托管
     if (!this.teamHasHumanInRole(state, g.turn, needRole)) {
+      // 同步挂持久化 DO alarm 兜底，防止休眠丢 setTimeout 死锁
+      this.ctx.waitUntil(this.queueTimer("ai", Date.now() + 1800).catch(() => {}));
       this._aiTimer = setTimeout(() => {
         this._aiTimer = null;
         this.runExclusive(async () => {
@@ -341,20 +357,29 @@ export class CodenamesRoom extends RoomCore {
     if (g.step === "clue" && !this.teamHasHumanInRole(state, team, "spymaster")) {
       const clue = CN.aiPickClue(g, team);
       CN.applyClue(g, team, clue.word, clue.count, "AI 队长");
-      await this.broadcastState(state);
       await this.setState(state);
+      await this.broadcastState(state);
       this.scheduleAiIfNeeded(state);
       return;
     }
     if (g.step === "guess" && !this.teamHasHumanInRole(state, team, "operative")) {
+      // 防止借 count=0（无限猜）让 AI 队员一回合扫盘：最多按线索数（0 视作 1）猜完即主动结束回合
+      const limit = Math.max(1, Number(g.clue && g.clue.count) || 1);
+      if ((Number(g.guessesMade) || 0) >= limit) {
+        CN.applyEndTurn(g, team, "AI 队员");
+        await this.setState(state);
+        await this.broadcastState(state);
+        this.scheduleAiIfNeeded(state);
+        return;
+      }
       const idx = CN.aiPickGuess(g, team);
       if (idx >= 0) {
         CN.applyGuess(g, team, idx, "AI 队员");
         if (g.step === "finished") {
           await this.finishGame(state);
         } else {
-          await this.broadcastState(state);
           await this.setState(state);
+          await this.broadcastState(state);
           this.scheduleAiIfNeeded(state);
         }
       }
@@ -367,8 +392,8 @@ export class CodenamesRoom extends RoomCore {
     if (!role || role.role !== "spymaster") return this.err(ws, "只有本队队长可以发送线索");
     const res = CN.applyClue(state.game, role.team, data.word, data.count, a.name);
     if (res.error) return this.err(ws, res.error);
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
     this.scheduleAiIfNeeded(state);
   }
 
@@ -383,8 +408,8 @@ export class CodenamesRoom extends RoomCore {
     if (state.game.step === "finished") {
       await this.finishGame(state);
     } else {
-      await this.broadcastState(state);
       await this.setState(state);
+      await this.broadcastState(state);
       this.scheduleAiIfNeeded(state);
     }
   }
@@ -397,19 +422,20 @@ export class CodenamesRoom extends RoomCore {
     }
     const res = CN.applyEndTurn(state.game, role.team, a.name);
     if (res.error) return this.err(ws, res.error);
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
     this.scheduleAiIfNeeded(state);
   }
 
   async finishGame(state) {
     this.stopAiTimer();
+    await this.cancelTimer("ai");
     state.phase = PHASE.FINISHED;
     state.finishedAt = Date.now();
     state.winner = state.game.winner;
     state.reason = state.game.reason;
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
     await this.settleResult(state);
   }
 
@@ -421,76 +447,114 @@ export class CodenamesRoom extends RoomCore {
 
     const seated = this.seatedSeats(state);
     const winTeam = state.winner;
-    this.judgeSettle(state, seated.map((n) => ({
-      seat: n,
-      won: !!(state.roles[String(n)] && state.roles[String(n)].team === winTeam)
-    })));
-
     const db = this.env.DB;
-    if (!db || !winTeam) return;
-    const humans = seated.filter((n) => !this.isBotSeat(state, n));
-    if (!humans.length) return;
-    const hasBot = seated.some((n) => this.isBotSeat(state, n));
-    const now = Date.now();
-    const today = dayKey(now);
-    const pids = humans.map((n) => state.seats[String(n)].pid);
-    const ph = pids.map(() => "?").join(",");
-    const existingRows = (await db.prepare(
-      `SELECT user_id, rating FROM game_stats WHERE game = 'codenames' AND user_id IN (${ph})`
-    ).bind(...pids).all().catch(() => ({ results: [] }))).results || [];
-    const ratingMap = new Map(existingRows.map((r) => [r.user_id, Number(r.rating) || BASE_RATING]));
+    if (db && winTeam) {
+      const humans = seated.filter((n) => !this.isBotSeat(state, n));
+      if (humans.length) {
+        const now = Date.now();
+        const today = dayKey(now);
+        const pids = humans.map((n) => state.seats[String(n)].pid).filter(Boolean);
+        const statsMap = await loadGameStatsMap(db, "codenames", pids);
+        const hasBot = seated.some((n) => this.isBotSeat(state, n));
+        const weeklyGain = hasBot ? await loadWeeklyBotGains(db, "codenames", pids, now) : new Map();
 
-    const stmts = [];
-    const scoreRows = [];
-    for (const n of humans) {
-      const s = state.seats[String(n)];
-      const team = state.roles[String(n)]?.team || "red";
-      const won = team === winTeam;
-      const oldRating = ratingMap.get(s.pid) || BASE_RATING;
-      let delta = won ? 16 : -14;
-      if (hasBot && delta > 0) delta = Math.max(1, Math.round(delta * 0.5));
-      const nextRating = clampRating(oldRating + delta);
-      scoreRows.push({ seat: n, uid: s.uid || "", name: s.name, team, isWinner: won, delta });
-      stmts.push(db.prepare(
-        `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
-         VALUES (?, 'codenames', ?, ?, ?, 0, ?, ?, 0, ?)
-         ON CONFLICT(user_id, game) DO UPDATE SET
-           name = excluded.name,
-           wins = game_stats.wins + excluded.wins,
-           losses = game_stats.losses + excluded.losses,
-           rating = excluded.rating,
-           updated_at = excluded.updated_at`
-      ).bind(s.pid, s.name, won ? 1 : 0, won ? 0 : 1, nextRating, today, now));
+        const side = seated.map((n) => {
+          const s = state.seats[String(n)];
+          const bot = this.isBotSeat(state, n);
+          const row = (!bot && s && s.pid) ? statsMap.get(s.pid) : null;
+          const team = state.roles[String(n)]?.team || "red";
+          return {
+            seat: n, s, bot, team,
+            rating: bot ? botVirtualRating(botLevelAt(state, n)) : (row?.rating ?? BASE_RATING),
+            games: bot ? BOT_VIRTUAL_GAMES : gamesPlayed(row),
+            botDay: row?.bot_day || "",
+            botGain: row?.bot_gain || 0
+          };
+        });
+        const reds = side.filter((p) => p.team === "red");
+        const blues = side.filter((p) => p.team === "blue");
+        const avg = (arr, fn, def) => (arr.length ? arr.reduce((a, x) => a + fn(x), 0) / arr.length : def);
+        const redRating = avg(reds, (x) => x.rating, BASE_RATING);
+        const blueRating = avg(blues, (x) => x.rating, BASE_RATING);
+        const redGames = avg(reds, (x) => x.games, 0);
+        const blueGames = avg(blues, (x) => x.games, 0);
+        const rawRed = Math.round(pairDelta(redRating, blueRating, winTeam === "red" ? 1 : 0, redGames, blueGames));
+        const redDelta = winTeam === "red" ? Math.max(1, rawRed) : Math.min(-1, rawRed);
+        const rawDeltas = side.map((p) => (p.team === "red" ? redDelta : -redDelta));
+        const applied = settleWithBots(rawDeltas, side.map((p) => p.bot), humans.length, side.length).applied;
+
+        const stmts = [];
+        const scoreRows = [];
+        for (let i = 0; i < side.length; i++) {
+          const p = side[i];
+          if (p.bot || !p.s || !p.s.pid) continue;
+          const won = p.team === winTeam;
+          let delta = applied[i] || 0;
+          let botDay = p.botDay;
+          let botGain = p.botGain;
+          if (hasBot) {
+            const c = capBotGain(delta, today, botDay, botGain, weeklyGain.get(p.s.pid) || 0);
+            delta = c.delta;
+            botDay = c.day;
+            botGain = c.gain;
+          }
+          scoreRows.push({ seat: p.seat, uid: p.s.uid || "", name: p.s.name, team: p.team, isWinner: won, delta });
+          stmts.push(upsertGameStatsStmt(db, {
+            userId: p.s.pid, game: "codenames", name: p.s.name,
+            win: won ? 1 : 0, loss: won ? 0 : 1, draw: 0, delta,
+            botDay: hasBot ? botDay : "", botGain: hasBot ? botGain : 0, now
+          }));
+          if (hasBot && delta > 0) {
+            stmts.push(upsertBotGainStmt(db, { userId: p.s.pid, game: "codenames", delta, now }));
+          }
+        }
+        const gameId = state.eventGameId || `${state.roomId}-${now}`;
+        const movesCount = (state.game && Array.isArray(state.game.history)) ? state.game.history.length : 0;
+        stmts.push(db.prepare(
+          `INSERT OR IGNORE INTO games
+            (game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
+             winner, reason, move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
+           VALUES (?, ?, 'codenames', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, 'null', ?)`
+        ).bind(
+          gameId, state.roomId || "",
+          pids[0] || null, pids[1] || null,
+          state.seats[String(humans[0])]?.name || "红队",
+          state.seats[String(humans[1])]?.name || "蓝队",
+          winTeam === "red" ? 1 : 2, state.reason || "all_found",
+          movesCount, Math.max(0, now - (state.startedAt || now)),
+          JSON.stringify(pids), JSON.stringify(scoreRows), now
+        ));
+        if (stmts.length) {
+          try {
+            await runBatch(db, stmts);
+            this.broadcast({ type: "leaderboardUpdated" });
+          } catch (e) {
+            this.broadcast({ type: "leaderboardStale" });
+          }
+        }
+      }
     }
-    const gameId = state.eventGameId || `${state.roomId}-${now}`;
-    const movesCount = (state.game && Array.isArray(state.game.history)) ? state.game.history.length : 0;
-    stmts.push(db.prepare(
-      `INSERT OR IGNORE INTO games
-        (game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
-         winner, reason, move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
-       VALUES (?, ?, 'codenames', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, 'null', ?)`
-    ).bind(
-      gameId, state.roomId || "",
-      pids[0] || "", pids[1] || "",
-      state.seats[String(humans[0])]?.name || "红队",
-      state.seats[String(humans[1])]?.name || "蓝队",
-      winTeam === "red" ? 1 : 2, state.reason || "all_found",
-      movesCount, Math.max(0, now - (state.startedAt || now)),
-      JSON.stringify(pids), JSON.stringify(scoreRows), now
-    ));
-    if (stmts.length) await db.batch(stmts).catch(() => {});
+
+    // T1 成就：在 db.batch 落库之后执行，避免查 games / game_stats 竞态漏算本局
+    if (winTeam) {
+      this.judgeSettle(state, seated.map((n) => ({
+        seat: n,
+        won: !!(state.roles[String(n)] && state.roles[String(n)].team === winTeam)
+      })));
+    }
   }
 
   async handleRematch(ws, a, state) {
     if (a.pid !== state.hostPid) return this.err(ws, "只有房主可以开启新一局");
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "当前对局尚未结束");
     this.stopAiTimer();
+    await this.cancelTimer("ai");
     state.phase = PHASE.WAITING;
     state.game = null;
     state.winner = "";
     state.reason = "";
     state.settledAt = 0;
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
   }
 }

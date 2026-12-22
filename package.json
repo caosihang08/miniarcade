@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "wrangler dev --local --port 8787",
     "deploy": "npm test && wrangler deploy",
-    "test": "node tests/run.mjs"
+    "test": "node tests/run.mjs",
+    "test:static": "node tests/run.mjs --only=static-check,suite-ui,suite-rating",
+    "bump": "node tools/bump-version.mjs"
   },
   "devDependencies": {
     "ws": "^8.18.0",

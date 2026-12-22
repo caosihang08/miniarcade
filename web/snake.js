@@ -503,6 +503,7 @@ function applyFrame(data) {
     sn.len = len;
     sn.alive = !!alive;
     sn.boost = !!boost;
+    if (Number(id) === Number(myPlayer) && !sn.boost && localBoost) localBoost = false;
     sn.lastAt = Date.now();
     // 身体链：旧数组直接留作 prevBody，新数组另建。
     // **绝不能**写成 sn.prevBody = sn.body 再 unshift —— 两个变量会指向同一个数组，
@@ -704,21 +705,31 @@ function drawBackground(ctx, cssW, cssH, cell) {
   ctx.drawImage(bgCanvas, 0, 0, cssW, cssH);
 }
 
-// 食物：普通 / 金色（金色带呼吸缩放）；光晕用按 kind 缓存的 radialGradient（只建 2 个，绝不每帧建）
+// 食物：普通 / 金色（金色带呼吸缩放）；光晕按 kind 预渲染为离屏精灵 canvas，正确居中于每颗食物
 const FOOD_STYLE = [
   { color: "#ff6b6b", r: 0.26, halo: 0.55, glow: "rgba(255,107,107,.20)" },  // 普通
   { color: "#ffd12e", r: 0.32, halo: 0.85, glow: "rgba(255,209,46,.24)" }    // 金色
 ];
+function buildHaloSprite(cell, st) {
+  const rad = Math.max(4, Math.ceil(cell * st.halo * 1.15));
+  const c = document.createElement("canvas");
+  c.width = rad * 2;
+  c.height = rad * 2;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(rad, rad, 0, rad, rad, rad);
+  grad.addColorStop(0, st.color);
+  grad.addColorStop(0.45, st.glow);
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, rad * 2, rad * 2);
+  return { canvas: c, rad };
+}
 function drawFood(ctx, cell, now, lite) {
   if (!haloCache) haloCache = [null, null];
   if (!lite) {
     for (let kind = 0; kind < 2; kind++) {
       if (haloCache[kind]) continue;
-      const st = FOOD_STYLE[kind];
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, cell * st.halo);
-      g.addColorStop(0, st.color);
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      haloCache[kind] = g;
+      haloCache[kind] = buildHaloSprite(cell, FOOD_STYLE[kind]);
     }
   }
   for (const item of food.values()) {
@@ -741,10 +752,9 @@ function drawFood(ctx, cell, now, lite) {
       continue;
     }
     const breathe = k ? 1 + 0.08 * Math.sin(now / 300) : 1;
-    ctx.fillStyle = haloCache[k];
-    ctx.beginPath();
-    ctx.arc(cx, cy, cell * st.halo * breathe, 0, Math.PI * 2);
-    ctx.fill();
+    const sp = haloCache[k];
+    const hr = cell * st.halo * breathe;
+    ctx.drawImage(sp.canvas, cx - hr, cy - hr, hr * 2, hr * 2);
     ctx.fillStyle = st.color;
     ctx.beginPath();
     ctx.arc(cx, cy, cell * st.r * breathe, 0, Math.PI * 2);
@@ -1349,6 +1359,10 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keyup", (e) => {
   if (e.key === " ") setLocalBoost(false);
 });
+window.addEventListener("blur", () => setLocalBoost(false));
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) setLocalBoost(false);
+});
 
 if (touchBar) {
   touchBar.querySelectorAll(".snake-btn[data-dir]").forEach((btn) => {
@@ -1374,6 +1388,9 @@ if (touchBar) {
   }
   boardCanvas.addEventListener("pointerdown", (e) => {
     if (phase !== "playing" || myPlayer === 0) return;
+    if (boardCanvas.setPointerCapture) {
+      try { boardCanvas.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+    }
     swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY, lastDir: -1 };
     joyVisual = isJoystickMode() ? { x: e.clientX, y: e.clientY } : null;
   });
@@ -1754,7 +1771,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    S = await import("/snake-core.js?v=20261212k");
+    S = await import("/snake-core.js?v=20261222a");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

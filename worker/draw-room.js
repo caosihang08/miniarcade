@@ -113,12 +113,15 @@ export class DrawRoom extends RoomCore {
   // 所有消息串行执行：猜词 / 笔画 / 离席 / 开局都要「读状态 → 改状态 → 落盘」，
   // 交错执行会出现重复计分或丢更新（画猜的计分只在服务端做，必须保证只算一次）。
   async webSocketMessage(ws, message) {
+    if (typeof message === "string" && message.length > 65536) return;
     if (this.tryFastPong(ws, message)) return;
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
-    const a = ws.deserializeAttachment();
-    if (!a) return;
-    await this.runExclusive(() => this.dispatch(ws, a, data));
+    await this.runExclusive(async () => {
+      const a = ws.deserializeAttachment();
+      if (!a || a.kicked) return;
+      await this.dispatch(ws, a, data);
+    });
   }
 
   async dispatch(ws, a, data) {
@@ -503,7 +506,11 @@ export class DrawRoom extends RoomCore {
     }]).slice(-ROUND_LOG_KEEP);
 
     await this.setState(state);
-    await this.archiveStrokes(state.round);
+    try {
+      await this.archiveStrokes(state.round);
+    } catch (e) {
+      console.error("[draw-room] 归档回合笔画失败", state.round, (e && e.message) || e);
+    }
     await this.cancelTimer("round");
     await this.queueTimer("next", now + RESULT_DURATION_MS);
 
@@ -682,11 +689,35 @@ export class DrawRoom extends RoomCore {
     if (list && list.size) await this.ctx.storage.delete([...list.keys()]);
   }
 
-  // 回合结束：把笔画事件归档到 rp:（写对局回放用），再清掉 st:
+  // 回合结束：把笔画事件按 <=48 KiB 分片归档到 rp:（严防触发 DO 单值 128 KiB 上限死锁），再清掉 st:
   async archiveStrokes(round) {
     const events = await this.readStrokes(round);
     if (events.length) {
-      await this.ctx.storage.put(`${REPLAY_PREFIX}${String(Number(round) || 0).padStart(4, "0")}`, events);
+      const baseKey = `${REPLAY_PREFIX}${String(Number(round) || 0).padStart(4, "0")}`;
+      const MAX_CHUNK_BYTES = 48 * 1024;
+      let chunk = [];
+      let chunkBytes = 2;
+      let chunkIdx = 0;
+      let totalPoints = 0;
+      const flushChunk = async () => {
+        if (!chunk.length) return;
+        const k = `${baseKey}:${String(chunkIdx++).padStart(3, "0")}`;
+        try { await this.ctx.storage.put(k, chunk); } catch (e) { /* 回放归档异常不可阻塞回合推进 */ }
+        chunk = [];
+        chunkBytes = 2;
+      };
+      for (const ev of events) {
+        const pts = Array.isArray(ev.points) ? ev.points.length : 0;
+        if (totalPoints + pts > REPLAY_MAX_POINTS) break;
+        const sz = JSON.stringify(ev).length + 2;
+        if (chunk.length && chunkBytes + sz > MAX_CHUNK_BYTES) await flushChunk();
+        if (sz <= MAX_CHUNK_BYTES) {
+          chunk.push(ev);
+          chunkBytes += sz;
+          totalPoints += pts;
+        }
+      }
+      await flushChunk();
     }
     await this.clearStrokes(round);
   }
@@ -805,16 +836,19 @@ export class DrawRoom extends RoomCore {
     for (const n of humans) {
       const s = state.seats[String(n)];
       const win = winners.includes(n) ? 1 : 0;
+      const draw = winners.length === 0 ? 1 : 0;
+      const loss = (!win && !draw) ? 1 : 0;
       statements.push(
         db.prepare(
           `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
-           VALUES (?, 'drawguess', ?, ?, ?, 0, ?, '', 0, ?)
+           VALUES (?, 'drawguess', ?, ?, ?, ?, ?, '', 0, ?)
            ON CONFLICT(user_id, game) DO UPDATE SET
              name = excluded.name,
              wins = wins + excluded.wins,
              losses = losses + excluded.losses,
+             draws = draws + excluded.draws,
              updated_at = excluded.updated_at`
-        ).bind(s.pid, s.name, win, win ? 0 : 1, BASE_RATING, now)
+        ).bind(s.pid, s.name, win, loss, draw, BASE_RATING, now)
       );
     }
     statements.push(
@@ -903,15 +937,17 @@ export class DrawRoom extends RoomCore {
     await this.broadcastState();
   }
 
-  // 同步版（过期座位清理路径不能 await）：只改状态 + 排一个 settle 定时器收尾
+  // 同步版（过期座位清理路径不能 await）：改状态后在串行锁内确认未开新局再清存储/定时器
   abortGameSync(state, text) {
     this.resetGame(state);
-    this.ctx.waitUntil((async () => {
+    this.ctx.waitUntil(this.runExclusive(async () => {
+      const cur = await this.getState();
+      if (cur.phase !== PHASE.WAITING || cur.eventGameId) return;
       await this.clearRoundStorage();
       await this.cancelTimer("round");
       await this.cancelTimer("next");
       await this.cancelTimer("settle");
-    })());
+    }).catch(() => {}));
     this.broadcast({ type: "system", text });
   }
 
@@ -942,6 +978,8 @@ export class DrawRoom extends RoomCore {
     state.strokeSeq = 0;
     state.strokeEvents = 0;
     state.strokePoints = 0;
+    state.eventN = 0;
+    state.eventGameId = "";
     state.gameStartedAt = 0;
   }
 
@@ -1074,6 +1112,7 @@ export class DrawRoom extends RoomCore {
       maxSeats: MAX_PLAYERS,
       canStart: state.phase !== PHASE.PLAYING && seated.length >= MIN_PLAYERS,
       gameId: state.eventGameId || "",
+      sessionBoard: this.sessionBoardList(state),
       serverNow: Date.now()
     };
   }

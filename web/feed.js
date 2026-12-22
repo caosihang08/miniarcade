@@ -134,6 +134,7 @@
     function applyFold(folded, persist) {
       container.classList.toggle("is-collapsed", folded);
       fold.setAttribute("aria-expanded", String(!folded));
+      fold.setAttribute("aria-label", folded ? "展开战报" : "收起战报");
       if (persist) {
         try { localStorage.setItem(FOLD_KEY, folded ? "1" : "0"); } catch (e) { /* 隐私模式 */ }
       }

@@ -52,12 +52,13 @@ const MiniArcadeRoomUI = (() => {
     container.classList.toggle("two", maxSeats <= 2);
     for (let n = 1; n <= maxSeats; n++) {
       const p = players.find((x) => x.player === n);
-      const slot = h("button", "seat-slot " + (p ? "taken" : "empty"));
-      slot.type = "button";
+      const slot = h("div", "seat-slot " + (p ? "taken" : "empty"));
       if (n === opts.mySeat) slot.classList.add("mine");
       if (p && p.isHost) slot.classList.add("host");
       if (p && p.isBot) slot.classList.add("bot");
 
+      const mainBtn = h("button", "seat-slot-main");
+      mainBtn.type = "button";
       const no = h("span", "seat-no", String(n));
       if (p) {
         const avatar = h("span", "seat-avatar" + (p.isBot ? " bot" : ""),
@@ -68,59 +69,58 @@ const MiniArcadeRoomUI = (() => {
           p.isBot
             ? `电脑 · ${levelName(p.botLevel)}`
             : `${p.connected === false ? "掉线 · " : ""}${typeof p.cards === "number" ? `${p.cards} 张手牌` : "对局玩家"}`);
-        slot.append(no, avatar, name, tag);
+        mainBtn.append(no, avatar, name, tag);
       } else {
-        slot.append(no, h("span", "seat-plus", "+"), h("span", "seat-tag", "点击入座"));
+        mainBtn.append(no, h("span", "seat-plus", "+"), h("span", "seat-tag", "点击入座"));
       }
+      slot.appendChild(mainBtn);
 
       if (p) {
         if (p.isBot) {
           if (opts.isHost && !botLocked && opts.onAddBot) {
             slot.classList.add("clickable");
-            slot.title = "更换电脑难度 / 移除电脑";
-            slot.addEventListener("click", () => {
+            mainBtn.title = "更换电脑难度 / 移除电脑";
+            mainBtn.addEventListener("click", () => {
               openBotPicker({
                 seat: n, level: p.botLevel,
                 onPick: (level) => opts.onAddBot(n, level),
                 onRemove: opts.onRemoveBot ? () => opts.onRemoveBot(n) : null
               });
             });
+          } else {
+            mainBtn.disabled = true;
+            mainBtn.classList.add("is-static");
           }
         } else if (p.uid) {
           slot.classList.add("clickable");
-          slot.title = "查看 " + p.name + " 的主页";
-          slot.addEventListener("click", () => { if (opts.onProfile) opts.onProfile(p.uid); });
+          mainBtn.title = "查看 " + p.name + " 的主页";
+          mainBtn.addEventListener("click", () => { if (opts.onProfile) opts.onProfile(p.uid); });
+        } else {
+          mainBtn.disabled = true;
+          mainBtn.classList.add("is-static");
         }
         if (!p.isBot && opts.mySeat === 0 && opts.onPeek && p.connected !== false) {
-          const peek = h("span", "seat-peek", "看手牌");
-          peek.setAttribute("role", "button");
-          peek.addEventListener("click", (e) => {
-            e.stopPropagation();
-            opts.onPeek(n);
-          });
+          const peek = h("button", "seat-peek", "看手牌");
+          peek.type = "button";
+          peek.addEventListener("click", () => opts.onPeek(n));
           slot.appendChild(peek);
         }
       } else if (opts.onSit && !opts.locked) {
-        slot.addEventListener("click", () => opts.onSit(n));
+        mainBtn.addEventListener("click", () => opts.onSit(n));
         if (opts.isHost && !opts.locked && opts.onAddBot) {
-          const add = h("span", "seat-bot-add", "＋电脑");
-          add.setAttribute("role", "button");
-          add.tabIndex = 0;
-          const pick = (e) => {
-            e.stopPropagation();
+          const add = h("button", "seat-bot-add", "＋电脑");
+          add.type = "button";
+          add.addEventListener("click", () => {
             openBotPicker({
               seat: n,
               onPick: (level) => opts.onAddBot(n, level)
             });
-          };
-          add.addEventListener("click", pick);
-          add.addEventListener("keydown", (e) => {
-            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(e); }
           });
           slot.appendChild(add);
         }
       } else {
-        slot.disabled = true;
+        slot.classList.add("is-disabled");
+        mainBtn.disabled = true;
       }
       container.appendChild(slot);
     }
@@ -144,11 +144,18 @@ const MiniArcadeRoomUI = (() => {
 
   // ===== 电脑难度选择器（全站共用，点空位上的"＋电脑"或电脑座位打开）=====
   let picker = null;
+  let pickerReleaseTrap = null;
+  let pickerTrigger = null;
 
   function closeBotPicker() {
     if (!picker) return;
+    const wasOpen = picker.dataset.open === "1";
     picker.classList.add("hidden");
     picker.dataset.open = "";
+    if (pickerReleaseTrap) { pickerReleaseTrap(); pickerReleaseTrap = null; }
+    const back = pickerTrigger;
+    pickerTrigger = null;
+    if (wasOpen && back && window.MiniArcadeA11y) MiniArcadeA11y.restoreFocus(back);
   }
 
   function ensurePicker() {
@@ -201,8 +208,15 @@ const MiniArcadeRoomUI = (() => {
     }
     const foot = el.querySelector(".bot-picker-foot");
     foot.classList.toggle("hidden", !onRemove);
+    pickerTrigger = document.activeElement;
     el.classList.remove("hidden");
     el.dataset.open = "1";
+    if (pickerReleaseTrap) { pickerReleaseTrap(); pickerReleaseTrap = null; }
+    if (window.MiniArcadeA11y) {
+      pickerReleaseTrap = MiniArcadeA11y.trapFocus(el);
+      const first = MiniArcadeA11y.focusables(el)[0];
+      if (first) { try { first.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ } }
+    }
   }
 
   // 房主离开时选择继任者；返回候选数量
@@ -237,7 +251,7 @@ const MiniArcadeRoomUI = (() => {
 
   function ensureRttBadge() {
     if (rttBadge && document.body.contains(rttBadge)) return rttBadge;
-    const host = document.querySelector(".room-top-left, .room-bar, .room-header") || document.body;
+    const host = document.querySelector(".room-top-left, .room-bar, .room-header, .cn-topbar, .hk-controls") || document.body;
     const el = h("span", "net-rtt hidden");
     el.id = "netRttBadge";
     el.setAttribute("aria-live", "polite");

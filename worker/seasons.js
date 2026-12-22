@@ -12,7 +12,7 @@
 //  - 防刷：每人每个北京时间自然日最多计 SEASON_DAILY_SCORE_CAP 分，超出的部分不再计分
 //    （只影响周榜，不影响主积分 / 主排行榜 / 任何对局判定）。
 import { getCurrentUser } from "./auth.js";
-import { json } from "./http.js";
+import { json, runBatch } from "./http.js";
 import { isBotPid } from "./ai-bot.js";
 import { dayKey } from "./rating.js";
 
@@ -255,7 +255,7 @@ export async function addSeasonScore(env, info) {
   const db = env && env.DB;
   if (!db || !info) return { counted: false, reason: "no_db" };
   const userId = String(info.userId || "");
-  if (!userId || isBotPid(userId)) return { counted: false, reason: "not_human" };
+  if (!userId || isBotPid(userId) || userId.startsWith("guest_")) return { counted: false, reason: "not_human" };
   const now = Number.isFinite(Number(info.now)) ? Number(info.now) : Date.now();
   try {
     let season = currentSeason(now);
@@ -306,8 +306,14 @@ export async function addSeasonScore(env, info) {
         try {
           await db.batch([scoreStmt, dailyStmt]);
         } catch (e) {
-          await applySeasonScore(db, season, userId, allowed, now);
-          console.error("[seasons] 每日上限累计写入失败", userId, (e && e.message) || e);
+          const msg = String((e && e.message) || e || "");
+          // 仅在缺失 season_daily_scores 表时回退，严防瞬时错误触发重复无上限记分
+          if (/no such table/i.test(msg)) {
+            await applySeasonScore(db, season, userId, allowed, now);
+          } else {
+            console.error("[seasons] 每日上限批次写入失败", userId, msg);
+            return { counted: false, reason: "error" };
+          }
         }
       } else {
         await applySeasonScore(db, season, userId, allowed, now);
@@ -403,37 +409,48 @@ export async function handleSeasons(pathname, request, env) {
       }
     }
 
-    const { results } = await db.prepare(
-      `SELECT s.score, s.updated_at, u.display_name, u.uid
-         FROM season_scores s LEFT JOIN users u ON u.user_id = s.user_id
-        WHERE s.week_id = ?
-        ORDER BY s.score DESC, s.updated_at ASC, s.user_id ASC
-        LIMIT ?`
-    ).bind(season.weekId, limit).all();
-    const board = (results || []).map((r, i) => ({
+    // 合并周榜、总人数与往期列表为单次批查，并 INNER JOIN 排除游客与已清理幽灵行
+    const [boardRes, totalRes, historyRes] = await runBatch(db, [
+      db.prepare(
+        `SELECT s.score, s.updated_at, u.display_name, u.uid
+           FROM season_scores s INNER JOIN users u ON u.user_id = s.user_id
+          WHERE s.week_id = ? AND COALESCE(u.is_guest, 0) = 0
+          ORDER BY s.score DESC, s.updated_at ASC, s.user_id ASC
+          LIMIT ?`
+      ).bind(season.weekId, limit),
+      db.prepare(
+        `SELECT COUNT(*) AS n
+           FROM season_scores s INNER JOIN users u ON u.user_id = s.user_id
+          WHERE s.week_id = ? AND COALESCE(u.is_guest, 0) = 0`
+      ).bind(season.weekId),
+      db.prepare(
+        `SELECT week_id, theme_key, game, variant, metric, starts_at, ends_at
+           FROM seasons ORDER BY starts_at DESC LIMIT ?`
+      ).bind(HISTORY_LIMIT)
+    ]);
+    const board = (boardRes?.results || []).map((r, i) => ({
       rank: i + 1,
       name: String(r.display_name || "玩家"),
       uid: String(r.uid || ""),
       score: Number(r.score) || 0,
       updated_at: Number(r.updated_at) || 0
     }));
-
-    const totalRow = await db.prepare(
-      "SELECT COUNT(*) AS n FROM season_scores WHERE week_id = ?"
-    ).bind(season.weekId).first();
+    const totalRow = totalRes?.results?.[0] || null;
+    const history = historyRes?.results || [];
 
     let me = null;
     const user = await getCurrentUser(request, env);
-    if (user) {
+    if (user && !user.isGuest) {
       const mine = await db.prepare(
         "SELECT score, updated_at FROM season_scores WHERE week_id = ? AND user_id = ?"
       ).bind(season.weekId, user.userId).first();
       if (mine) {
         // 名次排序与 board 完全一致：score DESC, updated_at ASC, user_id ASC
         const ahead = await db.prepare(
-          `SELECT COUNT(*) AS n FROM season_scores
-            WHERE week_id = ?
-              AND (score > ? OR (score = ? AND (updated_at < ? OR (updated_at = ? AND user_id < ?))))`
+          `SELECT COUNT(*) AS n
+             FROM season_scores s INNER JOIN users u ON u.user_id = s.user_id
+            WHERE s.week_id = ? AND COALESCE(u.is_guest, 0) = 0
+              AND (s.score > ? OR (s.score = ? AND (s.updated_at < ? OR (s.updated_at = ? AND s.user_id < ?))))`
         ).bind(
           season.weekId,
           Number(mine.score) || 0,
@@ -452,11 +469,6 @@ export async function handleSeasons(pathname, request, env) {
         me = { onBoard: false, rank: 0, score: 0, updated_at: 0 };
       }
     }
-
-    const history = (await db.prepare(
-      `SELECT week_id, theme_key, game, variant, metric, starts_at, ends_at
-         FROM seasons ORDER BY starts_at DESC LIMIT ?`
-    ).bind(HISTORY_LIMIT).all()).results || [];
 
     return json({
       server_time: now,

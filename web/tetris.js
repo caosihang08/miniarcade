@@ -231,8 +231,6 @@ function predictLocalOp(type, extra) {
     predHoldUsed = true;
     localCur = T.isTopOut(b, nextType) ? null : T.spawnPiece(b, nextType);
     localDropAt = Date.now();
-    // 待落垃圾行会在本次锁定时抬升盘面（洞口随机由服务端决定）：加屏障等服务端回包再发下一块操作，避免误操作
-    if (me && me.pending > 0 && cleared.cleared === 0) barrierInFlight = true;
     boardDirty = true;
     renderBoard();
     renderSide();
@@ -243,8 +241,8 @@ function predictLocalOp(type, extra) {
 
 function enqueueOp(type, extra) {
   if (phase !== "playing" || myPlayer === 0) return;
+  if (opQueue.length >= 8) return;            // 队列满时不再提前预测，避免本地与服务端队列错位
   if (!predictLocalOp(type, extra)) return;
-  if (opQueue.length >= 8) opQueue.shift();   // 堆积太多就丢最旧的，避免越按越滞后
   const payload = { type, ...(extra || {}) };
   opQueue.push(payload);
   pumpOps();
@@ -492,10 +490,13 @@ function handleMessage(data) {
   }
 }
 
+let roomRules = { startLevel: 0 };
+
 function applySnapshot(data) {
   const prevActSeq = actSeq;
   const prevBoardRows = me && me.board ? JSON.stringify(me.board) : "";
   phase = data.phase || phase;
+  if (data.rules && typeof data.rules === "object") roomRules = data.rules;
   actSeq = Number(data.actSeq) || 0;
   winner = Number(data.winner) || 0;
   resultReason = data.reason || "";
@@ -978,6 +979,9 @@ if (boardCanvas) {
   boardCanvas.addEventListener("pointerdown", (e) => {
     if (phase !== "playing" || myPlayer === 0) return;
     if (window.MiniArcadeSettings && !MiniArcadeSettings.get("tetrisGesture")) return;
+    if (boardCanvas.setPointerCapture) {
+      try { boardCanvas.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+    }
     gStart = { id: e.pointerId, x: e.clientX, y: e.clientY, lastX: e.clientX, moved: false, at: Date.now() };
   });
   boardCanvas.addEventListener("pointermove", (e) => {
@@ -1013,7 +1017,8 @@ function tick() {
   if (!document.hidden && !gameRoom.classList.contains("hidden") && phase !== "waiting") {
     const b = predBoard || (me && me.board);
     if (phase === "playing" && b && localCur) {
-      const interval = T.gravityInterval((me && me.lines) || 0);
+      const startLv = Number(roomRules && roomRules.startLevel) || 0;
+      const interval = T.gravityInterval(((me && me.lines) || 0) + startLv * T.GRAVITY_LINES_PER_STEP);
       const now = Date.now();
       let guard = 0;
       while (now - localDropAt >= interval && guard++ < 40) {
@@ -1382,7 +1387,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    T = await import("/tetris-core.js?v=20261212k");
+    T = await import("/tetris-core.js?v=20261222a");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

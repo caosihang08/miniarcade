@@ -330,24 +330,42 @@ export async function saveChallenge(db, row, expectedMoveCount, expectedTurn) {
   return changesOf(res) === 1;
 }
 
-// 有界全局超时扫描：把已经过期、但两人都没来读过的对局判负（不留永久挂起的对局）
+// 有界全局超时扫描：把已经过期、但两人都没来读过的对局批量判负（1 次 batch 取代最多 50 次串行往返）
 export async function sweepExpiredChallenges(db, now = Date.now(), limit = SWEEP_LIMIT) {
   const settled = [];
   if (!db) return settled;
   const { results } = await db.prepare(SWEEP_SELECT_SQL)
     .bind(now, Math.max(1, Math.trunc(Number(limit) || SWEEP_LIMIT))).all();
+  const candidates = [];
+  const stmts = [];
   for (const raw of results || []) {
     const row = { ...raw };
     const expectedMoveCount = Number(row.move_count) || 0;
     const expectedTurn = Number(row.turn) || 1;
     if (!applyTimeout(row, now)) continue;
-    if (await saveChallenge(db, row, expectedMoveCount, expectedTurn)) settled.push(row);
+    candidates.push(row);
+    stmts.push(db.prepare(CHALLENGE_UPDATE_SQL).bind(
+      row.status, row.board_json, row.moves_json, row.move_count, row.turn, row.winner, row.reason,
+      row.win_line_json, row.turn_started_at, row.turn_deadline, row.updated_at, row.finished_at,
+      row.id, expectedMoveCount, expectedTurn
+    ));
+  }
+  if (!stmts.length) return settled;
+  if (typeof db.batch === "function") {
+    const resList = await db.batch(stmts);
+    for (let i = 0; i < candidates.length; i++) {
+      if (changesOf(resList[i]) === 1) settled.push(candidates[i]);
+    }
+  } else {
+    for (let i = 0; i < candidates.length; i++) {
+      if (changesOf(await stmts[i].run()) === 1) settled.push(candidates[i]);
+    }
   }
   return settled;
 }
 
 // 保留期清理：已结束的对局只保留最近 30 天，有界删除，避免 challenges 表无限增长。
-// 只删 status <> 'active' 的行，绝不碰进行中的对局。
+// 用等值条件 status = 'finished' 命中 idx_challenges_finished(status, finished_at) 复合索引。
 export async function pruneFinishedChallenges(db, now = Date.now(), days = CHALLENGE_RETENTION_DAYS, limit = PRUNE_LIMIT) {
   if (!db) return 0;
   const span = Math.max(1, Number(days) || CHALLENGE_RETENTION_DAYS) * 86400000;
@@ -355,7 +373,7 @@ export async function pruneFinishedChallenges(db, now = Date.now(), days = CHALL
   const res = await db.prepare(
     `DELETE FROM challenges WHERE rowid IN (
        SELECT rowid FROM challenges
-       WHERE status <> 'active' AND finished_at > 0 AND finished_at < ?
+       WHERE status = 'finished' AND finished_at > 0 AND finished_at < ?
        LIMIT ?
      )`
   ).bind(cutoff, Math.max(1, Math.trunc(Number(limit) || PRUNE_LIMIT))).run();
@@ -377,7 +395,7 @@ export async function notifyChallenge(env, userIds, message) {
   let sent = 0;
   for (const userId of ids) {
     try {
-      const live = await liveRoomOf(env, userId, LIVE_TTL_MS);
+      const live = await liveRoomOf(env, userId, LIVE_TTL_MS, { publicOnly: false });
       if (!live) continue;                       // 对方不在线：页面自己轮询
       const stub = roomStubFor(env, live.game, live.room);
       if (!stub) continue;
@@ -491,6 +509,11 @@ export async function handleChallenges(pathname, request, env) {
         text: "挑战书超时判负：这一步已经超过时限",
         at: now
       });
+      if (row.winner === 1 || row.winner === 2) {
+        const winnerUid = row.winner === 1 ? row.challenger_user_id : row.opponent_user_id;
+        const achJob = judgeSocialAchievements(env, winnerUid, "challenge_wins").catch(() => {});
+        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(achJob);
+      }
     }
   } catch (e) {
     console.error("[challenges] 超时扫描失败", (e && e.message) || e);
@@ -527,6 +550,11 @@ export async function handleChallenges(pathname, request, env) {
       text: "挑战书超时判负：这一步已经超过时限",
       at: now
     });
+    if (cur.winner === 1 || cur.winner === 2) {
+      const winnerUid = cur.winner === 1 ? cur.challenger_user_id : cur.opponent_user_id;
+      const achJob = judgeSocialAchievements(env, winnerUid, "challenge_wins").catch(() => {});
+      if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(achJob);
+    }
   }
 
   if (!action) {
@@ -628,11 +656,12 @@ async function createChallenge(db, env, user, request, now) {
   if (!UID_RE.test(opponentUid)) return json({ error: "对手 UID 格式不正确" }, 400);
 
   const opp = await db.prepare(
-    "SELECT user_id, uid, display_name FROM users WHERE uid = ?"
+    "SELECT user_id, uid, display_name, COALESCE(is_guest, 0) AS is_guest FROM users WHERE uid = ?"
   ).bind(opponentUid).first();
   if (!opp) return json({ error: "找不到这个 UID" }, 404);
   if (String(opp.user_id) === String(user.userId)) return json({ error: "不能向自己发起挑战书" }, 400);
   if (isBotPid(opp.user_id)) return json({ error: "不能向电脑发起挑战书" }, 400);
+  if (opp.is_guest) return json({ error: "对方是游客账号，暂不能发起挑战书" }, 400);
 
   const dup = await db.prepare(
     `SELECT id FROM challenges
@@ -668,6 +697,9 @@ async function createChallenge(db, env, user, request, now) {
   try {
     await insertChallenge(db, row);
   } catch (e) {
+    if (/UNIQUE/i.test(String((e && e.message) || e))) {
+      return json({ error: "你们已经有一局进行中的挑战书" }, 409);
+    }
     console.error("[challenges] 发起失败", (e && e.message) || e);
     return json({ error: "发起挑战书失败，请重试" }, 500);
   }

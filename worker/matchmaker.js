@@ -50,6 +50,13 @@ export class Matchmaker extends DurableObject {
     this.queues = new Map();      // game -> [entry, ...]
     this.tickets = new Map();     // ticketId -> entry
     this.userTicket = new Map();  // userId -> ticketId
+    this._lock = Promise.resolve();
+  }
+
+  runExclusive(fn) {
+    const next = this._lock.then(fn, fn);
+    this._lock = next.catch(() => {});
+    return next;
   }
 
   prune(now = Date.now()) {
@@ -67,7 +74,9 @@ export class Matchmaker extends DurableObject {
       else this.queues.delete(game);
     }
     for (const [tid, e] of this.tickets.entries()) {
-      if (e.status === "matched" && now - (e.matchedAt || e.joinedAt) > MATCHED_TTL_MS) {
+      const ttl = e.status === "matched" ? MATCHED_TTL_MS : QUEUE_TTL_MS;
+      const ref = e.status === "matched" ? (e.matchedAt || e.joinedAt) : (e.lastSeen || e.joinedAt);
+      if (now - ref > ttl) {
         this.tickets.delete(tid);
         if (this.userTicket.get(e.userId) === tid) this.userTicket.delete(e.userId);
       }
@@ -92,6 +101,11 @@ export class Matchmaker extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    // 串行化队列读写，防止跨 await allocateRoomRow 时 cancel/join 穿插产生孤儿房间或死票据
+    return this.runExclusive(() => this._handleFetch(request, url));
+  }
+
+  async _handleFetch(request, url) {
     const now = Date.now();
     this.prune(now);
 
@@ -151,14 +165,15 @@ export class Matchmaker extends DurableObject {
         const host = picked[0];
         const created = await allocateRoomRow(this.env.DB, host, game, 1);
         if (!created) {
-          // 建房失败时把成员放回队列头，不丢票据
-          this.queues.set(game, picked.concat(this.queues.get(game) || []));
+          // 建房失败时只把仍有效的成员放回队列头
+          const alive = picked.filter((p) => this.tickets.has(p.ticket));
+          if (alive.length) this.queues.set(game, alive.concat(this.queues.get(game) || []));
           return json({ error: "房间分配失败，请稍后重试" }, 500);
         }
         for (const p of picked) {
           p.status = "matched";
           p.room = created.room;
-          p.matchedAt = now;
+          p.matchedAt = Date.now();
         }
         return json({
           matched: true,

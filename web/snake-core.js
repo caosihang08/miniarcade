@@ -297,10 +297,11 @@ export function step(state, now = Date.now(), rnd) {
         s.body.pop();
       }
     }
-    // 加速消耗：每 10 帧掉 1 节；长度掉到 ≤5 就自动停止加速（长度 ≤5 不能加速）
+    // 加速消耗：按每秒消耗 BOOST_COST_PER_SEC 节换算帧数（15Hz 下每 15 帧掉 1 节）；长度 ≤5 自动停加速
+    const drainTicks = Math.max(1, Math.round(1000 / TICK_MS));
     if (s.boost && s.len > BOOST_MIN_LEN) {
       s.boostAcc = (s.boostAcc || 0) + 1;
-      if (s.boostAcc >= 10) {
+      if (s.boostAcc >= drainTicks) {
         s.boostAcc = 0;
         s.len = Math.max(1, s.len - BOOST_COST_PER_SEC);
         while (s.body.length > s.len && s.body.length > 1) s.body.pop();
@@ -312,7 +313,8 @@ export function step(state, now = Date.now(), rnd) {
   }
   if (ateAny) state.food = state.food.filter((f) => !f._eaten);
 
-  // 5) 本帧死亡的蛇：身体立刻转为食物、不再阻挡
+  // 5) 本帧死亡的蛇：身体立刻转为食物（坐标去重防止叠颗残留）、不再阻挡
+  const existingFood = new Set(state.food.map((f) => f.y * COLS + f.x));
   for (const [id, killer] of dead.entries()) {
     const s = state.snakes[String(id)];
     if (!s) continue;
@@ -321,6 +323,9 @@ export function step(state, now = Date.now(), rnd) {
     s.queue = [];
     for (const [x, y] of s.body) {
       if (!inBounds(x, y)) continue;
+      const fk = y * COLS + x;
+      if (existingFood.has(fk)) continue;
+      existingFood.add(fk);
       state.food.push({ x, y, kind: 0, bornAt: now });
     }
     if (killer && killer !== id) {

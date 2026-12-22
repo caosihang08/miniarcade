@@ -5,7 +5,7 @@
 //  - 成就只写 user_achievements / achievement_progress 两张独立表，绝不写 game_stats，绝不影响主积分与排行榜。
 //  - 解锁用 INSERT OR IGNORE + 主键 (user_id, ach_key)：重复触发不会重复解锁。
 import { getCurrentUser } from "./auth.js";
-import { json } from "./http.js";
+import { json, runBatch } from "./http.js";
 import { isBotPid } from "./ai-bot.js";
 import { dayKey } from "./rating.js";
 import { ACHIEVEMENTS, CATEGORIES, DESIGN_TIERS, manorRankFor } from "./achievements-data.js";
@@ -125,27 +125,6 @@ export async function unlockAchievements(env, userId, keys, gameId = "") {
   return unlocked;
 }
 
-async function readProgress(db, userId, key) {
-  const row = await db.prepare(
-    "SELECT value FROM achievement_progress WHERE user_id = ? AND ach_key = ?"
-  ).bind(userId, key).first();
-  return Number(row && row.value) || 0;
-}
-
-async function setProgress(db, userId, key, value, now) {
-  await db.prepare(
-    `INSERT INTO achievement_progress (user_id, ach_key, value, updated_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(user_id, ach_key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(userId, key, value, now).run();
-}
-
-async function bumpProgress(db, userId, key, now) {
-  await db.prepare(
-    `INSERT INTO achievement_progress (user_id, ach_key, value, updated_at) VALUES (?, ?, 1, ?)
-     ON CONFLICT(user_id, ach_key) DO UPDATE SET value = achievement_progress.value + 1, updated_at = excluded.updated_at`
-  ).bind(userId, key, now).run();
-}
-
 function beijingHour(ts) {
   const d = new Date(ts + 8 * 3600 * 1000);
   return d.getUTCHours();
@@ -237,7 +216,7 @@ export async function judgeSettle(env, info) {
             ORDER BY played_at DESC LIMIT ?`
         ).bind(now - GAMES_LOOKBACK_MS, userId, userId, userId, GAMES_LOOKBACK_LIMIT)
       ];
-      const batchRes = await db.batch(readBatch);
+      const batchRes = await runBatch(db, readBatch);
       const baseIdx = progUpdates.length;
       const progMap = new Map((batchRes[baseIdx]?.results || []).map((r) => [r.ach_key, Number(r.value) || 0]));
       const gsRows = batchRes[baseIdx + 1]?.results || [];
@@ -506,14 +485,14 @@ export async function handleAchievements(pathname, request, env) {
   } else {
     const stmts = [
       db.prepare("SELECT ach_key, COUNT(*) AS n FROM user_achievements GROUP BY ach_key"),
-      db.prepare("SELECT COUNT(*) AS n FROM users")
+      db.prepare("SELECT COUNT(*) AS n FROM users WHERE COALESCE(is_guest, 0) = 0")
     ];
     if (userId) {
       stmts.push(db.prepare(
         "SELECT ach_key, unlocked_at, game_id FROM user_achievements WHERE user_id = ? ORDER BY unlocked_at ASC"
       ).bind(userId));
     }
-    const batch = await db.batch(stmts);
+    const batch = await runBatch(db, stmts);
     const counts = batch[0]?.results || [];
     const totalRow = batch[1]?.results?.[0] || null;
     mine = userId ? (batch[2]?.results || []) : [];

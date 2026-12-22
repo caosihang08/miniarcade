@@ -150,6 +150,7 @@ export class TetrisRoom extends RoomCore {
 
   // ===== 消息入口（走串行链）=====
   async webSocketMessage(ws, message) {
+    if (typeof message === "string" && message.length > 32768) return;
     if (this.tryFastPong(ws, message)) return;
     await this.runExclusive(() => this.dispatch(ws, message));
   }
@@ -158,7 +159,7 @@ export class TetrisRoom extends RoomCore {
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
     const a = ws.deserializeAttachment();
-    if (!a) return;
+    if (!a || a.kicked) return;
 
     const state = await this.getState();
     const expired = await this.settleExpiredSeats(state);
@@ -302,7 +303,8 @@ export class TetrisRoom extends RoomCore {
     if (!cur) return false;
     if (!state.lockAt) state.lockAt = {};
     if (!state.lockResets) state.lockResets = {};
-    const interval = T.gravityInterval(state.lines[seat] || 0);
+    const startLevel = Number(state.rules && state.rules.startLevel) || 0;
+    const interval = T.gravityInterval((state.lines[seat] || 0) + startLevel * T.GRAVITY_LINES_PER_STEP);
     let changed = false;
     let guard = 0;
     while (now - (state.lastDropAt[seat] || 0) >= interval && guard++ < 200) {
@@ -313,7 +315,7 @@ export class TetrisRoom extends RoomCore {
         cur = m;
         state.cur[seat] = m;
         state.lastRotate[seat] = false;
-        state.lockAt[seat] = 0;
+        state.lockAt[seat] = T.tryMove(state.boards[seat], m, 0, 1) ? 0 : tickAt;
         changed = true;
       } else {
         if (!state.lockAt[seat]) state.lockAt[seat] = tickAt;
@@ -703,13 +705,18 @@ export class TetrisRoom extends RoomCore {
         state.hold[n] = heldType;
         state.holdUsed[n] = true;
         const type = swap || this.takeNext(state, n);
-        if (type && !T.isTopOut(board, type)) {
-          state.cur[n] = T.spawnPiece(board, type);
-          state.lastRotate[n] = false;
-          state.lastDropAt[n] = now;
+        if (type) {
           if (!Array.isArray(state.ops[n])) state.ops[n] = [];
           state.ops[n].push({ t: now - state.startedAt, type: "hold", piece: heldType, swap: swap || "" });
           this.emitGameEvent(state, "tetris_hold", n, { type: heldType, swap: swap || "" });
+          if (T.isTopOut(board, type)) {
+            state.cur[n] = null;
+            this.finishSync(state, n === 1 ? 2 : 1, "ko");
+            break;
+          }
+          state.cur[n] = T.spawnPiece(board, type);
+          state.lastRotate[n] = false;
+          state.lastDropAt[n] = now;
         }
       }
 
@@ -811,6 +818,7 @@ export class TetrisRoom extends RoomCore {
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.rematchBy !== p.a.player) return;
     if (!this.isSeatOwner(st, p.a.player, p.a.pid)) return;
+    if (!othersAllBots(st, p.a.player)) return;
     if (!(await this.applyRestart(st))) return;
     const botSeat = firstBotSeat(st, p.a.player);
     if (botSeat) botRematchLine(this, st, botSeat);
@@ -954,8 +962,8 @@ export class TetrisRoom extends RoomCore {
              losses = losses + excluded.losses,
              draws = draws + excluded.draws,
              rating = MAX(100, rating + ?),
-             bot_day = excluded.bot_day,
-             bot_gain = excluded.bot_gain,
+             bot_day = CASE WHEN excluded.bot_day != '' THEN excluded.bot_day ELSE game_stats.bot_day END,
+             bot_gain = CASE WHEN excluded.bot_day != '' THEN excluded.bot_gain ELSE game_stats.bot_gain END,
              updated_at = excluded.updated_at`
         ).bind(p.s.pid, p.s.name, win, loss, draw, clampRating(BASE_RATING + d),
           p.botDay || "", p.botGain || 0, now, d)
@@ -1159,6 +1167,9 @@ export class TetrisRoom extends RoomCore {
       players: shared ? shared.players : this.getPlayerList(state),
       host,
       ...host,
+      rules: state.rules || this.defaultRules(),
+      customRules: this.isCustomRules(state),
+      sessionBoard: this.sessionBoardList(state),
       me: meSide,
       foe: foeSide,
       // 观战者：两边都给摘要（能看到双方盘面进度，但拿不到完整 40×10 矩阵）

@@ -20,7 +20,7 @@ import { pathToFileURL } from "node:url";
 const ROOT = process.cwd();
 const WEB = path.join(ROOT, "web");
 export const MANIFEST_PATH = path.join(ROOT, "tools", "asset-manifest.json");
-const SRC_EXT = [".html", ".js", ".css"];
+const SRC_EXT = [".html", ".js", ".css", ".webmanifest"];
 
 // 可能出现 ?v= 引用的源文件：页面、脚本、样式表
 export function sourceFiles() {

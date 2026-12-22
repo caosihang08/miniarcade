@@ -1,8 +1,8 @@
-# 把生成的原图裁剪 / 缩放 / 压缩成 web/img 下的成品贴图
+﻿# 把生成的原图裁剪 / 缩放 / 压缩成 web/img 下的成品贴图
 Add-Type -AssemblyName System.Drawing
 
 $src = Join-Path $env:TEMP "miniarcade-art"
-$dst = "D:\minigame\web\img"
+$dst = Join-Path $PSScriptRoot "..\web\img"
 if (-not (Test-Path $dst)) { New-Item -ItemType Directory -Force -Path $dst | Out-Null }
 
 function Save-Jpeg {

@@ -818,6 +818,10 @@ function startTimer() {
 }
 
 // ===== 编辑资料（仅本人）=====
+const editModal = window.MiniArcadeA11y && MiniArcadeA11y.bindModal
+  ? MiniArcadeA11y.bindModal(el("editPanel"))
+  : { open: () => el("editPanel").classList.remove("hidden"), close: () => el("editPanel").classList.add("hidden") };
+
 el("editBtn").addEventListener("click", () => {
   if (!profile) return;
   el("editName").value = profile.displayName;
@@ -827,11 +831,11 @@ el("editBtn").addEventListener("click", () => {
     ? "昵称每 30 分钟可修改一次，现在可以修改"
     : "昵称冷却中，本次只能修改宣言";
   el("editName").disabled = !cooldown.allowed;
-  el("editPanel").classList.remove("hidden");
+  editModal.open(el("editBtn"));
 });
 
 el("cancelEditBtn").addEventListener("click", () => {
-  el("editPanel").classList.add("hidden");
+  editModal.close(true);
 });
 
 el("saveEditBtn").addEventListener("click", async () => {
@@ -874,7 +878,7 @@ el("saveEditBtn").addEventListener("click", async () => {
       return;
     }
 
-    el("editPanel").classList.add("hidden");
+    editModal.close(true);
     if (data.nameChanged) {
       cooldown = { allowed: false, nextAt: Date.now() + 30 * 60 * 1000 };
       startTimer();
@@ -1235,15 +1239,19 @@ function recentRow(g) {
 }
 
 // ===== UNO 综合评分结算明细 =====
+const scoreModal = window.MiniArcadeA11y && MiniArcadeA11y.bindModal
+  ? MiniArcadeA11y.bindModal(el("scorePanel"))
+  : { open: () => el("scorePanel").classList.remove("hidden"), close: () => el("scorePanel").classList.add("hidden") };
+
 function openScorePanel(rows, mine) {
   MiniArcadeScoreboard.render(el("scoreRows"), el("scoreSummary"), rows, {
     mySeat: mine ? mine.seat : 0,
     myUid: viewer && viewer.uid,
     title: "UNO 对局"
   });
-  el("scorePanel").classList.remove("hidden");
+  scoreModal.open(document.activeElement);
 }
-el("closeScoreBtn").addEventListener("click", () => el("scorePanel").classList.add("hidden"));
+el("closeScoreBtn").addEventListener("click", () => scoreModal.close(true));
 
 boot();
 
@@ -1325,6 +1333,7 @@ function initProfileTabs() {
       const on = t.dataset.pfTab === targetKey;
       t.classList.toggle("is-active", on);
       t.setAttribute("aria-selected", on ? "true" : "false");
+      t.tabIndex = on ? 0 : -1;
     });
     Object.entries(panels).forEach(([k, p]) => {
       if (p) p.classList.toggle("hidden", k !== targetKey);
@@ -1339,6 +1348,14 @@ function initProfileTabs() {
       if (history.replaceState) history.replaceState(null, "", location.pathname + location.search + "#" + t.dataset.pfTab);
     });
   });
+
+  const tabBar = document.querySelector(".pf-tabs");
+  if (tabBar && window.MiniArcadeA11y && MiniArcadeA11y.bindTablist) {
+    MiniArcadeA11y.bindTablist(tabBar, (t) => {
+      activate(t.dataset.pfTab);
+      if (history.replaceState) history.replaceState(null, "", location.pathname + location.search + "#" + t.dataset.pfTab);
+    });
+  }
 
   const hash = (location.hash || "").replace(/^#/, "");
   if (hash && panels[hash] && (hash !== "friends" || (isSelf && viewer && !viewer.isGuest))) {

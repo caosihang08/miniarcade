@@ -1,8 +1,13 @@
 // MiniArcade 第十一款：霓虹桌面冰球（Neon Air Hockey · 2 人 30Hz 权威物理 + 60fps 客户端预测）
 // 架构与 SnakeRoom 同源：有连接时内存自校正 setTimeout 驱动 33ms 物理帧、先广播后落盘、零锁 ping/pong。
 import { RoomCore } from "./room-core.js";
-import { clampRating, BASE_RATING, dayKey } from "./rating.js";
+import {
+  gamesPlayed, BASE_RATING, dayKey, gomokuDeltas,
+  botVirtualRating, BOT_VIRTUAL_GAMES, settleWithBots, capBotGain
+} from "./rating.js";
 import { hostInfo } from "./room-host.js";
+import { loadGameStatsMap, loadWeeklyBotGains, upsertGameStatsStmt, upsertBotGainStmt } from "./room-settle.js";
+import { runBatch } from "./http.js";
 import { isBotPid, botLevelAt, BotScheduler, addBot, removeBot } from "./ai-bot.js";
 import * as H from "./hockey-rules.js";
 
@@ -61,11 +66,13 @@ export class HockeyRoom extends RoomCore {
 
   async leaveDuringPlay(ws, a, state) {
     this.stopFastTick();
+    await this.cancelTimer("tick");
+    await this.cancelTimer("match");
     state.phase = PHASE.FINISHED;
     state.winner = 0;
     state.reason = "abort";
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
     await this.clearLive(state);
     this.broadcast({ type: "system", text: `${a.name} 离开了房间，本局作废` });
     return true;
@@ -112,24 +119,30 @@ export class HockeyRoom extends RoomCore {
   }
 
   async webSocketMessage(ws, message) {
+    if (typeof message === "string" && message.length > 32768) return;
     if (this.tryFastPong(ws, message)) return;
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
-    const a = ws.deserializeAttachment();
-    if (!a) return;
 
     // 高频球拍移动（move）直接写入内存态，零存储 I/O、零排队卡顿！
-    if (data.type === "move" && a.player > 0 && this._stateCache && this._stateCache.phase === PHASE.PLAYING && this._stateCache.game) {
-      const m = this._stateCache.game.mallets[a.player];
-      if (m) {
-        const cl = H.clampMallet(a.player, data.x, data.y);
-        m.tx = cl.x;
-        m.ty = cl.y;
+    if (data.type === "move") {
+      const fastA = ws.deserializeAttachment();
+      if (fastA && !fastA.kicked && fastA.player > 0 && this._stateCache && this._stateCache.phase === PHASE.PLAYING && this._stateCache.game) {
+        const m = this._stateCache.game.mallets[fastA.player];
+        if (m) {
+          const cl = H.clampMallet(fastA.player, data.x, data.y);
+          m.tx = cl.x;
+          m.ty = cl.y;
+        }
+        return;
       }
-      return;
     }
 
-    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+    await this.runExclusive(async () => {
+      const a = ws.deserializeAttachment();
+      if (!a || a.kicked) return;
+      await this.dispatchMessage(ws, a, data);
+    });
   }
 
   async dispatchMessage(ws, a, data) {
@@ -160,25 +173,19 @@ export class HockeyRoom extends RoomCore {
   }
 
   async webSocketClose(ws) {
-    await this.runExclusive(async () => {
-      await this.handleClose(ws);
-      if (!this.ctx.getWebSockets().length) this.stopFastTick();
-    });
+    await super.webSocketClose(ws);
+    if (!this.ctx.getWebSockets().length) this.stopFastTick();
   }
 
-  async webSocketError(ws) {
-    await this.webSocketClose(ws);
-  }
-
-  async alarm() {
-    await this.runExclusive(async () => {
-      const state = await this.getState();
-      const expired = await this.settleExpiredSeats(state);
-      if (expired.removed) {
-        if (await this.hostVacancy(state)) return;
-        await this.broadcastState(state);
-      }
-    });
+  async onTimer(t) {
+    if (t.kind === "tick" || t.kind === "match") {
+      await this.runExclusive(async () => {
+        const state = await this.getState();
+        if (state.phase === PHASE.PLAYING && state.game) {
+          await this.onPhysicsTick();
+        }
+      });
+    }
   }
 
   getPlayerList(state) {
@@ -196,12 +203,27 @@ export class HockeyRoom extends RoomCore {
         isHost: s.pid === state.hostPid
       });
     }
+    const spectators = new Map();
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
-      if (!a || a.player !== 0 || a.silent) continue;
-      if (!list.some((x) => x.player === 0 && x.name === a.name)) {
-        list.push({ player: 0, name: a.name, uid: a.uid || "", connected: true });
+      if (!a || a.kicked || a.player !== 0) continue;
+      const key = a.pid || a.name;
+      const prev = spectators.get(key);
+      if (!prev) {
+        spectators.set(key, {
+          name: a.name, uid: a.uid || "", silent: !!a.silent,
+          isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
+        });
+      } else {
+        prev.silent = prev.silent || !!a.silent;
       }
+    }
+    for (const sp of spectators.values()) {
+      if (sp.silent) continue;
+      list.push({
+        player: 0, name: sp.name, uid: sp.uid, connected: true,
+        isHost: sp.isHost, joinedAt: sp.joinedAt
+      });
     }
     return list;
   }
@@ -245,8 +267,8 @@ export class HockeyRoom extends RoomCore {
       if (!this.isBotSeat(state, seat)) return this.err(ws, "该座位不是电脑");
       removeBot(state, seat);
     }
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
   }
 
   async handleStart(ws, a, state) {
@@ -266,9 +288,11 @@ export class HockeyRoom extends RoomCore {
     state.settledAt = 0;
     this.beginEventStream(state);
 
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
     await this.markLive(state);
+    await this.queueTimer("match", state.matchAt);
+    await this.queueTimer("tick", now + 1500);
     this.armFastTick(state);
   }
 
@@ -308,12 +332,14 @@ export class HockeyRoom extends RoomCore {
 
     if (state.game.winner || state.game.reason === "timeout") {
       this.stopFastTick();
+      await this.cancelTimer("tick");
+      await this.cancelTimer("match");
       state.phase = PHASE.FINISHED;
       state.finishedAt = now;
       state.winner = state.game.winner;
       state.reason = state.game.reason;
-      await this.broadcastState(state);
       await this.setState(state);
+      await this.broadcastState(state);
       await this.settleResult(state);
       return;
     }
@@ -329,74 +355,109 @@ export class HockeyRoom extends RoomCore {
     await this.clearLive(state);
 
     const winner = state.winner;
-    this.judgeSettle(state, SEATS.map((n) => ({ seat: n, won: winner === n })));
-
     const db = this.env.DB;
-    if (!db) return;
     const humans = SEATS.filter((n) => state.seats[String(n)] && !this.isBotSeat(state, n));
-    if (!humans.length) return;
-    const hasBot = SEATS.some((n) => this.isBotSeat(state, n));
-    const now = Date.now();
-    const today = dayKey(now);
-    const pids = humans.map((n) => state.seats[String(n)].pid);
-    const ph = pids.map(() => "?").join(",");
-    const existingRows = (await db.prepare(
-      `SELECT user_id, rating FROM game_stats WHERE game = 'hockey' AND user_id IN (${ph})`
-    ).bind(...pids).all().catch(() => ({ results: [] }))).results || [];
-    const ratingMap = new Map(existingRows.map((r) => [r.user_id, Number(r.rating) || BASE_RATING]));
+    if (db && humans.length && state.reason !== "abort") {
+      const now = Date.now();
+      const today = dayKey(now);
+      const pids = humans.map((n) => state.seats[String(n)].pid).filter(Boolean);
+      const statsMap = await loadGameStatsMap(db, "hockey", pids);
+      const hasBot = SEATS.some((n) => this.isBotSeat(state, n));
+      const weeklyGain = hasBot ? await loadWeeklyBotGains(db, "hockey", pids, now) : new Map();
 
-    const stmts = [];
-    for (const n of humans) {
-      const s = state.seats[String(n)];
-      const oldRating = ratingMap.get(s.pid) || BASE_RATING;
-      const isDraw = winner === 0;
-      const won = winner === n;
-      let delta = isDraw ? 0 : (won ? 18 : -16);
-      if (hasBot && delta > 0) delta = Math.max(1, Math.round(delta * 0.5));
-      const nextRating = clampRating(oldRating + delta);
+      const side = SEATS.map((n) => {
+        const s = state.seats[String(n)];
+        const bot = this.isBotSeat(state, n);
+        const row = (!bot && s && s.pid) ? statsMap.get(s.pid) : null;
+        return {
+          num: n, s, bot,
+          rating: bot ? botVirtualRating(botLevelAt(state, n)) : (row?.rating ?? BASE_RATING),
+          games: bot ? BOT_VIRTUAL_GAMES : gamesPlayed(row),
+          botDay: row?.bot_day || "",
+          botGain: row?.bot_gain || 0
+        };
+      });
+      const score1 = winner === 1 ? 1 : (winner === 2 ? 0 : 0.5);
+      const [d1, d2] = gomokuDeltas({
+        rating1: side[0].rating, rating2: side[1].rating,
+        score1, games1: side[0].games, games2: side[1].games
+      });
+      const applied = settleWithBots([d1, d2], [side[0].bot, side[1].bot], humans.length, 2).applied;
+
+      const stmts = [];
+      const deltaBySeat = {};
+      for (let i = 0; i < side.length; i++) {
+        const p = side[i];
+        if (p.bot || !p.s || !p.s.pid) continue;
+        const isDraw = winner === 0;
+        const won = winner === p.num;
+        let delta = applied[i] || 0;
+        let botDay = p.botDay;
+        let botGain = p.botGain;
+        if (hasBot) {
+          const c = capBotGain(delta, today, botDay, botGain, weeklyGain.get(p.s.pid) || 0);
+          delta = c.delta;
+          botDay = c.day;
+          botGain = c.gain;
+        }
+        deltaBySeat[p.num] = delta;
+        stmts.push(upsertGameStatsStmt(db, {
+          userId: p.s.pid, game: "hockey", name: p.s.name,
+          win: won ? 1 : 0, loss: (!isDraw && !won) ? 1 : 0, draw: isDraw ? 1 : 0,
+          delta, botDay: hasBot ? botDay : "", botGain: hasBot ? botGain : 0, now
+        }));
+        if (hasBot && delta > 0) {
+          stmts.push(upsertBotGainStmt(db, { userId: p.s.pid, game: "hockey", delta, now }));
+        }
+      }
+      const s1 = state.seats["1"], s2 = state.seats["2"];
+      const sc = (state.game && state.game.scores) || { 1: 0, 2: 0 };
+      const gameId = state.eventGameId || `${state.roomId}-${now}`;
       stmts.push(db.prepare(
-        `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
-         VALUES (?, 'hockey', ?, ?, ?, ?, ?, ?, 0, ?)
-         ON CONFLICT(user_id, game) DO UPDATE SET
-           name = excluded.name,
-           wins = game_stats.wins + excluded.wins,
-           losses = game_stats.losses + excluded.losses,
-           draws = game_stats.draws + excluded.draws,
-           rating = excluded.rating,
-           updated_at = excluded.updated_at`
-      ).bind(s.pid, s.name, won ? 1 : 0, (!isDraw && !won) ? 1 : 0, isDraw ? 1 : 0, nextRating, today, now));
+        `INSERT OR IGNORE INTO games
+          (game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
+           winner, reason, move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
+         VALUES (?, ?, 'hockey', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, 'null', ?)`
+      ).bind(
+        gameId, state.roomId || "",
+        (s1 && s1.pid && !isBotPid(s1.pid)) ? s1.pid : null,
+        (s2 && s2.pid && !isBotPid(s2.pid)) ? s2.pid : null,
+        (s1 && s1.name) || "1 号位", (s2 && s2.name) || "2 号位",
+        winner || 0, state.reason || "score",
+        (sc[1] || 0) + (sc[2] || 0), Math.max(0, now - (state.startedAt || now)),
+        JSON.stringify(pids), JSON.stringify([
+          { seat: 1, uid: (s1 && !isBotPid(s1.pid) && s1.uid) || "", name: (s1 && s1.name) || "1 号位", score: sc[1] || 0, isWinner: winner === 1, delta: deltaBySeat[1] || 0 },
+          { seat: 2, uid: (s2 && !isBotPid(s2.pid) && s2.uid) || "", name: (s2 && s2.name) || "2 号位", score: sc[2] || 0, isWinner: winner === 2, delta: deltaBySeat[2] || 0 }
+        ]), now
+      ));
+      if (stmts.length) {
+        try {
+          await runBatch(db, stmts);
+          this.broadcast({ type: "leaderboardUpdated" });
+        } catch (e) {
+          this.broadcast({ type: "leaderboardStale" });
+        }
+      }
     }
-    const s1 = state.seats["1"], s2 = state.seats["2"];
-    const sc = (state.game && state.game.scores) || { 1: 0, 2: 0 };
-    const gameId = state.eventGameId || `${state.roomId}-${now}`;
-    stmts.push(db.prepare(
-      `INSERT OR IGNORE INTO games
-        (game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
-         winner, reason, move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
-       VALUES (?, ?, 'hockey', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, 'null', ?)`
-    ).bind(
-      gameId, state.roomId || "",
-      (s1 && s1.pid) || "", (s2 && s2.pid) || "",
-      (s1 && s1.name) || "1 号位", (s2 && s2.name) || "2 号位",
-      winner || 0, state.reason || "score",
-      (sc[1] || 0) + (sc[2] || 0), Math.max(0, now - (state.startedAt || now)),
-      JSON.stringify(pids), JSON.stringify([
-        { seat: 1, name: (s1 && s1.name) || "1 号位", score: sc[1] || 0, isWinner: winner === 1 },
-        { seat: 2, name: (s2 && s2.name) || "2 号位", score: sc[2] || 0, isWinner: winner === 2 }
-      ]), now
-    ));
-    if (stmts.length) await db.batch(stmts).catch(() => {});
+
+    // T1 成就：在 db.batch 落库之后执行
+    if (state.reason !== "abort") {
+      this.judgeSettle(state, SEATS.map((n) => ({ seat: n, won: winner === n })));
+    }
   }
 
   async handleRematch(ws, a, state) {
     if (a.pid !== state.hostPid) return this.err(ws, "只有房主可以开启新一局");
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "当前对局尚未结束");
+    this.stopFastTick();
+    await this.cancelTimer("tick");
+    await this.cancelTimer("match");
     state.phase = PHASE.WAITING;
     state.game = null;
     state.winner = 0;
     state.reason = "";
     state.settledAt = 0;
-    await this.broadcastState(state);
     await this.setState(state);
+    await this.broadcastState(state);
   }
 }

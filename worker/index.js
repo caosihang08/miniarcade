@@ -27,10 +27,11 @@ import { pruneBotDailyGain } from "./rating.js";
 import { handleTelemetry, prunePerfMetrics } from "./telemetry.js";
 import { handleDaily } from "./daily.js";
 import { handleFriends, pruneExpiredInvites } from "./friends.js";
-import { getCurrentUser, ensureGuestColumn, pruneExpiredGuests } from "./auth.js";
+import { getCurrentUser, ensureGuestColumn, pruneExpiredGuests, cleanExpiredSessions, clientIp, isRateLimited, bumpRate } from "./auth.js";
 import { withSecurityHeaders, checkPostOrigin, readJsonLimited } from "./security.js";
-import { json, parseJsonArray } from "./http.js";
-import { randomInt } from "./rng.js";
+import { json, parseJsonArray, runBatch } from "./http.js";
+import { roomStubFor } from "./room-db.js";
+import { judgeSocialAchievements } from "./achievements.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
 export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom, TetrisRoom, DoudizhuRoom, SnakeRoom, Matchmaker, CodenamesRoom, HockeyRoom };
@@ -41,6 +42,19 @@ function normalizeGame(param) {
   return g === "uno" || g === "ludo" || g === "go" || g === "chess" || g === "drawguess"
     || g === "tetris" || g === "doudizhu" || g === "snake" || g === "codenames" || g === "hockey" ? g : "gomoku";
 }
+
+// 北京时间（UTC+8）当日零点毫秒时间戳
+function beijingDayStartMs(now = Date.now()) {
+  const shifted = new Date(now + 8 * 3600 * 1000);
+  return Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()) - 8 * 3600 * 1000;
+}
+
+const STATS_CACHE_TTL_MS = 20 * 1000;
+let _statsCache = null; // { at, data }
+const MAX_USER_ACTIVE_ROOMS = 20;
+const ROOM_CREATE_MAX_PER_HR = 60;
+const ROOM_CHECK_MAX_PER_HR = 180;
+const HOUR_MS = 60 * 60 * 1000;
 
 // 你画我猜词库（worker/draw-words.js）只被服务端 bundle import，绝不能被下载：
 // 拿到全部词条等于猜词作弊。它已经不在静态资源目录 web/ 里，这里是纵深防御——
@@ -60,19 +74,19 @@ function isWordListPath(pathname) {
   return /(^|\/)(draw-words|codenames-words)\.js([\/?#]|$)/i.test(p);
 }
 
-// 房间号：6 位数字，避免 4 位太少撞车
-function randomRoomId() {
-  return String(randomInt(900000) + 100000);
-}
-
 export default {
   async fetch(request, env, ctx) {
     // CSRF 纵深防御：跨站来源的状态变更请求直接拒绝
     if (!checkPostOrigin(request)) {
-      return new Response("请求来源不被允许", { status: 403 });
+      return withSecurityHeaders(json({ error: "请求来源不被允许" }, 403), request);
     }
-    const response = await handleRequest(request, env, ctx);
-    return withSecurityHeaders(response, request);
+    try {
+      const response = await handleRequest(request, env, ctx);
+      return withSecurityHeaders(response, request);
+    } catch (e) {
+      console.error("[worker] 未捕获异常", (e && e.stack) || e);
+      return withSecurityHeaders(json({ error: "服务暂时不可用，请稍后重试" }, 500), request);
+    }
   },
 
   // T5 兜底：cron 定时扫描已过期的挑战书并判负（wrangler.jsonc 的 triggers.crons，每 15 分钟一次）。
@@ -85,48 +99,73 @@ export default {
   }
 };
 
+async function runCronStep(label, fn) {
+  try { return await fn(); } catch (e) {
+    console.error(`[maintenance] ${label} 失败`, (e && e.message) || e);
+    return 0;
+  }
+}
+
 async function sweepExpiredForCron(env) {
   const db = env && env.DB;
   if (!db) return;
   const now = Date.now();
-  try {
+  await runCronStep("挑战书超时扫描", async () => {
     const settled = await sweepExpiredChallenges(db, now, SWEEP_LIMIT);
-    for (const row of settled) {
-      await notifyChallenge(env, [row.challenger_user_id, row.opponent_user_id], {
-        challengeId: String(row.id),
-        kind: "timeout",
-        text: "挑战书超时判负：这一步已经超过时限",
-        at: now
-      });
-    }
     if (settled.length) {
+      // 并行推送在线通知与补发超时获胜成就（单批上限 50，切块执行）
+      for (let i = 0; i < settled.length; i += 10) {
+        const batch = settled.slice(i, i + 10);
+        await Promise.all(batch.map(async (row) => {
+          await notifyChallenge(env, [row.challenger_user_id, row.opponent_user_id], {
+            challengeId: String(row.id),
+            kind: "timeout",
+            text: "挑战书超时判负：这一步已经超过时限",
+            at: now
+          });
+          if (row.winner === 1 || row.winner === 2) {
+            const winnerUid = row.winner === 1 ? row.challenger_user_id : row.opponent_user_id;
+            await judgeSocialAchievements(env, winnerUid, "challenge_wins");
+          }
+        }));
+      }
       console.log(`[challenges] cron 兜底：结算 ${settled.length} 局已过期的挑战书`);
     }
-    // 单批已满说明可能有积压：下一轮会接着处理，这里只留一条告警便于观察趋势
     if (settled.length >= SWEEP_LIMIT) {
       console.warn(`[challenges] cron 单批结算已达上限 ${SWEEP_LIMIT}，可能有积压`);
     }
-    // 保留期清理：已结束的挑战书 30 天、人机加分流水 90 天、周赛每日限额 90 天、登录失败限流 24 小时（均为有界删除）
-    const prunedChallenges = await pruneFinishedChallenges(db, now);
-    const prunedGains = await pruneBotDailyGain(db, now);
-    const prunedSeasonDaily = await pruneSeasonDailyScores(db, now);
-    let prunedLoginFails = 0;
-    try {
-      const res = await db.prepare(
-        `DELETE FROM login_fails WHERE rowid IN (
-           SELECT rowid FROM login_fails WHERE window_start < ? LIMIT 200
-         )`
-      ).bind(now - 24 * 60 * 60 * 1000).run();
-      prunedLoginFails = Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
-    } catch (e) { /* 忽略 */ }
-    const prunedGuests = await pruneExpiredGuests(env, now);
-    const prunedPerf = await prunePerfMetrics(env, now);
-    const prunedInvites = await pruneExpiredInvites(env, now);
-    if (prunedChallenges || prunedGains || prunedSeasonDaily || prunedLoginFails || prunedGuests || prunedPerf || prunedInvites) {
-      console.log(`[maintenance] 清理挑战书 ${prunedChallenges} 行、人机加分 ${prunedGains} 行、周赛日限 ${prunedSeasonDaily} 行、登录限流 ${prunedLoginFails} 行、过期游客 ${prunedGuests} 行、遥测 ${prunedPerf} 行`);
-    }
-  } catch (e) {
-    console.error("[challenges] cron 超时扫描失败", (e && e.message) || e);
+  });
+
+  // 每项清理独立容错，避免任一失败中断其余维护任务
+  const prunedChallenges = await runCronStep("挑战书清理", () => pruneFinishedChallenges(db, now));
+  const prunedGains = await runCronStep("人机加分清理", () => pruneBotDailyGain(db, now));
+  const prunedSeasonDaily = await runCronStep("周赛日限清理", () => pruneSeasonDailyScores(db, now));
+  const prunedLoginFails = await runCronStep("登录限流清理", async () => {
+    const res = await db.prepare(
+      `DELETE FROM login_fails WHERE rowid IN (
+         SELECT rowid FROM login_fails WHERE window_start < ? LIMIT 200
+       )`
+    ).bind(now - 24 * 60 * 60 * 1000).run();
+    return Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
+  });
+  const prunedSessions = await runCronStep("过期会话清理", () => cleanExpiredSessions(env, 300));
+  const prunedRooms = await runCronStep("孤儿房间清理", async () => {
+    const cutoff = now - 24 * 60 * 60 * 1000;
+    const res = await db.prepare(
+      `DELETE FROM rooms WHERE rowid IN (
+         SELECT rowid FROM rooms
+          WHERE (last_active_at > 0 AND last_active_at < ?)
+             OR (last_active_at = 0 AND created_at < ?)
+          LIMIT 200
+       )`
+    ).bind(cutoff, cutoff).run();
+    return Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
+  });
+  const prunedGuests = await runCronStep("过期游客清理", () => pruneExpiredGuests(env, now));
+  const prunedPerf = await runCronStep("遥测清理", () => prunePerfMetrics(env, now));
+  const prunedInvites = await runCronStep("过期邀请清理", () => pruneExpiredInvites(env, now));
+  if (prunedChallenges || prunedGains || prunedSeasonDaily || prunedLoginFails || prunedSessions || prunedRooms || prunedGuests || prunedPerf || prunedInvites) {
+    console.log(`[maintenance] 清理挑战书 ${prunedChallenges} 行、人机加分 ${prunedGains} 行、周赛日限 ${prunedSeasonDaily} 行、登录限流 ${prunedLoginFails} 行、过期会话 ${prunedSessions} 行、孤儿房间 ${prunedRooms} 行、过期游客 ${prunedGuests} 行、遥测 ${prunedPerf} 行、过期邀请 ${prunedInvites} 行`);
   }
 }
 
@@ -210,12 +249,16 @@ async function handleRequest(request, env, ctx) {
         LIMIT 1`
     ).bind(game, user.userId, now - 10 * 60 * 1000).first();
     if (open && open.room_id) {
+      // 秒进公开房时顺手撤销原队列票据，防止幽灵票据留在 Matchmaker 里
+      const cancelJob = env.MATCHMAKER.getByName("global").fetch("https://matchmaker/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.userId })
+      }).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(cancelJob);
       return json({ matched: true, status: "matched", room: open.room_id, game, source: "open_room" });
     }
     // 2) 进入 Matchmaker DO 队列等待凑桌
-    const st = await env.DB.prepare(
-      "SELECT rating FROM game_stats WHERE user_id = ? AND game = ?"
-    ).bind(user.userId, game).first();
     const mm = env.MATCHMAKER.getByName("global");
     return mm.fetch("https://matchmaker/join", {
       method: "POST",
@@ -223,13 +266,15 @@ async function handleRequest(request, env, ctx) {
       body: JSON.stringify({
         userId: user.userId,
         displayName: user.displayName,
-        game,
-        rating: st?.rating ?? 1000
+        game
       })
     });
   }
 
-  if (pathname === "/api/match/status" && request.method === "GET") {
+  if (pathname === "/api/match/status") {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
     const ticket = (url.searchParams.get("ticket") || "").trim();
@@ -282,15 +327,21 @@ async function handleRequest(request, env, ctx) {
       return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
     }
     const host = await getCurrentUser(request, env);
-    if (!host) return new Response("请先登录", { status: 401 });
-    // 兜底：清理 24 小时无活跃的孤儿房间号
+    if (!host) return json({ error: "请先登录" }, 401);
     const now = Date.now();
-    const cutoff = now - 24 * 60 * 60 * 1000;
-    await env.DB.prepare(
-      `DELETE FROM rooms WHERE
-         (last_active_at > 0 AND last_active_at < ?)
-         OR (last_active_at = 0 AND created_at < ?)`
-    ).bind(cutoff, cutoff).run();
+    // 限流 + 单账号活跃房上限，防止恶意刷房挤占公开列表（孤儿房间清理交由 cron 定期执行）
+    const ip = clientIp(request);
+    if (ip) {
+      const blocked = await isRateLimited(env, `rnew:${ip}`, ROOM_CREATE_MAX_PER_HR, HOUR_MS);
+      if (blocked) return json({ error: "建房过于频繁，请稍后再试" }, 429);
+      await bumpRate(env, `rnew:${ip}`, HOUR_MS);
+    }
+    const activeHosted = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM rooms WHERE host_user_id = ? AND updated_at > ?"
+    ).bind(host.userId, now - 3 * HOUR_MS).first();
+    if ((Number(activeHosted?.n) || 0) >= MAX_USER_ACTIVE_ROOMS) {
+      return json({ error: "你创建的活跃房间过多，请先关闭旧房间" }, 429);
+    }
     const game = normalizeGame(url.searchParams.get("game"));
     // private=1 表示私密房间：不在首页列表出现，只能凭房间号或邀请链接进入
     const isPublic = url.searchParams.get("private") === "1" ? 0 : 1;
@@ -303,6 +354,9 @@ async function handleRequest(request, env, ctx) {
 
   // 公开房间列表：首页展示，只返回公开且近 3 小时活跃过的房间
   if (pathname === "/api/rooms") {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
     const cutoff = Date.now() - 3 * 60 * 60 * 1000;
     const { results } = await env.DB.prepare(
       `SELECT room_id, game, host_name, player_count, max_players, phase, created_at, updated_at
@@ -314,10 +368,19 @@ async function handleRequest(request, env, ctx) {
     return json(results || []);
   }
 
-  // 校验房间号是否存在（需登录，避免被当房间目录枚举）
+  // 校验房间号是否存在（需登录 + 限流，避免被当私密房目录枚举）
   if (pathname === "/api/room/check") {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
     const user = await getCurrentUser(request, env);
-    if (!user) return new Response("请先登录", { status: 401 });
+    if (!user) return json({ error: "请先登录" }, 401);
+    const ip = clientIp(request);
+    if (ip) {
+      const blocked = await isRateLimited(env, `rchk:${ip}`, ROOM_CHECK_MAX_PER_HR, HOUR_MS);
+      if (blocked) return json({ error: "查询过于频繁，请稍后再试" }, 429);
+      await bumpRate(env, `rchk:${ip}`, HOUR_MS);
+    }
     const roomId = url.searchParams.get("room") || "";
     const row = await env.DB.prepare(
       "SELECT room_id, game FROM rooms WHERE room_id = ?"
@@ -327,21 +390,26 @@ async function handleRequest(request, env, ctx) {
 
   // 老北京飞行棋棋盘几何：前端与服务端共用同一份坐标/阵营数据
   if (pathname === "/api/ludo/rules") {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
     return json(boardInfo());
   }
 
-  // 排行榜：按积分降序（同分再看胜场），每个项目只取前 20 名真人
-  // 人机（bot: 前缀）不参与排行，也不允许出现在榜上
-  // 带上 uid，前端显示成「昵称#UID」以便区分重名玩家
+  // 排行榜：按积分降序（同分再看胜场），每个项目只取前 20 名正式注册真人
+  // INNER JOIN users 防止过期被清游客复活为幽灵行；active_room 严格限制 r.is_public = 1 防私密房号公网泄露
   if (pathname === "/api/leaderboard") {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
     await ensureGuestColumn(env);
     const game = normalizeGame(url.searchParams.get("game"));
     const { results } = await env.DB.prepare(
       `SELECT gs.name, gs.wins, gs.losses, gs.draws, gs.rating, u.uid,
               CASE WHEN gs.active_at > ?
-                        AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id = gs.active_room)
+                        AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id = gs.active_room AND r.is_public = 1)
                    THEN gs.active_room ELSE '' END AS active_room
-       FROM game_stats gs LEFT JOIN users u ON u.user_id = gs.user_id
+       FROM game_stats gs INNER JOIN users u ON u.user_id = gs.user_id
        WHERE gs.game = ? AND gs.user_id NOT LIKE 'bot:%' AND COALESCE(u.is_guest, 0) = 0
        ORDER BY gs.rating DESC, gs.wins DESC, gs.updated_at DESC LIMIT 20`
     ).bind(Date.now() - 2 * 60 * 60 * 1000, game).all();
@@ -350,15 +418,28 @@ async function handleRequest(request, env, ctx) {
 
   // 我的最近对局（不含棋谱，列表用）
   if (pathname === "/api/games/recent") {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
     const raw = parseInt(url.searchParams.get("limit") || "10", 10);
     const limit = Math.min(20, Math.max(1, Number.isNaN(raw) ? 10 : raw));
+    // 拆分为三路可命中索引的 UNION（black_user_id / white_user_id / 多人局局部索引），避免全表扫大字段
     const { results } = await env.DB.prepare(
-      `SELECT game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
-              winner, reason, move_count, duration_ms, players_json, score_json, played_at
-       FROM games
-       WHERE black_user_id = ? OR white_user_id = ? OR instr(players_json, '"' || ? || '"') > 0
+      `SELECT * FROM (
+         SELECT game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
+                winner, reason, move_count, duration_ms, players_json, score_json, played_at
+           FROM games WHERE black_user_id = ?
+         UNION
+         SELECT game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
+                winner, reason, move_count, duration_ms, players_json, score_json, played_at
+           FROM games WHERE white_user_id = ?
+         UNION
+         SELECT game_id, room_id, game, black_user_id, white_user_id, black_name, white_name,
+                winner, reason, move_count, duration_ms, players_json, score_json, played_at
+           FROM games WHERE players_json != '' AND instr(players_json, '"' || ? || '"') > 0
+       )
        ORDER BY played_at DESC LIMIT ?`
     ).bind(user.userId, user.userId, user.userId, limit).all();
     return json(results || []);
@@ -366,6 +447,9 @@ async function handleRequest(request, env, ctx) {
 
   // 单局棋谱详情：只有当事人能看
   if (pathname.startsWith("/api/game/")) {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
     let gameId = "";
@@ -391,19 +475,27 @@ async function handleRequest(request, env, ctx) {
     return json({ ...row, moves, scoreboard, replay });
   }
 
-  // 站点聚合数据：只暴露总量，不含任何个人信息
+  // 站点聚合数据：按北京时间 0 点切日 + 20 秒实例微缓存，只暴露总量，不含任何个人信息
   if (pathname === "/api/stats") {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
+    const nowMs = Date.now();
+    if (_statsCache && nowMs - _statsCache.at < STATS_CACHE_TTL_MS && _statsCache.data.users > 0) {
+      return json(_statsCache.data);
+    }
     await ensureGuestColumn(env);
-    const now = new Date();
-    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    const results = await env.DB.batch([
+    const dayStart = beijingDayStartMs(nowMs);
+    const results = await runBatch(env.DB, [
       env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE COALESCE(is_guest, 0) = 0"),
       env.DB.prepare("SELECT COUNT(*) AS n FROM games"),
       env.DB.prepare("SELECT COUNT(*) AS n FROM games WHERE played_at >= ?").bind(dayStart),
       env.DB.prepare("SELECT COUNT(*) AS n FROM rooms")
     ]);
     const pick = i => results[i]?.results?.[0]?.n || 0;
-    return json({ users: pick(0), games: pick(1), gamesToday: pick(2), rooms: pick(3) });
+    const data = { users: pick(0), games: pick(1), gamesToday: pick(2), rooms: pick(3) };
+    if (data.users > 0) _statsCache = { at: nowMs, data };
+    return json(data);
   }
 
   // WebSocket 入口：必须已登录，身份从会话 Cookie 取，不信任前端参数
@@ -453,17 +545,8 @@ async function handleRequest(request, env, ctx) {
     headers.set("X-Game", roomGame);
     headers.set("X-Host-Id", exists.host_user_id || "");
     headers.set("X-Host-Name", encodeURIComponent(exists.host_name || ""));
-    const stub = roomGame === "uno" ? env.UNO_ROOM.getByName(roomId)
-      : roomGame === "ludo" ? env.LUDO_ROOM.getByName(roomId)
-      : roomGame === "go" ? env.GO_ROOM.getByName(roomId)
-      : roomGame === "chess" ? env.CHESS_ROOM.getByName(roomId)
-      : roomGame === "drawguess" ? env.DRAW_ROOM.getByName(roomId)
-      : roomGame === "tetris" ? env.TETRIS_ROOM.getByName(roomId)
-      : roomGame === "doudizhu" ? env.DOUDIZHU_ROOM.getByName(roomId)
-      : roomGame === "snake" ? env.SNAKE_ROOM.getByName(roomId)
-      : roomGame === "codenames" ? env.CODENAMES_ROOM.getByName(roomId)
-      : roomGame === "hockey" ? env.HOCKEY_ROOM.getByName(roomId)
-      : env.GAME_ROOM.getByName(roomId);
+    const stub = roomStubFor(env, roomGame, roomId);
+    if (!stub) return json({ error: "该游戏服务暂不可用" }, 503);
     return stub.fetch(new Request(request, { headers }));
   }
 

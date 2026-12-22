@@ -310,16 +310,16 @@ export default async function run() {
   const expired = [];
   for (let i = 0; i < 3; i++) {
     const row = C.newChallengeRow({
-      id: "c" + String(i).repeat(16), challengerUserId: "u1", opponentUserId: "u2", now: 1000
+      id: "c" + String(i).repeat(16), challengerUserId: "u1", opponentUserId: "u2_" + i, now: 1000
     });
     row.turn = i === 2 ? 2 : 1;
     row.turn_deadline = 1000 + i;      // 早已过期
     await C.insertChallenge(tEnv.DB, row);
     expired.push(row);
   }
-  const alive = C.newChallengeRow({ id: "c" + "9".repeat(16), challengerUserId: "u1", opponentUserId: "u2", now: Date.now() });
+  const alive = C.newChallengeRow({ id: "c" + "9".repeat(16), challengerUserId: "u1", opponentUserId: "u2_alive", now: Date.now() });
   await C.insertChallenge(tEnv.DB, alive);
-  const done = C.newChallengeRow({ id: "c" + "8".repeat(16), challengerUserId: "u1", opponentUserId: "u2", now: 1000 });
+  const done = C.newChallengeRow({ id: "c" + "8".repeat(16), challengerUserId: "u1", opponentUserId: "u2_done", now: 1000 });
   done.status = "finished"; done.winner = 1; done.reason = "five"; done.turn_deadline = 0; done.finished_at = 1000;
   await C.insertChallenge(tEnv.DB, done);
 
@@ -766,7 +766,7 @@ export default async function run() {
     for (let i = 0; i < 3; i++) {
       const row = C.newChallengeRow({
         id: C.newChallengeId(), challengerUserId: "cu1", challengerName: "定时甲",
-        challengerUid: "10000041", opponentUserId: "cu2", opponentName: "定时乙",
+        challengerUid: "10000041", opponentUserId: "cu2_" + i, opponentName: "定时乙",
         opponentUid: "10000042", now: 1000
       });
       row.turn = i === 2 ? 2 : 1;
@@ -775,7 +775,7 @@ export default async function run() {
       expiredRows.push(row);
     }
     const aliveRow = C.newChallengeRow({
-      id: C.newChallengeId(), challengerUserId: "cu1", opponentUserId: "cu2", now: Date.now()
+      id: C.newChallengeId(), challengerUserId: "cu1", opponentUserId: "cu2_alive", now: Date.now()
     });
     await C.insertChallenge(cEnv.DB, aliveRow);
     const doneRow = C.newChallengeRow({
@@ -822,7 +822,7 @@ export default async function run() {
     const many = C.SWEEP_LIMIT + 5;
     for (let i = 0; i < many; i++) {
       const row = C.newChallengeRow({
-        id: C.newChallengeId(), challengerUserId: "bu1", opponentUserId: "bu2", now: 1000
+        id: C.newChallengeId(), challengerUserId: "bu1", opponentUserId: "bu2_" + i, now: 1000
       });
       row.turn_deadline = 1000;
       await C.insertChallenge(bEnv.DB, row);

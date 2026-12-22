@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#121110">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261212k" type="image/svg+xml">
+  <link rel="icon" href="img/icon.svg?v=20261222a" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261222a">
   <title>MiniArcade — 对局回放</title>
-  <link rel="stylesheet" href="style.css?v=20261212k">
-  <script src="a11y.js?v=20261212k"></script>
-  <script src="prefs.js?v=20261212k"></script>
-  <script src="settings.js?v=20261212k"></script>
+  <link rel="stylesheet" href="style.css?v=20261222a">
+  <script src="a11y.js?v=20261222a"></script>
+  <script src="prefs.js?v=20261222a"></script>
+  <script src="settings.js?v=20261222a"></script>
 </head>
 <body>
   <div class="app replay-app">
@@ -128,8 +129,9 @@
       <div class="ddz-replay-last" id="ddzLastPlay"></div>
     </section>
 
-    <!-- 贪吃蛇：只展示结算面板（不做逐帧回放） -->
+    <!-- 贪吃蛇 / 行动代号 / 桌面冰球：展示结算面板（不做逐帧回放） -->
     <section id="snakeReplay" class="snake-replay hidden"></section>
+    <section id="summaryReplay" class="snake-replay hidden"></section>
 
     <section id="oddsCurve" class="odds-curve hidden"></section>
 
@@ -142,13 +144,13 @@
       </div>
       <input id="replaySlider" class="timeline-slider" type="range" min="0" max="0" value="0" step="1" aria-label="回放进度">
       <div class="timeline-controls">
-        <button id="replayFirst" class="btn btn-ghost btn-small" title="回到开局">⏮</button>
-        <button id="replayPrevTurn" class="btn btn-ghost btn-small">上一回合</button>
-        <button id="replayPrev" class="btn btn-ghost btn-small">上一步</button>
-        <button id="replayPlay" class="btn btn-small">播放</button>
-        <button id="replayNext" class="btn btn-ghost btn-small">下一步</button>
-        <button id="replayNextTurn" class="btn btn-ghost btn-small">下一回合</button>
-        <button id="replayLast" class="btn btn-ghost btn-small" title="跳到终局">⏭</button>
+        <button id="replayFirst" type="button" class="btn btn-ghost btn-small" title="回到开局" aria-label="回到开局">⏮</button>
+        <button id="replayPrevTurn" type="button" class="btn btn-ghost btn-small">上一回合</button>
+        <button id="replayPrev" type="button" class="btn btn-ghost btn-small">上一步</button>
+        <button id="replayPlay" type="button" class="btn btn-small">播放</button>
+        <button id="replayNext" type="button" class="btn btn-ghost btn-small">下一步</button>
+        <button id="replayNextTurn" type="button" class="btn btn-ghost btn-small">下一回合</button>
+        <button id="replayLast" type="button" class="btn btn-ghost btn-small" title="跳到终局" aria-label="跳到终局">⏭</button>
         <select id="replaySpeed" class="replay-speed" aria-label="播放速度">
           <option value="1400">0.5×</option>
           <option value="900" selected>1×</option>
@@ -159,23 +161,23 @@
     </section>
   </div>
 
-  <script src="guide-data.js?v=20261212k"></script>
-  <script src="guide.js?v=20261212k"></script>
-  <script src="nav.js?v=20261212k"></script>
-  <script src="sound-synth.js?v=20261212k"></script>
-  <script src="sound-files.js?v=20261212k"></script>
-  <script src="sound.js?v=20261212k"></script>
-  <script src="room-ui.js?v=20261212k"></script>
-  <script src="ludo-board.js?v=20261212k"></script>
-  <script src="ai-core.js?v=20261212k"></script>
-  <script src="go-core.js?v=20261212k"></script>
-  <script src="go-board.js?v=20261212k"></script>
-  <script src="chess-core.js?v=20261212k"></script>
-  <script src="chess-board.js?v=20261212k"></script>
-  <script src="draw-board.js?v=20261212k"></script>
-  <script src="odds.js?v=20261212k"></script>
-  <script src="review.js?v=20261212k"></script>
-  <script src="poster.js?v=20261212k"></script>
-  <script src="replay.js?v=20261212k"></script>
+  <script src="guide-data.js?v=20261222a"></script>
+  <script src="guide.js?v=20261222a"></script>
+  <script src="nav.js?v=20261222a"></script>
+  <script src="sound-synth.js?v=20261222a"></script>
+  <script src="sound-files.js?v=20261222a"></script>
+  <script src="sound.js?v=20261222a"></script>
+  <script src="room-ui.js?v=20261222a"></script>
+  <script src="ludo-board.js?v=20261222a"></script>
+  <script src="ai-core.js?v=20261222a"></script>
+  <script src="go-core.js?v=20261222a"></script>
+  <script src="go-board.js?v=20261222a"></script>
+  <script src="chess-core.js?v=20261222a"></script>
+  <script src="chess-board.js?v=20261222a"></script>
+  <script src="draw-board.js?v=20261222a"></script>
+  <script src="odds.js?v=20261222a"></script>
+  <script src="review.js?v=20261222a"></script>
+  <script src="poster.js?v=20261222a"></script>
+  <script src="replay.js?v=20261222a"></script>
 </body>
 </html>

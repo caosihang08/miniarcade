@@ -12,6 +12,7 @@ import {
 } from "./rating.js";
 import { rollD6 } from "./rng.js";
 import { hostInfo } from "./room-host.js";
+import { loadGameStatsMap, loadWeeklyBotGains, upsertGameStatsStmt, upsertBotGainStmt } from "./room-settle.js";
 import { CAPTURES_IN_GAME } from "./achievements.js";
 import {
   ai, botLevelAt,
@@ -39,6 +40,10 @@ export class LudoRoom extends RoomCore {
   // 座位被释放时清掉该座位的棋子（避免棋盘上留下无人认领的大运）
   onSeatVacated(state, seat) {
     if (state.pieces) delete state.pieces[String(seat)];
+    if (state.phase === PHASE.FINISHED && this.seatedCount(state) < 2) {
+      state.phase = PHASE.WAITING;
+      state.rematchBy = 0;
+    }
   }
 
   // ===== 连接入口 =====
@@ -70,7 +75,6 @@ export class LudoRoom extends RoomCore {
         ...hostInfo(state)
       }));
     } catch (e) { /* 忽略 */ }
-    this.sendStateTo(server, state);
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
     this.broadcast({ type: "presence", action: "join", player, name }, server);
     await this.broadcastState(state);
@@ -90,7 +94,7 @@ export class LudoRoom extends RoomCore {
 
   // 轮到电脑时触发它行动
   kickBotIfTurn(state) {
-    if (state.phase === PHASE.PLAYING && isBot(state, state.turn)) this.kickBot();
+    if (state.phase === PHASE.PLAYING && isBot(state, state.turn)) return this.kickBot();
   }
 
   // 有人永久离席：对局中本局作废
@@ -111,12 +115,15 @@ export class LudoRoom extends RoomCore {
 
   // ===== 消息入口 =====
   async webSocketMessage(ws, message) {
+    if (typeof message === "string" && message.length > 32768) return;
     if (this.tryFastPong(ws, message)) return;
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
-    const a = ws.deserializeAttachment();
-    if (!a) return;
-    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+    await this.runExclusive(async () => {
+      const a = ws.deserializeAttachment();
+      if (!a || a.kicked) return;
+      await this.dispatchMessage(ws, a, data);
+    });
   }
 
   async dispatchMessage(ws, a, data) {
@@ -149,9 +156,10 @@ export class LudoRoom extends RoomCore {
   async handleStart(ws, a, state) {
     if (a.player === 0) return this.err(ws, "观战者不能开始游戏");
     if (state.phase === PHASE.PLAYING) return this.err(ws, "对局已经开始了");
+    if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以开始游戏");
+    if (state.phase === PHASE.FINISHED) this.reseatBotsForNewGame(state);
     const seats = this.seatedSeats(state);
     if (seats.length < 2) return this.err(ws, "至少两人到齐才能开始");
-    if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以开始游戏");
 
     await this.beginGame(state, a);
   }
@@ -204,7 +212,7 @@ export class LudoRoom extends RoomCore {
     this.broadcast({ type: "started" });
     this.broadcast({ type: "system", text: "对局开始，掷出 6 派大运出发" });
     botGreeting(this, state);
-    this.kickBot();
+    await this.kickBot();
   }
 
   // ===== 再来一局：电脑自动同意，真人按邀请/同意走 =====
@@ -242,6 +250,7 @@ export class LudoRoom extends RoomCore {
     if (!this.isSeatOwner(state, a.player, a.pid)) return this.err(ws, "座位已失效");
     if (!state.rematchBy || state.rematchBy === a.player) return;
     state.rematchBy = 0;
+    await this.cancelTimer("rematch");
     await this.setState(state);
     this.broadcast({ type: "rematchDeclined", text: "对方拒绝了重开邀请" });
   }
@@ -278,22 +287,22 @@ export class LudoRoom extends RoomCore {
       state.lastAction = `${this.seatName(state, a.player)} 连掷三个 6，回合作废`;
       this.recordEvent(state, { t: "burn", seat: a.player });
       this.advanceTurn(state, a.player);
+      await this.setState(state);
       this.broadcast({ type: "rolled", seat: a.player, value, needPass: false, burned: true });
       this.broadcast({ type: "system", text: `${this.seatName(state, a.player)} 连掷三个 6，回合作废` });
       await this.broadcastState(state);
-      await this.setState(state);
-      this.kickBot();
+      await this.kickBot();
       return;
     }
 
     const moves = this.legalMoves(state, a.player, value);
     state.needPass = moves.length === 0;
 
+    await this.setState(state);
     this.broadcast({ type: "rolled", seat: a.player, value, needPass: state.needPass });
     this.broadcast({ type: "system", text: `${this.seatName(state, a.player)} 掷出 ${value}` });
     await this.broadcastState(state);
-    await this.setState(state);
-    this.kickBot();
+    await this.kickBot();
   }
 
   legalMoves(state, seat, value) {
@@ -397,15 +406,15 @@ export class LudoRoom extends RoomCore {
 
     // 掷 6 / 吃子 → 再来一次
     if (state.sixStreak > 0 || captured) {
-      await this.broadcastState(state);
       await this.setState(state);
-      this.kickBot();
+      await this.broadcastState(state);
+      await this.kickBot();
       return;
     }
     this.advanceTurn(state, seat);
-    await this.broadcastState(state);
     await this.setState(state);
-    this.kickBot();
+    await this.broadcastState(state);
+    await this.kickBot();
   }
 
   async handlePass(ws, a, state) {
@@ -417,9 +426,9 @@ export class LudoRoom extends RoomCore {
     state.needPass = false;
     state.lastAction = `${this.seatName(state, a.player)} 无棋可走，过牌`;
     this.advanceTurn(state, a.player);
-    await this.broadcastState(state);
     await this.setState(state);
-    this.kickBot();
+    await this.broadcastState(state);
+    await this.kickBot();
   }
 
   // ===== 局内快捷发言：由 RoomCore 提供（白名单 + 防刷屏）=====
@@ -462,6 +471,8 @@ export class LudoRoom extends RoomCore {
     // 人机用固定虚拟分（按难度），只有真人才会落库；全人机对局不算分。
     const botFlags = order.map((seat) => isBotPid(state.seats[String(seat)]?.pid || ""));
     const humans = order.filter((_, i) => !botFlags[i]);
+    const humanPids = humans.map((n) => state.seats[String(n)]?.pid || "").filter(Boolean);
+    const statsMap = await loadGameStatsMap(this.env.DB, "ludo", humanPids);
     const ratings = [];
     const games = [];
     const botDays = [];
@@ -475,20 +486,11 @@ export class LudoRoom extends RoomCore {
         continue;
       }
       const pid = state.seats[String(order[i])]?.pid || "";
-      try {
-        const row = await this.env.DB.prepare(
-          "SELECT rating, wins, losses, draws, bot_day, bot_gain FROM game_stats WHERE game = 'ludo' AND user_id = ?"
-        ).bind(pid).first();
-        ratings.push(row?.rating ?? BASE_RATING);
-        games.push(gamesPlayed(row));
-        botDays.push(row?.bot_day || "");
-        botGains.push(row?.bot_gain || 0);
-      } catch (e) {
-        ratings.push(BASE_RATING);
-        games.push(0);
-        botDays.push("");
-        botGains.push(0);
-      }
+      const row = statsMap.get(pid);
+      ratings.push(row?.rating ?? BASE_RATING);
+      games.push(gamesPlayed(row));
+      botDays.push(row?.bot_day || "");
+      botGains.push(row?.bot_gain || 0);
     }
     const ranks = order.map((_, i) => i + 1);
     const rated = humans.length >= 1 && order.length >= 2;
@@ -506,21 +508,9 @@ export class LudoRoom extends RoomCore {
     }
     // 含人机的牌局再套每日 / 每周加分上限（只限正分）
     const hasBot = botFlags.some(Boolean);
-    const botWeekGains = new Map();
-    if (hasBot && humans.length) {
-      try {
-        const ids = order
-          .filter((_, i) => !botFlags[i])
-          .map((n) => state.seats[String(n)]?.pid || "")
-          .filter(Boolean);
-        const ph = ids.map(() => "?").join(",");
-        const { results } = await this.env.DB.prepare(
-          `SELECT user_id, SUM(gain) AS gain FROM bot_daily_gain
-            WHERE game = 'ludo' AND day >= ? AND user_id IN (${ph}) GROUP BY user_id`
-        ).bind(weekStartKey(), ...ids).all();
-        for (const r of results || []) botWeekGains.set(r.user_id, Number(r.gain) || 0);
-      } catch (e) { /* 读失败按本周 0 分算，不影响结算 */ }
-    }
+    const botWeekGains = (hasBot && humanPids.length)
+      ? await loadWeeklyBotGains(this.env.DB, "ludo", humanPids)
+      : new Map();
     const today = dayKey();
     for (let i = 0; i < order.length; i++) {
       if (botFlags[i] || !hasBot) { capped.push(false); continue; }
@@ -600,28 +590,14 @@ export class LudoRoom extends RoomCore {
       const row = rowBySeat.get(seat) || {};
       const d = row.delta || 0;
       const win = seat === winnerSeat ? 1 : 0;
-      statements.push(db.prepare(
-        `INSERT INTO game_stats (user_id, game, name, wins, losses, draws, rating, bot_day, bot_gain, updated_at)
-         VALUES (?, 'ludo', ?, ?, ?, 0, ?, ?, ?, ?)
-         ON CONFLICT(user_id, game) DO UPDATE SET
-           name = excluded.name,
-           wins = wins + excluded.wins,
-           losses = losses + excluded.losses,
-           rating = MAX(100, rating + ?),
-           bot_day = excluded.bot_day,
-           bot_gain = excluded.bot_gain,
-           updated_at = excluded.updated_at`
-      ).bind(s.pid, s.name, win, win ? 0 : 1, clampRating(BASE_RATING + d),
-        row.botDay || "", row.botGain || 0, now, d));
+      statements.push(upsertGameStatsStmt(db, {
+        userId: s.pid, game: "ludo", name: s.name,
+        win, loss: win ? 0 : 1, draw: 0, delta: d,
+        botDay: row.botDay || "", botGain: row.botGain || 0, now
+      }));
       // 人机局正分流水：用于本周累计与递减收益（输棋不写行）
       if (hasBot && d > 0) {
-        statements.push(db.prepare(
-          `INSERT INTO bot_daily_gain (user_id, game, day, gain, updated_at)
-           VALUES (?, 'ludo', ?, ?, ?)
-           ON CONFLICT(user_id, game, day) DO UPDATE SET
-             gain = gain + excluded.gain,
-             updated_at = excluded.updated_at`
-        ).bind(s.pid, dayKey(now), d, now));
+        statements.push(upsertBotGainStmt(db, { userId: s.pid, game: "ludo", delta: d, now }));
       }
     }
     const participants = seats.map((n) => state.seats[String(n)].pid)
@@ -667,12 +643,18 @@ export class LudoRoom extends RoomCore {
     state.pieces = {};
     state.dice = 0;
     state.needPass = false;
+    state.sixStreak = 0;
     state.turnSeq = 0;
     state.homeShow = [];
     state.winner = 0;
+    state.ranks = [];
+    state.history = [];
+    state.rematchBy = 0;
+    state.eventGameId = "";
     state.scoreboard = [];
     state.replay = null;
     state.lastAction = text;
+    this.ctx.waitUntil(Promise.all([this.cancelTimer("bot"), this.cancelTimer("rematch")]).catch(() => {}));
   }
 
   // ===== 工具 =====
@@ -724,7 +706,7 @@ export class LudoRoom extends RoomCore {
 
   // ===== 人机：骰子仍由服务端生成，bot 只选棋子 =====
   kickBot() {
-    this.bot.schedule(380);
+    return this.bot.schedule(380);
   }
 
   // alarm 到点：重新读状态确认轮到电脑再行动（DO 休眠后到点仍会触发）
@@ -734,7 +716,7 @@ export class LudoRoom extends RoomCore {
     await this.botTurn(state);
     const after = await this.getState();
     // 掷 6 / 吃子会保留回合，继续让 bot 走；轮到真人就停
-    if (after.phase === PHASE.PLAYING && isBot(after, after.turn)) this.kickBot();
+    if (after.phase === PHASE.PLAYING && isBot(after, after.turn)) await this.kickBot();
   }
 
   async onTimer(t) {
@@ -744,13 +726,14 @@ export class LudoRoom extends RoomCore {
     });
   }
 
-  // 电脑替对手同意重开：到点重新确认邀请还在、发起者还在座位上
+  // 电脑替对手同意重开：到点重新确认邀请还在、发起者还在座位上且其余仍是全电脑
   async autoAgreeRematch(p) {
     if (!p || !p.a) return;
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.rematchBy !== p.a.player) return;
     // 发起者可能已经离席：人数不足就不能开局（否则会出现 0/1 人局）
     if (!this.isSeatOwner(st, p.a.player, p.a.pid)) return;
+    if (!othersAllBots(st, p.a.player)) return;
     this.reseatBotsForNewGame(st);   // 上一局的电脑已销毁：先补全新的临时人机再判人数
     if (this.seatedSeats(st).length < 2) return;
     await this.beginGame(st, p.a);
@@ -951,17 +934,30 @@ export class LudoRoom extends RoomCore {
     const spectators = new Map();
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
-      if (!a || a.player !== 0 || a.silent) continue;
+      if (!a || a.kicked || a.player !== 0) continue;
       const key = a.pid || a.name;
-      if (!spectators.has(key)) spectators.set(key, {
-        player: 0, name: a.name, uid: a.uid || "", connected: true,
-        isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
+      const prev = spectators.get(key);
+      if (!prev) {
+        spectators.set(key, {
+          name: a.name, uid: a.uid || "", silent: !!a.silent,
+          isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
+        });
+      } else {
+        prev.silent = prev.silent || !!a.silent;
+      }
+    }
+    for (const info of spectators.values()) {
+      if (info.silent) continue;
+      list.push({
+        player: 0, name: info.name, uid: info.uid, connected: true,
+        isHost: info.isHost, joinedAt: info.joinedAt
       });
     }
-    return list.concat([...spectators.values()]);
+    return list;
   }
 
   snapshotFor(state, seat) {
+    const seatedLen = this.seatedCount(state);
     return {
       type: "state",
       you: seat,
@@ -981,9 +977,10 @@ export class LudoRoom extends RoomCore {
       ranks: state.ranks || [],
       scoreboard: state.scoreboard || [],
       lastAction: state.lastAction || "",
-      seatedCount: this.seatedCount(state),
-      canStart: state.phase !== PHASE.PLAYING && this.seatedCount(state) >= 2,
+      seatedCount: seatedLen,
+      canStart: state.phase !== PHASE.PLAYING && (seatedLen >= 2 || (state.phase === PHASE.FINISHED && seatedLen + Object.keys(state.botLevels || {}).length >= 2)),
       maxSeats: MAX_SEATS,
+      sessionBoard: this.sessionBoardList(state),
       ...hostInfo(state),
       roomId: state.roomId
     };

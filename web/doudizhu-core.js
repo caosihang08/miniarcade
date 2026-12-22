@@ -238,6 +238,7 @@ export function canBeat(prev, cur) {
   if (prev.type === TYPE.BOMB) return false;
   if (cur.type !== prev.type) return false;
   if (cur.len !== prev.len) return false;
+  if ((cur.wings || "") !== (prev.wings || "") || (cur.core || 0) !== (prev.core || 0)) return false;
   return cur.rank > prev.rank;
 }
 
@@ -628,8 +629,8 @@ export function isSpring(plays, landlordSeat, landlordWon) {
   return !playedOnly(plays).some((p) => Number(p.seat) !== Number(landlordSeat));
 }
 
-// 反春天：农民出完时地主一张牌都没出过（只做事件与成就，不做倍数）
+// 反春天：地主仅出过必出的首手牌（≤ 1 手）后，便再无机会出牌直到农民走完（只做事件与成就，不做倍数）
 export function isAntiSpring(plays, landlordSeat, landlordWon) {
   if (landlordWon) return false;
-  return !playedOnly(plays).some((p) => Number(p.seat) === Number(landlordSeat));
+  return playedOnly(plays).filter((p) => Number(p.seat) === Number(landlordSeat)).length <= 1;
 }

@@ -46,8 +46,8 @@ const MILD_WORDS = [
 
 function normalize(raw) {
   return String(raw || "")
-    // 去掉零宽字符，防止用不可见字符绕过关键词
-    .replace(/[\u200b-\u200f\u2028\u2029\ufeff]/g, "")
+    // 去掉零宽字符、软连字符、双向控制符与变体选择符，防止用不可见字符绕过关键词
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f]/g, "")
     // 全角空格与连续空白归一
     .replace(/\u3000/g, " ")
     .replace(/\s{2,}/g, " ")
@@ -88,16 +88,19 @@ export function screenMessage(raw) {
   if ([...text].length > MAX_LEN) return { ok: false, reason: `留言最多 ${MAX_LEN} 字` };
 
   const folded = foldForMatch(text);
+  const compact = folded.replace(/\s+/g, "");
   if (LINK_PATTERNS.some((re) => re.test(folded))) {
     return { ok: false, reason: "留言里不能带链接或网址" };
   }
-  if (CONTACT_PATTERNS.some((re) => re.test(folded))) {
+  // 放行明确标注「UID 10xxxxxx」的站内玩家编号，其余长串数字仍拦截
+  const contactView = folded.replace(/\buid\s*[:：]?\s*1\d{7}\b/gi, "");
+  if (CONTACT_PATTERNS.some((re) => re.test(contactView))) {
     return { ok: false, reason: "留言里不能留联系方式" };
   }
-  if (AD_WORDS.some((w) => folded.includes(w.toLowerCase()))) {
+  if (AD_WORDS.some((w) => compact.includes(w.toLowerCase()))) {
     return { ok: false, reason: "请不要发布广告或推广内容" };
   }
-  if (BLOCK_WORDS.some((w) => folded.includes(w))) {
+  if (BLOCK_WORDS.some((w) => compact.includes(w))) {
     return { ok: false, reason: "这条内容不太合适，换个说法吧" };
   }
 
@@ -116,6 +119,23 @@ export function screenMessage(raw) {
 
 function escapeReg(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function screenPublicProfileText(raw) {
+  const text = normalize(raw);
+  if (!text) return { ok: true, text: "" };
+  const folded = foldForMatch(text);
+  const compact = folded.replace(/\s+/g, "");
+  if (LINK_PATTERNS.some((re) => re.test(folded))) {
+    return { ok: false, reason: "公开资料里不能包含链接或网址" };
+  }
+  if (AD_WORDS.some((w) => compact.includes(w.toLowerCase()))) {
+    return { ok: false, reason: "公开资料里不能包含广告推广内容" };
+  }
+  if (BLOCK_WORDS.some((w) => compact.includes(w))) {
+    return { ok: false, reason: "该内容不适合作为公开资料，请修改后再试" };
+  }
+  return { ok: true, text };
 }
 
 export const MESSAGE_MAX_LEN = MAX_LEN;

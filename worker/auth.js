@@ -1,8 +1,11 @@
 // 账号认证工具：全部基于 Web Crypto（Cloudflare Workers 环境）
 // 密码绝不明文存储：PBKDF2 + 随机盐，只存哈希
+import { runBatch } from "./http.js";
+
 const PBKDF2_ITERATIONS = 100000; // 兼顾安全性与 Workers 免费层 CPU 限额
 const SESSION_DAYS = 30;
 const COOKIE_NAME = "ma_session";
+const DUMMY_SALT_HEX = "0123456789abcdef0123456789abcdef";
 
 function toHex(buf) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -57,11 +60,23 @@ function validatePassword(p) {
   // 公开站点建议至少 8 位；上限 64 防止超长输入拖慢 PBKDF2
   return typeof p === "string" && p.length >= 8 && p.length <= 64;
 }
+// 清理控制字符、双向文本覆盖与零宽空白，防止空白昵称或界面错乱
+function sanitizeProfileText(raw) {
+  return String(raw || "")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, "")
+    .replace(/\u3000/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
 function validateDisplayName(n) {
-  return typeof n === "string" && n.trim().length >= 1 && n.trim().length <= 12;
+  if (typeof n !== "string") return false;
+  const clean = sanitizeProfileText(n);
+  const len = [...clean].length;
+  return len >= 1 && len <= 12;
 }
 function validateMotto(m) {
-  return typeof m === "string" && m.trim().length <= 60;
+  if (typeof m !== "string") return false;
+  return [...sanitizeProfileText(m)].length <= 60;
 }
 
 // 昵称修改冷却：30 分钟
@@ -74,9 +89,11 @@ const NAME_COOLDOWN_MS = 30 * 60 * 1000;
 // 所以不能按"每 IP 固定次数"卡死，否则一人输错密码会连累全场。
 // 改为：按「IP + 账号」隔离计数，另加一个宽松的 IP 整体上限兜底脚本化攻击。
 
-// 登录失败：单个"IP + 账号"15 分钟内 8 次；同一 IP 整体 1 小时 80 次
+// 登录失败：单个"IP + 账号"15 分钟内 8 次；同一账号跨 IP 1 小时 30 次；同一 IP 整体 1 小时 80 次
 const LOGIN_USER_MAX = 8;
 const LOGIN_USER_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_ACCT_MAX = 30;
+const LOGIN_ACCT_WINDOW_MS = 60 * 60 * 1000;
 const LOGIN_IP_MAX = 80;
 const LOGIN_IP_WINDOW_MS = 60 * 60 * 1000;
 
@@ -93,14 +110,16 @@ async function ensureGuestColumn(env) {
   if (_guestColReady || !env || !env.DB) return;
   try {
     await env.DB.prepare("ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0").run();
+    _guestColReady = true;
   } catch (e) {
-    // 已存在列时 SQLite 报 duplicate column name，忽略即可
+    const msg = String((e && e.message) || e || "").toLowerCase();
+    // 只有确认列已存在时才置就绪，避免瞬时 D1 错误永久跳过迁移
+    if (msg.includes("duplicate column")) _guestColReady = true;
   }
-  _guestColReady = true;
 }
 
 async function isRateLimited(env, key, max, windowMs) {
-  if (!key) return null; // 拿不到客户端 IP 时不做限流，避免所有人共用同一个桶
+  if (!key || !env || !env.DB) return null; // 拿不到客户端 IP 时不做限流，避免所有人共用同一个桶
   const row = await env.DB.prepare(
     "SELECT count, window_start FROM login_fails WHERE ip = ?"
   ).bind(key).first();
@@ -110,43 +129,43 @@ async function isRateLimited(env, key, max, windowMs) {
   return { until: row.window_start + windowMs };
 }
 
+// 单条原子 SQL 完成窗口重置或自增，彻底消除并发 SELECT→UPDATE 重置竞态
 async function bumpRate(env, key, windowMs) {
-  if (!key) return; // 无 IP 不计数
+  if (!key || !env || !env.DB) return; // 无 IP 不计数
   const now = Date.now();
-  const row = await env.DB.prepare(
-    "SELECT count, window_start FROM login_fails WHERE ip = ?"
-  ).bind(key).first();
-  if (!row || now - row.window_start > windowMs) {
-    await env.DB.prepare(
-      `INSERT INTO login_fails (ip, count, window_start) VALUES (?, 1, ?)
-       ON CONFLICT(ip) DO UPDATE SET count = 1, window_start = excluded.window_start`
-    ).bind(key, now).run();
-  } else {
-    await env.DB.prepare("UPDATE login_fails SET count = count + 1 WHERE ip = ?").bind(key).run();
-  }
+  await env.DB.prepare(
+    `INSERT INTO login_fails (ip, count, window_start) VALUES (?, 1, ?)
+     ON CONFLICT(ip) DO UPDATE SET
+       count = CASE WHEN excluded.window_start - login_fails.window_start > ? THEN 1 ELSE login_fails.count + 1 END,
+       window_start = CASE WHEN excluded.window_start - login_fails.window_start > ? THEN excluded.window_start ELSE login_fails.window_start END`
+  ).bind(key, now, windowMs, windowMs).run();
 }
 
 async function clearRate(env, key) {
-  if (!key) return;
+  if (!key || !env || !env.DB) return;
   await env.DB.prepare("DELETE FROM login_fails WHERE ip = ?").bind(key).run();
 }
 
-// 登录失败计数：先查"该账号在该 IP"的精确桶，再查 IP 整体桶
+// 登录失败计数：查"IP+账号"、"跨 IP 单账号"与"IP 整体"三个桶
 async function isLoginBlocked(env, ip, username) {
   const exact = await isRateLimited(env, ip ? `login:${ip}:${username}` : "", LOGIN_USER_MAX, LOGIN_USER_WINDOW_MS);
   if (exact) return { ...exact, scope: "account" };
+  const byAcct = await isRateLimited(env, username ? `login_acct:${username}` : "", LOGIN_ACCT_MAX, LOGIN_ACCT_WINDOW_MS);
+  if (byAcct) return { ...byAcct, scope: "account" };
   const byIp = await isRateLimited(env, ip ? `login_ip:${ip}` : "", LOGIN_IP_MAX, LOGIN_IP_WINDOW_MS);
   return byIp ? { ...byIp, scope: "ip" } : null;
 }
 
 async function recordLoginFail(env, ip, username) {
+  if (username) await bumpRate(env, `login_acct:${username}`, LOGIN_ACCT_WINDOW_MS);
   if (!ip) return;
   await bumpRate(env, `login:${ip}:${username}`, LOGIN_USER_WINDOW_MS);
   await bumpRate(env, `login_ip:${ip}`, LOGIN_IP_WINDOW_MS);
 }
 
-// 登录成功只清掉自己的精确桶，不动 IP 整体桶（防止用有效账号给攻击者清零）
+// 登录成功只清掉精确桶与账号桶，不动 IP 整体桶（防止用有效账号给攻击者清零）
 async function clearLoginFails(env, ip, username) {
+  if (username) await clearRate(env, `login_acct:${username}`);
   if (!ip) return;
   await clearRate(env, `login:${ip}:${username}`);
 }
@@ -262,27 +281,46 @@ async function createSession(env, userId, maxAgeSeconds = SESSION_DAYS * 24 * 60
   return { token, maxAge: maxAgeSeconds };
 }
 
-// 清理过期会话（登录/注册时顺带做，避免表无限增长）
-async function cleanExpiredSessions(env) {
-  await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(Date.now()).run();
+// 清理过期会话（有界批量删除，避免登录/注册时触发全表长锁）
+async function cleanExpiredSessions(env, limit = 200) {
+  if (!env || !env.DB) return 0;
+  try {
+    const res = await env.DB.prepare(
+      "DELETE FROM sessions WHERE rowid IN (SELECT rowid FROM sessions WHERE expires_at < ? LIMIT ?)"
+    ).bind(Date.now(), limit).run();
+    return Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
+  } catch (e) {
+    return 0;
+  }
 }
 
-// 定时清理超过 48 小时未转正且无活跃会话的临时游客账号（有界删除）
+// 定时清理超过 48 小时未转正且无活跃会话的临时游客账号（级联清除全部关联表，杜绝残留行复活进排行榜）
 async function pruneExpiredGuests(env, now = Date.now()) {
   if (!env || !env.DB) return 0;
   await ensureGuestColumn(env);
   const cutoff = now - GUEST_TTL_MS;
   try {
-    await env.DB.prepare(
-      `DELETE FROM sessions WHERE user_id IN (
-         SELECT user_id FROM users WHERE is_guest = 1 AND created_at < ? LIMIT 100
-       )`
-    ).bind(cutoff).run();
-    const res = await env.DB.prepare(
-      `DELETE FROM users WHERE user_id IN (
-         SELECT user_id FROM users WHERE is_guest = 1 AND created_at < ? LIMIT 100
-       )`
-    ).bind(cutoff).run();
+    const { results } = await env.DB.prepare(
+      `SELECT u.user_id FROM users u
+        WHERE u.is_guest = 1 AND u.created_at < ?
+          AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.user_id AND s.expires_at > ?)
+        ORDER BY u.created_at ASC
+        LIMIT 50`
+    ).bind(cutoff, now).all();
+    const ids = (results || []).map((r) => r.user_id).filter(Boolean);
+    if (!ids.length) return 0;
+    const ph = ids.map(() => "?").join(",");
+    const tables = [
+      "sessions", "game_stats", "season_scores", "season_daily_scores",
+      "user_prefs", "user_achievements", "achievement_progress",
+      "daily_progress", "daily_puzzle_solves", "bot_daily_gain"
+    ];
+    for (const tbl of tables) {
+      try {
+        await env.DB.prepare(`DELETE FROM ${tbl} WHERE user_id IN (${ph})`).bind(...ids).run();
+      } catch (e) { /* 可选迁移表可能尚未建表，忽略 */ }
+    }
+    const res = await env.DB.prepare(`DELETE FROM users WHERE user_id IN (${ph})`).bind(...ids).run();
     return Number(res?.meta?.changes ?? res?.changes ?? 0) || 0;
   } catch (e) {
     return 0;
@@ -290,12 +328,13 @@ async function pruneExpiredGuests(env, now = Date.now()) {
 }
 
 export {
-  randomHex, sha256, derive, safeEqual,
+  randomHex, sha256, derive, safeEqual, DUMMY_SALT_HEX,
   hashPassword, hashRecovery, hashToken,
-  validateUsername, validatePassword, validateDisplayName, validateMotto,
+  validateUsername, validatePassword, validateDisplayName, validateMotto, sanitizeProfileText,
   getSessionToken, sessionCookie, clearCookie,
   getCurrentUser, createSession, cleanExpiredSessions,
   allocateUid, canChangeName, NAME_COOLDOWN_MS,
+  isRateLimited, bumpRate, clearRate,
   isLoginBlocked, recordLoginFail, clearLoginFails,
   isRegisterBlocked, recordRegister, clientIp, passwordIssue,
   ensureGuestColumn, isGuestBlocked, recordGuest, pruneExpiredGuests,

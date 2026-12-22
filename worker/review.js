@@ -557,7 +557,8 @@ function chessSteps(row, replay) {
         const pick = AI.chessMove(before, side, REVIEW_LEVELS.chess, {
           seed: seedOf(row.game_id, ply),
           timeMs: REVIEW_CHESS_TIME_MS,
-          maxDepth: REVIEW_CHESS_MAX_DEPTH
+          maxDepth: REVIEW_CHESS_MAX_DEPTH,
+          maxNodes: 40000
         });
         if (!pick || !pick.from || !pick.to) return null;
         const m = Chess.findLegalMove(before, side, pick.from, pick.to);
@@ -1056,7 +1057,7 @@ export async function buildReview(db, row, opts = {}) {
   const maxPly = odds.length ? Math.max(...odds.map((r) => r.ply)) : 0;
   const oddsComplete = maxPly >= built.totalPlies;
   let winnerText = "";
-  if (game === "gomoku" || game === "go" || game === "chess") {
+  if (game === "gomoku" || game === "go" || game === "chess" || game === "tetris") {
     const w = Number(row.winner) || 0;
     if (w === 1 || w === 2) winnerText = `终局由${nameOf(w)}取胜`;
     else if (w === 3 || w === 0) winnerText = "终局为和棋";
@@ -1099,6 +1100,11 @@ export async function buildReview(db, row, opts = {}) {
 // ===================================================================
 // 查询 API：/api/review?game_id=...（预计算 + 缓存）
 // ===================================================================
+// 并发合并与短时内存缓存（避免未写满胜率的对局被反复并发重算 AI 复盘）
+const _inFlightReviews = new Map();
+const _partialReviewCache = new Map(); // gameId -> { at, payload }
+const PARTIAL_REVIEW_TTL_MS = 30 * 1000;
+
 export async function handleReview(pathname, request, env) {
   if (pathname !== "/api/review") return null;
   if (request.method !== "GET") {
@@ -1116,7 +1122,7 @@ export async function handleReview(pathname, request, env) {
 
   const row = await db.prepare(
     `SELECT game_id, game, black_user_id, white_user_id, black_name, white_name,
-            winner, reason, move_count, moves, players_json, replay_json
+            winner, reason, move_count, moves, players_json, score_json, replay_json
        FROM games WHERE game_id = ?`
   ).bind(gameId).first();
   if (!row) return json({ error: "对局不存在" }, 404);
@@ -1139,17 +1145,37 @@ export async function handleReview(pathname, request, env) {
     console.error("[review] 读取缓存失败", gameId, (e && e.message) || e);
   }
 
-  const payload = await buildReview(db, row);
-  // 胜率还没写全（异步写入没跟上）时不落缓存，避免把半份报告固化下来
-  if (payload.oddsComplete || payload.status === REVIEW_STATUS.UNSUPPORTED) {
-    try {
-      await db.prepare(REVIEW_INSERT_SQL).bind(
-        gameId, String(row.game || ""), payload.status, payload.evaluated || 0,
-        payload.aiCalls || 0, payload.computeMs || 0, JSON.stringify(payload), Date.now()
-      ).run();
-    } catch (e) {
-      console.error("[review] 写入缓存失败", gameId, (e && e.message) || e);
-    }
+  const now = Date.now();
+  const partialHit = _partialReviewCache.get(gameId);
+  if (partialHit && now - partialHit.at < PARTIAL_REVIEW_TTL_MS) {
+    return json({ ...partialHit.payload, cached: true, createdAt: partialHit.at });
   }
+
+  let job = _inFlightReviews.get(gameId);
+  if (!job) {
+    job = (async () => {
+      const payload = await buildReview(db, row);
+      if (payload.oddsComplete || payload.status === REVIEW_STATUS.UNSUPPORTED) {
+        try {
+          await db.prepare(REVIEW_INSERT_SQL).bind(
+            gameId, String(row.game || ""), payload.status, payload.evaluated || 0,
+            payload.aiCalls || 0, payload.computeMs || 0, JSON.stringify(payload), Date.now()
+          ).run();
+        } catch (e) {
+          console.error("[review] 写入缓存失败", gameId, (e && e.message) || e);
+        }
+        _partialReviewCache.delete(gameId);
+      } else {
+        if (_partialReviewCache.size >= 64) _partialReviewCache.clear();
+        _partialReviewCache.set(gameId, { at: Date.now(), payload });
+      }
+      return payload;
+    })();
+    _inFlightReviews.set(gameId, job);
+    job.finally(() => {
+      if (_inFlightReviews.get(gameId) === job) _inFlightReviews.delete(gameId);
+    });
+  }
+  const payload = await job;
   return json({ ...payload, cached: false, createdAt: Date.now() });
 }

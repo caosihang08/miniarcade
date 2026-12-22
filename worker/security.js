@@ -2,11 +2,13 @@
 // 目标：防 XSS、点击劫持、MIME 嗅探、信息泄露、混合内容、跨站请求伪造、超大请求
 
 // 内容安全策略：本站没有内联脚本、没有外部资源，可以卡得很严
+// media-src 放行 data: 以支持 sound-synth.js 的离线 WAV 兜底音频播放
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
+  "media-src 'self' data:",
   "font-src 'self'",
   "connect-src 'self' ws: wss:",
   "frame-ancestors 'none'",
@@ -53,42 +55,70 @@ function withSecurityHeaders(response, request) {
   });
 }
 
-// CSRF 纵深防御：状态变更请求校验 Origin
+// CSRF 纵深防御：状态变更请求校验 Origin 与 Sec-Fetch-Site
 // SameSite=Lax 已挡掉大部分跨站 POST，这里再挡一层（也覆盖部分老浏览器）
-// 只校验浏览器发来的请求（带 Origin）；curl 等无 Origin 的请求放行
 function checkPostOrigin(request) {
   const method = request.method.toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
 
   const origin = request.headers.get("Origin");
-  if (!origin) return true; // 非浏览器客户端不带 Origin
+  if (!origin) {
+    // 浏览器跨站请求即便省略 Origin 也会带 Sec-Fetch-Site: cross-site，顺手拦截
+    const sfs = (request.headers.get("Sec-Fetch-Site") || "").toLowerCase();
+    if (sfs === "cross-site") return false;
+    return true; // 非浏览器客户端不带 Origin
+  }
 
   const url = new URL(request.url);
   return origin === url.origin;
 }
 
-// 安全读取 JSON：限制大小，避免超大 payload 拖垮 Worker
-async function readJsonLimited(request) {
+// 安全流式读取 JSON：按真实 UTF-8 字节数在流读取阶段即时截断，防止分块超大 payload 拖垮 Worker 内存
+async function readJsonLimited(request, maxBytes = MAX_JSON_BYTES) {
+  const limit = Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
+    ? Math.trunc(Number(maxBytes))
+    : MAX_JSON_BYTES;
   const lenHeader = request.headers.get("Content-Length");
-  if (lenHeader && Number(lenHeader) > MAX_JSON_BYTES) {
-    return { error: "请求体过大" };
+  if (lenHeader && Number(lenHeader) > limit) {
+    return { error: "请求体过大", status: 413 };
   }
-  let text;
+  let text = "";
   try {
-    text = await request.text();
+    if (request.body && typeof request.body.getReader === "function") {
+      const reader = request.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let total = 0;
+      const chunks = [];
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limit) {
+          try { await reader.cancel(); } catch (e) { /* 忽略 */ }
+          return { error: "请求体过大", status: 413 };
+        }
+        chunks.push(decoder.decode(value, { stream: true }));
+      }
+      chunks.push(decoder.decode());
+      text = chunks.join("");
+    } else {
+      text = await request.text();
+      if (new TextEncoder().encode(text).byteLength > limit) {
+        return { error: "请求体过大", status: 413 };
+      }
+    }
   } catch (e) {
-    return { error: "读取请求失败" };
+    return { error: "读取请求失败", status: 400 };
   }
-  if (text.length > MAX_JSON_BYTES) return { error: "请求体过大" };
   try {
     const data = JSON.parse(text);
-    // JSON 合法但不是对象（如 null / 数字）时统一返回空对象，避免后续取值抛错
+    // JSON 合法但不是对象（如 null / 数字）时统一返回错误，避免后续取值抛错
     if (!data || typeof data !== "object" || Array.isArray(data)) {
-      return { error: "请求格式错误" };
+      return { error: "请求格式错误", status: 400 };
     }
     return { data };
   } catch (e) {
-    return { error: "请求格式错误" };
+    return { error: "请求格式错误", status: 400 };
   }
 }
 

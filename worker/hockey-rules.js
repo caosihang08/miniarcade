@@ -51,13 +51,13 @@ export function resetAfterGoal(game, scorerSeat) {
   game.puck.y = scorerSeat === 1 ? H * 0.38 : H * 0.62;
   game.puck.vx = 0;
   game.puck.vy = 0;
-  game.mallets[1].x = W / 2; game.mallets[1].y = H - 110; game.mallets[1].vx = 0; game.mallets[1].vy = 0;
-  game.mallets[2].x = W / 2; game.mallets[2].y = 110; game.mallets[2].vx = 0; game.mallets[2].vy = 0;
+  game.mallets[1].x = W / 2; game.mallets[1].y = H - 110; game.mallets[1].tx = W / 2; game.mallets[1].ty = H - 110; game.mallets[1].vx = 0; game.mallets[1].vy = 0;
+  game.mallets[2].x = W / 2; game.mallets[2].y = 110; game.mallets[2].tx = W / 2; game.mallets[2].ty = 110; game.mallets[2].vx = 0; game.mallets[2].vy = 0;
   game.freeze = SERVE_FREEZE_TICKS;
   game.lastGoalBy = scorerSeat;
 }
 
-function collideMallet(puck, m) {
+function collideMallet(puck, m, applyImpulse = true) {
   const dx = puck.x - m.x;
   const dy = puck.y - m.y;
   const minDist = PUCK_R + MALLET_R;
@@ -73,39 +73,77 @@ function collideMallet(puck, m) {
   puck.x += nx * (overlap + 0.5);
   puck.y += ny * (overlap + 0.5);
 
-  // 相对速度冲量 + 球拍速度传递
-  const rvx = puck.vx - m.vx;
-  const rvy = puck.vy - m.vy;
-  const vn = rvx * nx + rvy * ny;
-  if (vn < 0) {
-    const restitution = 1.06;
-    puck.vx -= (1 + restitution) * vn * nx;
-    puck.vy -= (1 + restitution) * vn * ny;
-  }
-  puck.vx += m.vx * 0.45;
-  puck.vy += m.vy * 0.45;
+  if (applyImpulse) {
+    // 相对速度冲量 + 球拍速度传递（每帧每个球拍最多施加一次，杜绝子步双倍叠冲量）
+    const rvx = puck.vx - m.vx;
+    const rvy = puck.vy - m.vy;
+    const vn = rvx * nx + rvy * ny;
+    if (vn < 0) {
+      const restitution = 1.06;
+      puck.vx -= (1 + restitution) * vn * nx;
+      puck.vy -= (1 + restitution) * vn * ny;
+    }
+    puck.vx += m.vx * 0.45;
+    puck.vy += m.vy * 0.45;
 
-  // 保证被拍击时至少有清晰回弹速度
-  const spd = Math.hypot(puck.vx, puck.vy);
-  if (spd < 4.2) {
-    puck.vx = nx * 4.5 + m.vx * 0.35;
-    puck.vy = ny * 4.5 + m.vy * 0.35;
-  }
-  const clamped = Math.hypot(puck.vx, puck.vy);
-  if (clamped > MAX_PUCK_SPEED) {
-    const s = MAX_PUCK_SPEED / clamped;
-    puck.vx *= s;
-    puck.vy *= s;
+    // 保证被拍击时至少有清晰回弹速度
+    const spd = Math.hypot(puck.vx, puck.vy);
+    if (spd < 4.2) {
+      puck.vx = nx * 4.5 + m.vx * 0.35;
+      puck.vy = ny * 4.5 + m.vy * 0.35;
+    }
+    const clamped = Math.hypot(puck.vx, puck.vy);
+    if (clamped > MAX_PUCK_SPEED) {
+      const s = MAX_PUCK_SPEED / clamped;
+      puck.vx *= s;
+      puck.vy *= s;
+    }
   }
   return true;
 }
 
-// 推进一帧权威物理（2 个子步彻底防止高速穿透）
+// 球门柱圆形碰撞器：防止冰球斜穿门柱时被粗暴瞬移回底壁
+const GOAL_POSTS = [
+  [GOAL_MIN_X, 0], [GOAL_MAX_X, 0],
+  [GOAL_MIN_X, H], [GOAL_MAX_X, H]
+];
+
+function collideGoalPosts(puck) {
+  let hitPost = false;
+  for (const [px, py] of GOAL_POSTS) {
+    const dx = puck.x - px;
+    const dy = puck.y - py;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= PUCK_R * PUCK_R) continue;
+    const dist = Math.sqrt(d2) || 0.001;
+    const nx = dx / dist;
+    const ny = dy / dist;
+    puck.x = px + nx * (PUCK_R + 0.3);
+    puck.y = py + ny * (PUCK_R + 0.3);
+    const vn = puck.vx * nx + puck.vy * ny;
+    if (vn < 0) {
+      puck.vx -= 1.92 * vn * nx;
+      puck.vy -= 1.92 * vn * ny;
+    }
+    hitPost = true;
+  }
+  return hitPost;
+}
+
+// 推进一帧权威物理（2 个子步插值移动球拍与冰球，防止高速穿透与门柱瞬移）
 export function stepPhysics(game) {
   if (!game || game.winner) return { goalBy: 0, hit: false, wall: false };
   game.tick += 1;
 
-  // 1) 更新双方球拍位置与瞬时速度
+  // 发球冻结期内双方球拍保持在发球点，不允许提前贴脸压球
+  if (game.freeze > 0) {
+    game.freeze -= 1;
+    game.mallets[1].vx = 0; game.mallets[1].vy = 0;
+    game.mallets[2].vx = 0; game.mallets[2].vy = 0;
+    return { goalBy: 0, hit: false, wall: false };
+  }
+
+  // 1) 计算本帧双方球拍的目标速度向量
   for (const seat of [1, 2]) {
     const m = game.mallets[seat];
     const tgt = clampMallet(seat, m.tx, m.ty);
@@ -120,27 +158,27 @@ export function stepPhysics(game) {
       m.vx = dx;
       m.vy = dy;
     }
-    m.x += m.vx;
-    m.y += m.vy;
-  }
-
-  if (game.freeze > 0) {
-    game.freeze -= 1;
-    return { goalBy: 0, hit: false, wall: false };
   }
 
   const p = game.puck;
   let hit = false;
   let wall = false;
+  let hit1 = false;
+  let hit2 = false;
   const sub = 2;
 
   for (let s = 0; s < sub; s++) {
+    game.mallets[1].x += game.mallets[1].vx / sub;
+    game.mallets[1].y += game.mallets[1].vy / sub;
+    game.mallets[2].x += game.mallets[2].vx / sub;
+    game.mallets[2].y += game.mallets[2].vy / sub;
+
     p.x += p.vx / sub;
     p.y += p.vy / sub;
 
-    // 球拍碰撞
-    if (collideMallet(p, game.mallets[1])) hit = true;
-    if (collideMallet(p, game.mallets[2])) hit = true;
+    // 球拍碰撞（同一帧内每拍仅施加一次速度冲量，其余子步只做分离）
+    if (collideMallet(p, game.mallets[1], !hit1)) { hit = true; hit1 = true; }
+    if (collideMallet(p, game.mallets[2], !hit2)) { hit = true; hit2 = true; }
 
     // 左右边壁
     if (p.x < PUCK_R) {
@@ -153,11 +191,21 @@ export function stepPhysics(game) {
       wall = true;
     }
 
-    const inGoalX = p.x > GOAL_MIN_X + PUCK_R * 0.3 && p.x < GOAL_MAX_X - PUCK_R * 0.3;
+    // 门柱圆角反弹
+    if (collideGoalPosts(p)) wall = true;
+
+    const inGoalX = p.x >= GOAL_MIN_X && p.x <= GOAL_MAX_X;
 
     // 顶部底壁 / 2 号位球门（1 号位进攻得分）
     if (p.y < PUCK_R) {
       if (inGoalX) {
+        if (p.x < GOAL_MIN_X + PUCK_R * 0.5) {
+          p.x = GOAL_MIN_X + PUCK_R * 0.5;
+          p.vx = Math.abs(p.vx) * 0.9;
+        } else if (p.x > GOAL_MAX_X - PUCK_R * 0.5) {
+          p.x = GOAL_MAX_X - PUCK_R * 0.5;
+          p.vx = -Math.abs(p.vx) * 0.9;
+        }
         if (p.y < -PUCK_R * 0.5) {
           game.scores[1] += 1;
           if (game.scores[1] >= WIN_SCORE) {
@@ -178,6 +226,13 @@ export function stepPhysics(game) {
     // 底部底壁 / 1 号位球门（2 号位进攻得分）
     if (p.y > H - PUCK_R) {
       if (inGoalX) {
+        if (p.x < GOAL_MIN_X + PUCK_R * 0.5) {
+          p.x = GOAL_MIN_X + PUCK_R * 0.5;
+          p.vx = Math.abs(p.vx) * 0.9;
+        } else if (p.x > GOAL_MAX_X - PUCK_R * 0.5) {
+          p.x = GOAL_MAX_X - PUCK_R * 0.5;
+          p.vx = -Math.abs(p.vx) * 0.9;
+        }
         if (p.y > H + PUCK_R * 0.5) {
           game.scores[2] += 1;
           if (game.scores[2] >= WIN_SCORE) {

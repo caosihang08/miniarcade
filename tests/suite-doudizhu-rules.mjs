@@ -232,9 +232,9 @@ export default async function run() {
     check("春天：农民出过牌就不是春天",
       isSpring([{ seat: 2, cards: mk([3]) }, { seat: 1, cards: mk([4]) }], 1, true) === false, "");
     check("春天：地主没赢就不算春天", isSpring([], 1, false) === false, "");
-    check("反春天：农民赢且地主没出过牌",
-      isAntiSpring([{ seat: 2, cards: mk([3]) }], 1, false) === true
-      && isAntiSpring([{ seat: 1, cards: mk([3]) }], 1, false) === false, "");
+    check("反春天：农民赢且地主仅出首手（≤1 手）→ 反春天；地主出 2 手 → 非反春天",
+      isAntiSpring([{ seat: 1, cards: mk([3]) }, { seat: 2, cards: mk([4]) }], 1, false) === true
+      && isAntiSpring([{ seat: 1, cards: mk([3]) }, { seat: 2, cards: mk([4]) }, { seat: 1, cards: mk([5]) }], 1, false) === false, "");
     check("春天：农民只 pass 没出牌 → 仍是春天",
       isSpring([{ seat: 2, cards: [], type: "pass" }, { seat: 1, cards: mk([3]) }], 1, true) === true, "");
     check("春天：两个农民都只 pass → 仍是春天",

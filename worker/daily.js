@@ -1,7 +1,7 @@
 // M3.1 每日任务 + 每日一题（残局/死活/消行挑战）
 // 所有判定全部在服务端完成，写独立表 daily_progress / daily_puzzle_solves，绝不影响主积分与对局判定。
-import { getCurrentUser } from "./auth.js";
-import { json } from "./http.js";
+import { getCurrentUser, sha256, safeEqual } from "./auth.js";
+import { json, runBatch } from "./http.js";
 import { readJsonLimited } from "./security.js";
 import { isBotPid } from "./ai-bot.js";
 import { dayKey } from "./rating.js";
@@ -13,10 +13,29 @@ import { createBoard, collide, SHAPES, TYPE_ID, ROWS, COLS } from "./tetris-rule
 const DAY_MS = 24 * 60 * 60 * 1000;
 let _dailyTablesReady = false;
 
+async function signDailyStart(env, userId, puzzleId, issuedAt) {
+  const secret = String((env && env.ADMIN_UIDS) || "miniarcade-daily-v1");
+  const sig = (await sha256(`daily:${secret}:${userId}:${puzzleId}:${issuedAt}`)).slice(0, 24);
+  return `${issuedAt}.${sig}`;
+}
+
+async function verifyDailyStart(env, userId, puzzleId, token, now) {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const issuedAt = Number(parts[0]);
+  if (!Number.isFinite(issuedAt) || issuedAt <= 0 || issuedAt > now + 5000 || now - issuedAt > 6 * 3600 * 1000) {
+    return null;
+  }
+  const expected = await signDailyStart(env, userId, puzzleId, issuedAt);
+  if (!safeEqual(token, expected)) return null;
+  return Math.max(500, Math.min(3600000, Math.round(now - issuedAt)));
+}
+
 export async function ensureDailyTables(env) {
   if (_dailyTablesReady || !env || !env.DB) return;
   try {
-    await env.DB.batch([
+    await runBatch(env.DB, [
       env.DB.prepare(
         `CREATE TABLE IF NOT EXISTS daily_progress (
            user_id TEXT NOT NULL,
@@ -172,7 +191,9 @@ function verifyChess(puzzle, move) {
 }
 
 function verifyTetris(puzzle, move) {
-  const rot = ((Math.trunc(Number(move && move.rot)) % 4) + 4) % 4;
+  const rawRot = Number(move && move.rot);
+  if (!Number.isFinite(rawRot)) return { correct: false, message: "旋转角度无效" };
+  const rot = ((Math.trunc(rawRot) % 4) + 4) % 4;
   const x = Math.trunc(Number(move && move.x));
   if (!Number.isFinite(x) || x < -3 || x > COLS + 2) return { correct: false, message: "落点位置无效" };
   const board = createBoard();
@@ -220,51 +241,63 @@ export async function recordDailyProgress(env, userId, kindOrKinds, amount = 1, 
   const inc = Math.max(1, Math.trunc(Number(amount) || 1));
 
   try {
-    const [curRes, prevRes] = await env.DB.batch([
-      env.DB.prepare("SELECT tasks_json, completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?").bind(userId, dk),
-      env.DB.prepare("SELECT completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?").bind(userId, prevDk)
-    ]);
-    const existing = curRes?.results?.[0] || null;
-    const prev = prevRes?.results?.[0] || null;
-    const tasks = parseTasks(existing && existing.tasks_json, dk);
-    let changed = false;
-    for (const kind of kinds) {
-      for (const t of tasks) {
-        const match = (kind === "play_any" && (t.id === "play_any" || t.id === "play_two"))
-          || (kind === "win_any" && t.id === "win_any")
-          || (kind === "solve_puzzle" && t.id === "solve_puzzle");
-        if (match && t.progress < t.target) {
-          t.progress = Math.min(t.target, t.progress + inc);
-          changed = true;
+    // 乐观并发重试（最多 3 次）：防止同日对局结算与每日一题并发写入互相覆盖 tasks_json
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const [curRes, prevRes] = await runBatch(env.DB, [
+        env.DB.prepare("SELECT tasks_json, completed_all, streak, updated_at FROM daily_progress WHERE user_id = ? AND day_key = ?").bind(userId, dk),
+        env.DB.prepare("SELECT completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?").bind(userId, prevDk)
+      ]);
+      const existing = curRes?.results?.[0] || null;
+      const prev = prevRes?.results?.[0] || null;
+      const tasks = parseTasks(existing && existing.tasks_json, dk);
+      let changed = false;
+      for (const kind of kinds) {
+        for (const t of tasks) {
+          const match = (kind === "play_any" && (t.id === "play_any" || t.id === "play_two"))
+            || (kind === "win_any" && t.id === "win_any")
+            || (kind === "solve_puzzle" && t.id === "solve_puzzle");
+          if (match && t.progress < t.target) {
+            t.progress = Math.min(t.target, t.progress + inc);
+            changed = true;
+          }
         }
       }
-    }
-    const doneAll = tasks.every((t) => t.progress >= t.target) ? 1 : 0;
-    const newlyCompletedAll = doneAll && !(existing && existing.completed_all);
-    let streak = existing ? Number(existing.streak) || 0 : 0;
-    if (newlyCompletedAll) {
-      streak = prev && prev.completed_all ? (Number(prev.streak) || 0) + 1 : 1;
-      changed = true;
-    } else if (!existing) {
-      streak = prev && prev.completed_all ? (Number(prev.streak) || 0) : 0;
-      changed = true;
-    }
+      const doneAll = tasks.every((t) => t.progress >= t.target) ? 1 : 0;
+      const newlyCompletedAll = doneAll && !(existing && existing.completed_all);
+      let streak = existing ? Number(existing.streak) || 0 : 0;
+      if (newlyCompletedAll) {
+        streak = prev && prev.completed_all ? (Number(prev.streak) || 0) + 1 : 1;
+        changed = true;
+      } else if (!existing) {
+        streak = prev && prev.completed_all ? (Number(prev.streak) || 0) : 0;
+        changed = true;
+      }
 
-    if (changed || !existing) {
-      await env.DB.prepare(
-        `INSERT INTO daily_progress (user_id, day_key, tasks_json, completed_all, streak, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(user_id, day_key) DO UPDATE SET
-           tasks_json = excluded.tasks_json,
-           completed_all = excluded.completed_all,
-           streak = excluded.streak,
-           updated_at = excluded.updated_at`
-      ).bind(userId, dk, JSON.stringify(tasks), doneAll, streak, now).run();
+      const writeTs = Math.max(now, (Number(existing && existing.updated_at) || 0) + 1);
+      if (changed || !existing) {
+        let saved = false;
+        if (!existing) {
+          const res = await env.DB.prepare(
+            `INSERT OR IGNORE INTO daily_progress (user_id, day_key, tasks_json, completed_all, streak, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)`
+          ).bind(userId, dk, JSON.stringify(tasks), doneAll, streak, writeTs).run();
+          saved = (Number(res?.meta?.changes ?? res?.changes ?? 0) || 0) === 1;
+        } else {
+          const res = await env.DB.prepare(
+            `UPDATE daily_progress
+                SET tasks_json = ?, completed_all = ?, streak = ?, updated_at = ?
+              WHERE user_id = ? AND day_key = ? AND updated_at = ?`
+          ).bind(JSON.stringify(tasks), doneAll, streak, writeTs, userId, dk, existing.updated_at).run();
+          saved = (Number(res?.meta?.changes ?? res?.changes ?? 0) || 0) === 1;
+        }
+        if (!saved && attempt < 2) continue;
+      }
+      if (newlyCompletedAll) {
+        await judgeDailyAchievements(env, userId, { streak });
+      }
+      return { dayKey: dk, quests: tasks, completedAll: !!doneAll, streak };
     }
-    if (newlyCompletedAll) {
-      await judgeDailyAchievements(env, userId, { streak });
-    }
-    return { dayKey: dk, quests: tasks, completedAll: !!doneAll, streak };
+    return null;
   } catch (e) {
     console.error("[daily] 更新任务进度失败", (e && e.message) || e);
     return null;
@@ -278,7 +311,7 @@ async function loadUserDaily(env, userId, now = Date.now()) {
     return { dayKey: dk, quests: dailyQuestTemplates(dk), completedAll: false, streak: 0, solvedToday: false, myElapsedMs: 0 };
   }
   await ensureDailyTables(env);
-  const [cur, prev, solve] = await env.DB.batch([
+  const [cur, prev, solve] = await runBatch(env.DB, [
     env.DB.prepare("SELECT tasks_json, completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?").bind(userId, dk),
     env.DB.prepare("SELECT completed_all, streak FROM daily_progress WHERE user_id = ? AND day_key = ?").bind(userId, prevDk),
     env.DB.prepare("SELECT elapsed_ms, solved_at FROM daily_puzzle_solves WHERE user_id = ? AND day_key = ?").bind(userId, dk)
@@ -330,11 +363,13 @@ export async function handleDaily(pathname, request, env) {
         "SELECT COUNT(*) AS n, AVG(CASE WHEN elapsed_ms > 0 THEN elapsed_ms END) AS avg_ms FROM daily_puzzle_solves WHERE day_key = ?"
       ).bind(today.dayKey).first().catch(() => null)
     ]);
+    const startedToken = user && isToday ? await signDailyStart(env, user.userId, p.id, now) : "";
     return json({
       dayKey: today.dayKey,
       todayIndex: today.index,
       loggedIn: !!user,
       puzzle: publicPuzzle(p, useIdx, isToday),
+      startedToken,
       ...personal,
       solveStats: {
         totalSolves: Number(statsRow?.n) || 0,
@@ -362,24 +397,34 @@ export async function handleDaily(pathname, request, env) {
   const today = todayPuzzle(now);
   const isToday = puzzle.id === today.puzzle.id;
   const user = await getCurrentUser(request, env);
-  const elapsedMs = Math.max(0, Math.min(3600000, Math.trunc(Number(body.elapsedMs) || 0)));
+  const clientElapsed = Math.max(0, Math.min(3600000, Math.trunc(Number(body.elapsedMs) || 0)));
+  // 优先用服务端签发时间戳计算权威用时，彻底封堵伪造 elapsedMs=1 刷极速成就
+  const verifiedElapsed = user && isToday
+    ? await verifyDailyStart(env, user.userId, puzzle.id, body.startedToken, now)
+    : null;
+  const elapsedMs = verifiedElapsed !== null ? verifiedElapsed : Math.max(1000, clientElapsed);
 
   let personal = null;
   if (user && isToday) {
+    let firstSolve = false;
     try {
-      await env.DB.prepare(
+      const ins = await env.DB.prepare(
         `INSERT OR IGNORE INTO daily_puzzle_solves (user_id, day_key, puzzle_id, elapsed_ms, solved_at)
          VALUES (?, ?, ?, ?, ?)`
       ).bind(user.userId, today.dayKey, puzzle.id, elapsedMs, now).run();
+      firstSolve = (Number(ins?.meta?.changes ?? ins?.changes ?? 0) || 0) === 1;
     } catch (e) { /* 忽略重复 */ }
     await recordDailyProgress(env, user.userId, "solve_puzzle", 1, now);
     personal = await loadUserDaily(env, user.userId, now);
-    await judgeDailyAchievements(env, user.userId, {
-      puzzleId: puzzle.id,
-      puzzleType: puzzle.type,
-      elapsedMs,
-      streak: personal ? personal.streak : 0
-    });
+    if (firstSolve) {
+      await judgeDailyAchievements(env, user.userId, {
+        puzzleId: puzzle.id,
+        puzzleType: puzzle.type,
+        // 仅服务端签发令牌核验过的首次通关才参与极速成就判定
+        elapsedMs: verifiedElapsed !== null ? verifiedElapsed : 0,
+        streak: personal ? personal.streak : 0
+      });
+    }
   } else if (user) {
     personal = await loadUserDaily(env, user.userId, now);
   }

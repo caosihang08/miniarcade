@@ -40,8 +40,8 @@ export function upsertGameStatsStmt(db, { userId, game, name, win = 0, loss = 0,
        losses = losses + excluded.losses,
        draws = draws + excluded.draws,
        rating = MAX(100, rating + ?),
-       bot_day = excluded.bot_day,
-       bot_gain = excluded.bot_gain,
+       bot_day = CASE WHEN excluded.bot_day != '' THEN excluded.bot_day ELSE game_stats.bot_day END,
+       bot_gain = CASE WHEN excluded.bot_day != '' THEN excluded.bot_gain ELSE game_stats.bot_gain END,
        updated_at = excluded.updated_at`
   ).bind(userId, game, name || "玩家", win, loss, draw, clampRating(BASE_RATING + delta), botDay || "", botGain || 0, now, delta);
 }

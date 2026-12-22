@@ -38,6 +38,7 @@ let pendingCell = null;  // 触屏待确认的落点
 let botPlayer = 2;       // 电脑执哪一色
 let botThinking = false;
 let aiWorker = null;
+let aiToken = 0;
 let soundOn = window.MiniArcadeSettings ? MiniArcadeSettings.get("sound") : true;
 
 const feed = feedEl && window.MiniArcadeFeed
@@ -93,9 +94,18 @@ function levelName() {
   return window.MiniArcadeAI ? MiniArcadeAI.profile(botLevelEl.value).name : "电脑";
 }
 
+function cancelAiWork() {
+  aiToken += 1;
+  botThinking = false;
+  if (aiWorker) {
+    try { aiWorker.terminate(); } catch (e) { /* 忽略 */ }
+    aiWorker = null;
+  }
+}
+
 // ===== 开局 =====
 function newGame() {
-  botThinking = false;
+  cancelAiWork();
   pendingCell = null;
   state = Go.newState(Number(boardSizeEl.value) || 19, Number(handicapEl.value) || 0);
   botPlayer = botEnabled() && botSideEl.value === "black" ? 1 : 2;
@@ -235,7 +245,7 @@ function doPass() {
 
 function doUndo() {
   if (!state || !state.moves.length || botThinking) return;
-  botThinking = false;
+  cancelAiWork();
   pendingCell = null;
   Go.undo(state);
   // 人机局：把电脑刚应的那一手也撤掉，回到自己该下的局面
@@ -260,14 +270,17 @@ function ensureWorker() {
   try {
     aiWorker = new Worker("go-worker.js");
     aiWorker.onmessage = (e) => {
+      const payload = e.data || {};
+      if (payload.token !== undefined && payload.token !== aiToken) return;
       if (!botThinking) return;   // 局面已经变了（重开/悔棋），丢弃过期结果
-      applyBotMove(e.data);
+      applyBotMove(payload.mv !== undefined ? payload.mv : payload);
     };
     aiWorker.onerror = () => {
       aiWorker = null;
       if (botThinking) {
+        const token = aiToken;
         botThinking = false;
-        applyBotMove(Go.aiMove(state, botLevelEl.value, { seed: Date.now() }));
+        if (token === aiToken) applyBotMove(Go.aiMove(state, botLevelEl.value, { seed: Date.now() }));
       }
     };
   } catch (e) {
@@ -279,15 +292,16 @@ function ensureWorker() {
 function maybeBot() {
   if (!botEnabled() || !state || state.over || state.current !== botPlayer) return;
   botThinking = true;
+  const token = ++aiToken;
   statusEl.textContent = `电脑（${levelName()}）思考中…`;
   renderAll();
   const worker = ensureWorker();
   if (worker) {
-    worker.postMessage({ state: Go.snapshot(state), level: botLevelEl.value, seed: Date.now() });
+    worker.postMessage({ token, state: Go.snapshot(state), level: botLevelEl.value, seed: Date.now() });
     return;
   }
   setTimeout(() => {
-    if (!botThinking) return;
+    if (!botThinking || token !== aiToken) return;
     applyBotMove(Go.aiMove(state, botLevelEl.value, { seed: Date.now() }));
   }, 80);
 }

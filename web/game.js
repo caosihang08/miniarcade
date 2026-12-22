@@ -131,43 +131,44 @@ function updatePanels() {
   panelWhite.classList.toggle("active", !gameOver && currentPlayer === 2);
 }
 
-// 把棋盘画到页面上（生成 225 个格子）
+// 把棋盘画到页面上（复用 225 个格子 DOM，避免每落一子整盘重建）
+let boardCells = null;
 function drawBoard() {
-  boardEl.innerHTML = "";
+  if (!boardCells || boardCells.length !== SIZE * SIZE || !boardEl.contains(boardCells[0])) {
+    boardEl.textContent = "";
+    boardCells = [];
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        cell.addEventListener("click", () => sendMove(r, c));
+        boardEl.appendChild(cell);
+        boardCells.push(cell);
+      }
+    }
+  }
+  const winSet = winLine.length ? new Set(winLine.map(([wr, wc]) => wr * SIZE + wc)) : null;
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
-      const cell = document.createElement("div");
-      cell.className = "cell";
-      cell.dataset.row = r;
-      cell.dataset.col = c;
-
-      // 最后落子的格子加高亮
-      if (lastMove && lastMove.row === r && lastMove.col === c) {
-        cell.classList.add("last-move");
+      const idx = r * SIZE + c;
+      const cell = boardCells[idx];
+      const isLast = !!(lastMove && lastMove.row === r && lastMove.col === c);
+      const isPending = sameCell(pendingCell, { row: r, col: c });
+      cell.classList.toggle("last-move", isLast);
+      cell.classList.toggle("pending", isPending);
+      const val = board[r][c];
+      let piece = cell.firstElementChild;
+      if (val !== 0) {
+        if (!piece) { piece = document.createElement("div"); cell.appendChild(piece); }
+        piece.className = "piece " + (val === 1 ? "black" : "white") + (winSet && winSet.has(idx) ? " win" : "");
+      } else if (isPending) {
+        if (!piece) { piece = document.createElement("div"); cell.appendChild(piece); }
+        piece.className = "piece ghost " + (currentPlayer === 1 ? "black" : "white");
+      } else if (piece) {
+        piece.remove();
       }
-
-      // 触屏待确认的格子：画半透明预览棋子
-      if (sameCell(pendingCell, { row: r, col: c })) {
-        cell.classList.add("pending");
-        const ghost = document.createElement("div");
-        ghost.className = "piece ghost " + (currentPlayer === 1 ? "black" : "white");
-        cell.appendChild(ghost);
-      }
-
-      // 如果这个位置有棋子，就画一个圆点
-      if (board[r][c] !== 0) {
-        const piece = document.createElement("div");
-        piece.className = "piece " + (board[r][c] === 1 ? "black" : "white");
-        // 胜利线上的棋子加光晕
-        if (winLine.some(([wr, wc]) => wr === r && wc === c)) {
-          piece.classList.add("win");
-        }
-        cell.appendChild(piece);
-      }
-
-      // 点击格子 → 走 sendMove（联机时只改这个函数内部）
-      cell.addEventListener("click", () => sendMove(r, c));
-      boardEl.appendChild(cell);
     }
   }
 }
@@ -220,13 +221,25 @@ function applyMove(row, col, player) {
     if (feed) {
       const who = player === 1 ? "黑棋" : "白棋";
       const bot = vsBotEl && vsBotEl.checked;
+      const sideText = player === 1 ? "执黑" : "执白";
       feed.push("win", bot
-        ? (player === 1 ? "你执黑五子连珠，拿下这局" : "电脑执白五子连珠，这局它赢了")
+        ? (player === botPlayer ? `电脑${sideText}五子连珠，这局它赢了` : `你${sideText}五子连珠，拿下这局`)
         : `${who}五子连珠，获胜`);
     }
     updatePanels();
     drawBoard();
     MiniArcadeSound.win();
+    return;
+  }
+
+  const counts = countPieces();
+  if (counts.black + counts.white >= SIZE * SIZE) {
+    gameOver = true;
+    statusEl.textContent = "棋盘已满，本局和棋！";
+    if (feed) feed.push("info", "225 格全部落满，本局和棋");
+    updatePanels();
+    drawBoard();
+    if (MiniArcadeSound.resign) MiniArcadeSound.resign();
     return;
   }
 
@@ -282,6 +295,7 @@ restartBtn.addEventListener("click", () => {
     feed.clear();
     feed.push("start", "新的一局开始，黑棋先行");
   }
+  scheduleBotMove();
 });
 
 // 人机选项：与联机页共用同一份难度偏好

@@ -80,13 +80,15 @@ export class ChessRoom extends RoomCore {
 
   // 欢迎消息：带完整快照，重连后能立刻恢复画面
   async afterConnect({ server, state, player, name, justStarted }) {
-    server.send(JSON.stringify({
-      type: "welcome",
-      player,
-      ...this.snapshotFor(state),
-      players: this.getPlayerList(state),
-      ...hostInfo(state)
-    }));
+    try {
+      server.send(JSON.stringify({
+        type: "welcome",
+        player,
+        ...this.snapshotFor(state),
+        players: this.getPlayerList(state),
+        ...hostInfo(state)
+      }));
+    } catch (e) { /* 已断 */ }
 
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
     this.broadcast({ type: "presence", action: "join", player, name }, server);
@@ -118,7 +120,14 @@ export class ChessRoom extends RoomCore {
 
   // 轮到电脑时触发它走子
   kickBotIfTurn(state) {
-    if (state.phase === PHASE.PLAYING && isBot(state, sideSeat(state.turn))) this.scheduleBotMove();
+    if (state.phase === PHASE.PLAYING && isBot(state, sideSeat(state.turn))) return this.scheduleBotMove();
+    return Promise.resolve();
+  }
+
+  onSeatVacated(state) {
+    if (state.phase === PHASE.FINISHED && this.seatedCount(state) < 2) {
+      this.resetBoard(state);
+    }
   }
 
   // 有人永久离席：棋盘一并清空，避免残局留给下一个人
@@ -137,12 +146,15 @@ export class ChessRoom extends RoomCore {
 
   // ===== 消息入口 =====
   async webSocketMessage(ws, message) {
+    if (typeof message === "string" && message.length > 32768) return;
     if (this.tryFastPong(ws, message)) return;
     let data;
     try { data = JSON.parse(message); } catch (e) { return; }
-    const a = ws.deserializeAttachment();
-    if (!a) return;
-    await this.runExclusive(() => this.dispatchMessage(ws, a, data));
+    await this.runExclusive(async () => {
+      const a = ws.deserializeAttachment();
+      if (!a || a.kicked) return;
+      await this.dispatchMessage(ws, a, data);
+    });
   }
 
   async dispatchMessage(ws, a, data) {
@@ -344,7 +356,7 @@ export class ChessRoom extends RoomCore {
 
   // ===== 人机：与真人走同一套落盘 / 广播，只是跳过 ws 身份校验 =====
   scheduleBotMove() {
-    this.bot.schedule(420);
+    return this.bot.schedule(420);
   }
 
   // alarm 到点：重新读状态确认轮到电脑再走子（DO 休眠后到点仍会触发）
@@ -355,14 +367,16 @@ export class ChessRoom extends RoomCore {
     const seat = sideSeat(side);
     if (!isBot(state, seat)) return;
     const level = botLevelAt(state, seat) || "normal";
-    // 重复局面判定用的是**整局**的 positions（repetitionVerdict 数的是全history），
-    // 所以这里必须把整局的历史键都给 AI：只给最后 12 个会让电脑看不见"更早出现过两次"的局面，
-    // 走进第三次重复被服务端判和（或长将判负），表现为"人机对局莫名和棋"。
+    // Workers 同步执行期间 Date.now() 冻结，通过既有 maxNodes / maxDepth 给出确定性预算防 CPU 超限
+    const nodeCap = level === "easy" ? 15000 : level === "hard" ? 120000 : 50000;
+    const depthCap = level === "easy" ? 2 : level === "hard" ? 4 : 3;
     const positions = state.positions || [];
     let pick = null;
     try {
       pick = ai().chessMove(state.board, side, level, {
         seed: Date.now(),
+        maxNodes: nodeCap,
+        maxDepth: depthCap,
         historyKeys: positions.map((p) => p.key)
       });
     } catch (e) {
@@ -402,12 +416,13 @@ export class ChessRoom extends RoomCore {
     });
   }
 
-  // 电脑替对手同意重开：到点重新确认邀请还在且发起者仍在座
+  // 电脑替对手同意重开：到点重新确认邀请还在、发起者仍在座且对手仍全是电脑
   async autoAgreeRematch(p) {
     if (!p) return;
     const st = await this.getState();
     if (st.phase !== PHASE.FINISHED || st.restartRequestedBy !== p.player) return;
     if (p.pid && !this.isSeatOwner(st, p.player, p.pid)) return;
+    if (!othersAllBots(st, p.player)) return;
     if (!(await this.applyRestart(st))) return;
     const botSeat = firstBotSeat(st, p.player);
     if (botSeat && st.phase === PHASE.PLAYING) botRematchLine(this, st, botSeat);
@@ -455,7 +470,7 @@ export class ChessRoom extends RoomCore {
       this.broadcast({ type: "started" });
       this.broadcast({ type: "system", text: "新的一局开始了" });
       botGreeting(this, state);
-      this.kickBotIfTurn(state);
+      await this.kickBotIfTurn(state);
     }
     return true;
   }
@@ -642,8 +657,8 @@ export class ChessRoom extends RoomCore {
              losses = losses + excluded.losses,
              draws = draws + excluded.draws,
              rating = MAX(100, rating + ?),
-             bot_day = excluded.bot_day,
-             bot_gain = excluded.bot_gain,
+             bot_day = CASE WHEN excluded.bot_day != '' THEN excluded.bot_day ELSE game_stats.bot_day END,
+             bot_gain = CASE WHEN excluded.bot_day != '' THEN excluded.bot_gain ELSE game_stats.bot_gain END,
              updated_at = excluded.updated_at`
         ).bind(s.pid, s.name, win, loss, draw, clampRating(BASE_RATING + d),
           p.botDay || "", p.botGain || 0, now, d)
@@ -812,12 +827,12 @@ export class ChessRoom extends RoomCore {
       inCheck: state.inCheck || "",
       winner: state.winner,             // 0 无 / 1 红 / 2 黑 / 3 和
       resultReason: state.resultReason || "",
-      positions: state.positions,       // 重复局面判定用：[{ key, turn, inCheck }]
       restartRequestedBy: state.restartRequestedBy || null,
       gameId: state.eventGameId || "",   // 本局 game_id：终局后前端直接给出「看复盘」入口
       elapsed: state.elapsed || { "1": 0, "2": 0 },
       turnStartedAt: state.turnStartedAt || 0,
-      serverNow: Date.now()
+      serverNow: Date.now(),
+      sessionBoard: this.sessionBoardList(state)
     };
   }
 
@@ -845,6 +860,8 @@ export class ChessRoom extends RoomCore {
     state.resultReason = "";
     state.positions = [];
     state.restartRequestedBy = null;
+    state.lastStepMs = 0;
+    state.lastStepSeat = 0;
     state.turnStartedAt = 0;
     state.gameStartedAt = 0;
     state.elapsed = { "1": 0, "2": 0 };
@@ -855,6 +872,8 @@ export class ChessRoom extends RoomCore {
       state.positions = [positionEntry(state.board, state.turn)];
       this.emitGameEvent(state, "start", 0, { fen: state.fen, turn: state.turn });
       this.noteOdds(state, 0, this.oddsSnapshot(state));   // T6：新一局的开局局面（ply=0）
+    } else {
+      state.eventGameId = "";
     }
   }
 

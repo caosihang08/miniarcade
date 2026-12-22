@@ -64,6 +64,8 @@ async function initAccount() {
 
 let currentGame = "gomoku";
 let lbReqSeq = 0;   // 排行榜请求序号：只认最后一次请求的响应，避免切页签/轮询乱序覆盖
+let lbLastData = null;
+let lbLastGame = "";
 
 const LB_HEAD = ["排名", "玩家", "积分", "胜", "负", "平", "胜率", "对局"];
 
@@ -174,6 +176,26 @@ function lbEmptyNode() {
   return box;
 }
 
+function renderLeaderboardData(data, game) {
+  if (!Array.isArray(data) || data.length === 0) {
+    lbEl.replaceChildren(lbEmptyNode());
+    return;
+  }
+  // 表格只建一次；之后每次轮询或切换 UID 展示都复用同一张表、同一批行，逐格更新
+  let table = lbEl.querySelector("table.lb-table");
+  if (!table) {
+    table = lbBuildTable();
+    lbEl.replaceChildren(table);
+  }
+  const tbody = table.tBodies[0];
+  data.forEach((p, i) => {
+    let tr = tbody.rows[i];
+    if (!tr) { tr = lbBuildRow(); tbody.appendChild(tr); }
+    lbUpdateRow(tr, p, i, game);
+  });
+  while (tbody.rows.length > data.length) tbody.deleteRow(-1);
+}
+
 async function loadLeaderboard(game = currentGame) {
   currentGame = game;
   const reqId = ++lbReqSeq;
@@ -182,25 +204,9 @@ async function loadLeaderboard(game = currentGame) {
     const data = await res.json();
     // 期间又发起了新的请求（切了页签或轮询）：这份响应已经过期，直接丢弃
     if (reqId !== lbReqSeq) return;
-
-    if (!Array.isArray(data) || data.length === 0) {
-      lbEl.replaceChildren(lbEmptyNode());
-      return;
-    }
-
-    // 表格只建一次；之后每次轮询都复用同一张表、同一批行，逐格更新
-    let table = lbEl.querySelector("table.lb-table");
-    if (!table) {
-      table = lbBuildTable();
-      lbEl.replaceChildren(table);
-    }
-    const tbody = table.tBodies[0];
-    data.forEach((p, i) => {
-      let tr = tbody.rows[i];
-      if (!tr) { tr = lbBuildRow(); tbody.appendChild(tr); }
-      lbUpdateRow(tr, p, i, game);
-    });
-    while (tbody.rows.length > data.length) tbody.deleteRow(-1);
+    lbLastData = Array.isArray(data) ? data : [];
+    lbLastGame = game;
+    renderLeaderboardData(lbLastData, game);
   } catch (e) {
     if (reqId !== lbReqSeq) return;   // 过期请求的失败不该盖掉最新一次的结果
     const tip = document.createElement("p");
@@ -281,11 +287,14 @@ initAccount().then(() => {
 });
 loadLeaderboard("gomoku");
 loadStats();
+loadHomeDaily();
 
-// 设置变化后同步首页：UID 展示、新手横幅
+// 设置变化后同步首页：UID 展示（复用本地缓存重绘，避免启动期重复拉取接口）、新手横幅
 if (window.MiniArcadeSettings) {
   MiniArcadeSettings.subscribe((key) => {
-    if (key === "showUid" || key === "*") loadLeaderboard(currentGame);
+    if ((key === "showUid" || key === "*") && lbLastData && lbLastGame === currentGame) {
+      renderLeaderboardData(lbLastData, lbLastGame);
+    }
     const mount = document.getElementById("guideBannerMount");
     if (mount && window.MiniArcadeGuide) MiniArcadeGuide.renderBanner(mount);
   });
@@ -464,15 +473,20 @@ let qmTicket = "";
 let qmGame = "";
 let qmTimer = null;
 let qmStartedAt = 0;
+let qmPolling = false;
 
 function stopQuickMatchUI() {
   if (qmTimer) { clearInterval(qmTimer); qmTimer = null; }
+  qmPolling = false;
   qmTicket = "";
   if (qmStartBtn) { qmStartBtn.disabled = false; qmStartBtn.textContent = "快速开打"; }
   if (qmGameEl) qmGameEl.disabled = false;
   if (qmStatusEl) qmStatusEl.classList.add("hidden");
   if (qmFallbackBtn) qmFallbackBtn.classList.add("hidden");
 }
+window.addEventListener("pagehide", () => {
+  if (qmTimer) { clearInterval(qmTimer); qmTimer = null; }
+});
 
 function goMatchedRoom(game, room) {
   stopQuickMatchUI();
@@ -521,7 +535,8 @@ async function startQuickMatch(game) {
     };
     updateWait(data.queued || 1, data.need || 2);
     qmTimer = setInterval(async () => {
-      if (!qmTicket) return;
+      if (!qmTicket || document.hidden || qmPolling) return;
+      qmPolling = true;
       try {
         const r = await fetch("/api/match/status?ticket=" + encodeURIComponent(qmTicket));
         const st = await r.json();
@@ -536,6 +551,7 @@ async function startQuickMatch(game) {
         }
         updateWait(st.queued || 1, st.need || 2);
       } catch (e) { /* 忽略单次网络波动 */ }
+      finally { qmPolling = false; }
     }, 1500);
   } catch (e) {
     stopQuickMatchUI();
@@ -685,30 +701,6 @@ async function loadHomeFriends() {
   } catch (e) { /* 忽略 */ }
 }
 
-const friendAddBtn = document.getElementById("friendAddBtn");
-const friendAddUid = document.getElementById("friendAddUid");
-const friendAddMsg = document.getElementById("friendAddMsg");
-if (friendAddBtn && friendAddUid) {
-  friendAddBtn.addEventListener("click", async () => {
-    const uid = friendAddUid.value.trim();
-    if (!uid) return;
-    friendAddBtn.disabled = true;
-    try {
-      const res = await fetch("/api/friends/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid })
-      });
-      const d = await res.json();
-      if (friendAddMsg) friendAddMsg.textContent = res.ok ? (d.message || "已发送") : (d.error || "添加失败");
-      if (res.ok) { friendAddUid.value = ""; loadHomeFriends(); }
-    } catch (e) {
-      if (friendAddMsg) friendAddMsg.textContent = "网络异常";
-    }
-    friendAddBtn.disabled = false;
-  });
-}
-
 function showInviteToast(inv) {
   if (!inv || dismissedInvites.has(inv.id)) return;
   let bar = document.getElementById("inviteToastBar");
@@ -805,7 +797,38 @@ const MANOR_FORTUNES = [
         void box.offsetWidth;
         box.classList.add("is-flipped");
       }
-      if (window.MiniArcadeSound) MiniArcadeSound.play("click");
+      if (window.MiniArcadeSound) MiniArcadeSound.seat();
     });
+  }
+})();
+
+// ===== 移动端底部直达栏激活态同步 =====
+(() => {
+  const tabs = [...document.querySelectorAll(".mobile-tabbar .m-tab[href^='#']")];
+  if (!tabs.length) return;
+  const setActive = (hash) => {
+    const target = hash || "#games";
+    tabs.forEach((t) => {
+      const on = t.getAttribute("href") === target;
+      t.classList.toggle("is-active", on);
+      if (on) t.setAttribute("aria-current", "location");
+      else t.removeAttribute("aria-current");
+    });
+  };
+  tabs.forEach((t) => t.addEventListener("click", () => setActive(t.getAttribute("href"))));
+  window.addEventListener("hashchange", () => setActive(location.hash));
+  if (location.hash) setActive(location.hash);
+
+  const sections = tabs
+    .map((t) => ({ hash: t.getAttribute("href"), el: document.querySelector(t.getAttribute("href")) }))
+    .filter((s) => s.el);
+  if (sections.length && "IntersectionObserver" in window) {
+    const io = new IntersectionObserver((entries) => {
+      const topMost = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+      if (!topMost) return;
+      const found = sections.find((s) => s.el === topMost.target);
+      if (found) setActive(found.hash);
+    }, { rootMargin: "-20% 0px -65% 0px", threshold: 0.05 });
+    sections.forEach((s) => io.observe(s.el));
   }
 })();

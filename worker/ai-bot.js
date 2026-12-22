@@ -33,8 +33,11 @@ export function addBot(state, seat, level, maxSeats, opts = {}) {
   const cur = state.seats[String(n)];
   const alreadyBot = !!(state.bots && state.bots[String(n)]);
   if (cur && !alreadyBot) return { ok: false, error: "这个座位已经有人了" };
-  // opts.system：新一局开始时由系统补全新电脑（此时房间还停在 finished），不受"对局中不能加"限制
-  if (!alreadyBot && state.phase !== "waiting" && !opts.system) {
+  // 对局进行中严禁加电脑或改难度（防止临终把 easy 改 hard 刷分）；waiting/finished 或系统续补放行
+  if (state.phase === "playing" && !opts.system) {
+    return { ok: false, error: alreadyBot ? "对局进行中，不能切换电脑难度" : "对局已开始，不能再添加电脑" };
+  }
+  if (!alreadyBot && state.phase !== "waiting" && state.phase !== "finished" && !opts.system) {
     return { ok: false, error: "对局已开始，不能再添加电脑" };
   }
   state.bots = state.bots || {};
@@ -58,11 +61,13 @@ export function addBot(state, seat, level, maxSeats, opts = {}) {
 
 export function removeBot(state, seat) {
   const n = Number(seat);
-  if (!state.bots || !state.bots[String(n)]) return { ok: false, error: "这个座位没有电脑" };
-  if (state.phase !== "waiting") return { ok: false, error: "对局已开始，不能移除电脑" };
-  delete state.bots[String(n)];
+  const hasBot = !!(state.bots && state.bots[String(n)]);
+  const hasPref = !!(state.botLevels && state.botLevels[String(n)]);
+  if (!hasBot && !hasPref) return { ok: false, error: "这个座位没有电脑" };
+  if (state.phase === "playing") return { ok: false, error: "对局已开始，不能移除电脑" };
+  if (state.bots) delete state.bots[String(n)];
   if (state.botLevels) delete state.botLevels[String(n)];   // 房主明确移除：下一局不再自动补
-  state.seats[String(n)] = null;
+  if (hasBot) state.seats[String(n)] = null;
   return { ok: true };
 }
 
@@ -212,7 +217,7 @@ export function scheduleBotReply(room, state, fromSeat, resolved, delay) {
   const gap = Math.max(0, 1200 - (now - last));
   room._lastBotChatAt = now + gap;
   const kind = resolved.kind === "emoji" ? "emoji" : "text";
-  setTimeout(() => { sayAsBot(room, state, seat, text, kind); }, gap + (delay || 700));
+  setTimeout(() => { if (!room._dissolving) sayAsBot(room, state, seat, text, kind); }, gap + (delay || 700));
   return true;
 }
 
@@ -220,7 +225,7 @@ export function scheduleBotReply(room, state, fromSeat, resolved, delay) {
 export function botGreeting(room, state) {
   const seat = firstBotSeat(state, 0);
   if (!seat) return;
-  setTimeout(() => { sayAsBot(room, state, seat, "开局了，多指教"); }, 1200);
+  setTimeout(() => { if (!room._dissolving) sayAsBot(room, state, seat, "开局了，多指教"); }, 1200);
 }
 
 // 终局礼貌语：赢的电脑说"承让"，输的电脑说"好局，佩服"
@@ -231,6 +236,7 @@ export function botFinishLine(room, state, winnerSeat) {
     .filter((x) => !!x.name);
   if (!speakers.length) return;
   setTimeout(() => {
+    if (room._dissolving) return;
     for (const sp of speakers) {
       room.broadcast({
         type: "say",
@@ -249,5 +255,5 @@ export function botFinishLine(room, state, winnerSeat) {
 // 电脑答应重开时说一句
 export function botRematchLine(room, state, seat) {
   if (!isBot(state, seat)) return;
-  setTimeout(() => { sayAsBot(room, state, seat, "再来一局！"); }, 600);
+  setTimeout(() => { if (!room._dissolving) sayAsBot(room, state, seat, "再来一局！"); }, 600);
 }

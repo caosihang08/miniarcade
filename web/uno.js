@@ -833,7 +833,7 @@ function openPeek(seat) {
   peekPanel.classList.remove("hidden");
   clearInterval(peekTimer);
   peekTimer = setInterval(() => {
-    if (peekSeat && ws && ws.readyState === WebSocket.OPEN) send({ type: "peek", seat: peekSeat });
+    if (!document.hidden && peekSeat && ws && ws.readyState === WebSocket.OPEN) send({ type: "peek", seat: peekSeat });
   }, 1500);
 }
 

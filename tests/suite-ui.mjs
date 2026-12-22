@@ -38,10 +38,20 @@ export default async function run() {
     "chess.html": { guide: true, script: "chess.js" },
     "chess-solo.html": { guide: true, script: "chess-solo.js" },
     "draw.html": { guide: true, script: "draw.js" },
+    "tetris.html": { guide: true, script: "tetris.js" },
+    "doudizhu.html": { guide: true, script: "doudizhu.js" },
+    "snake.html": { guide: true, script: "snake.js" },
+    "codenames.html": { guide: true, script: "codenames.js" },
+    "hockey.html": { guide: true, script: "hockey.js" },
+    "daily.html": { guide: true, script: "daily.js" },
+    "challenge.html": { guide: true, script: "challenge.js" },
     "profile.html": { guide: true, script: "profile.js" },
     "replay.html": { guide: true, script: "replay.js" },
-    "auth.html": { guide: true, script: "auth.js" }
+    "auth.html": { guide: true, script: "auth.js" },
+    "admin.html": { guide: true, script: "admin.js" }
   };
+  const uncoveredHtml = htmlFiles.filter((f) => !(f in pages));
+  check("页面检查清单覆盖 web/ 全部 HTML 文件", uncoveredHtml.length === 0, uncoveredHtml.join(","));
 
   // 1) 每个页面都加载了设置；游戏/内容页还加载了引导，且顺序正确
   let missingSettings = [];
@@ -129,7 +139,7 @@ export default async function run() {
     required.filter((x) => !x[1]).map((x) => x[0]).join("；"));
 
   // 5) 每个页面都有统一的图标导航（左上角菜单 + 指南/设置/个人主页图标）
-  const navPages = ["index.html", "gomoku.html", "multiplayer.html", "go.html", "go-online.html", "uno.html", "ludo.html", "chess.html", "chess-solo.html", "draw.html", "profile.html", "replay.html", "auth.html"];
+  const navPages = htmlFiles;
   const missingNav = navPages.filter((f) => {
     const src = read(path.join("web", f));
     return !src.includes('class="top-nav"') || !src.includes("nav.js");
@@ -194,7 +204,7 @@ export default async function run() {
     schema.includes("user_prefs") && !/CREATE TABLE IF NOT EXISTS players/.test(schema));
 
   // 11) 音效只保留一份实现；设置里的「音效自检」在任何页面都能用
-  const audioPages = ["index.html", "gomoku.html", "multiplayer.html", "go.html", "go-online.html", "uno.html", "ludo.html", "chess.html", "chess-solo.html", "draw.html", "profile.html", "replay.html", "auth.html"];
+  const audioPages = htmlFiles;
   check("所有页面都加载了 sound.js（自检处处可用）",
     audioPages.every((f) => read(path.join("web", f)).includes("sound.js")), audioPages.join(","));
   const soundFiles = ["sound.js", "sound-synth.js", "sound-files.js"];
@@ -415,8 +425,9 @@ export default async function run() {
   check("首页有围棋入口与排行榜页签",
     homeHtml.includes("go.html") && homeHtml.includes("go-online.html")
     && homeHtml.includes('data-game="go"') && homeHtml.includes("card-icon-go"));
+  const roomDbSrc = read("worker/room-db.js");
   check("服务端注册围棋 DO、路由与迁移",
-    workerIndex.includes("GoRoom") && workerIndex.includes("GO_ROOM")
+    workerIndex.includes("GoRoom") && roomDbSrc.includes("GO_ROOM")
     && workerIndex.includes('g === "go"') && wrangler.includes("GO_ROOM") && wrangler.includes('"v4"'));
   check("围棋内核含规则、数子与人机",
     goCore.includes("function tryPlay") && goCore.includes("function scoreState")
@@ -443,7 +454,8 @@ export default async function run() {
     && goJs.includes("MiniArcadeSound.take()") && goJs.includes("MiniArcadeSound.pass()"));
   check("个人主页、排行榜与设置接入围棋",
     profileJs.includes('["go", "围棋"]') && read("web/home.js").includes("go-online.html")
-    && read("worker/auth-routes.js").includes('"go"') && read("worker/social-routes.js").includes('"go"')
+    && roomDbSrc.includes('"go"') && read("worker/auth-routes.js").includes("ALL_GAMES")
+    && read("worker/social-routes.js").includes("ALL_GAMES")
     && read("worker/rating.js").includes("goDeltas")
     && settingsSrc.includes('openManual("go")') && settingsSrc.includes('goOnline:'));
 
@@ -552,7 +564,8 @@ export default async function run() {
   check("个人主页接入你画我猜（分游戏战绩 + 最近对局回合回放 + 观战入口）",
     profileJs.includes('["drawguess", "你画我猜"]') && profileJs.includes('g.game === "drawguess"')
     && profileJs.includes('p.activeGame === "drawguess" ? "draw.html"')
-    && read("worker/auth-routes.js").includes('"drawguess"') && read("worker/social-routes.js").includes('"drawguess"'));
+    && roomDbSrc.includes('"drawguess"') && read("worker/auth-routes.js").includes("ALL_GAMES")
+    && read("worker/social-routes.js").includes("ALL_GAMES"));
   check("说明书含你画我猜章节、引导与关键规则词",
     guideAll.includes("drawguess: {") && guideAll.includes("受限输入") && guideAll.includes("回合回放")
     && guideSrc.includes('["drawguess", "你画我猜"]')
@@ -561,7 +574,7 @@ export default async function run() {
     read("web/replay.html").includes("drawReplay") && read("web/replay.html").includes("draw-board.js")
     && read("web/replay.js").includes("buildDrawStates") && read("web/replay.js").includes("renderDraw")
     && read("web/replay.js").includes('data.game === "drawguess"')
-    && read("web/replay.js").includes('if (gameType !== "drawguess") loadReview();'));
+    && read("web/replay.js").includes('gameType !== "drawguess"'));
   check("战报栏有你画我猜的回合 / 猜对 / 揭晓图标与文案",
     feedSrc.includes("round_start:") && feedSrc.includes("guessed:") && feedSrc.includes("round_end:")
     && feedSrc.includes("新回合") && feedSrc.includes("猜对") && feedSrc.includes("揭晓"));
@@ -609,7 +622,8 @@ export default async function run() {
     check("个人主页接入俄罗斯方块（分游戏战绩 + 最近对局回放 + 观战入口）",
       profileJs.includes('["tetris", "俄罗斯方块"]') && profileJs.includes('g.game === "tetris"')
       && profileJs.includes('p.activeGame === "tetris" ? "tetris.html"')
-      && read("worker/auth-routes.js").includes('"tetris"') && read("worker/social-routes.js").includes('"tetris"'));
+      && roomDbSrc.includes('"tetris"') && read("worker/auth-routes.js").includes("ALL_GAMES")
+      && read("worker/social-routes.js").includes("ALL_GAMES"));
     check("说明书含俄罗斯方块章节、引导与关键规则词",
       guideAll.includes("tetris: {") && guideAll.includes("垃圾行") && guideAll.includes("顶出")
       && guideAll.includes("连击") && guideAll.includes("B2B") && guideAll.includes("简化旋转")
@@ -662,7 +676,8 @@ export default async function run() {
     check("个人主页接入斗地主（分游戏战绩 + 最近对局回放 + 观战入口）",
       profileJs.includes('["doudizhu", "斗地主"]') && profileJs.includes('g.game === "doudizhu"')
       && profileJs.includes('p.activeGame === "doudizhu" ? "doudizhu.html"')
-      && read("worker/auth-routes.js").includes('"doudizhu"') && read("worker/social-routes.js").includes('"doudizhu"'));
+      && roomDbSrc.includes('"doudizhu"') && read("worker/auth-routes.js").includes("ALL_GAMES")
+      && read("worker/social-routes.js").includes("ALL_GAMES"));
     check("说明书含斗地主章节、引导与关键规则词",
       guideAll.includes("doudizhu: {") && guideAll.includes("王炸") && guideAll.includes("四带二")
       && guideAll.includes("春天") && guideAll.includes("叫分") && guideAll.includes("没有倍数")
@@ -717,7 +732,8 @@ export default async function run() {
     check("个人主页接入贪吃蛇（分游戏战绩 + 结算面板 + 观战入口）",
       profileJs.includes('["snake", "贪吃蛇"]') && profileJs.includes('g.game === "snake"')
       && profileJs.includes('p.activeGame === "snake" ? "snake.html"')
-      && read("worker/auth-routes.js").includes('"snake"') && read("worker/social-routes.js").includes('"snake"'));
+      && roomDbSrc.includes('"snake"') && read("worker/auth-routes.js").includes("ALL_GAMES")
+      && read("worker/social-routes.js").includes("ALL_GAMES"));
     check("说明书含贪吃蛇章节、引导与关键规则词",
       guideAll.includes("snake: {") && guideAll.includes("金色食物") && guideAll.includes("加速")
       && guideAll.includes("同归于尽") && guideAll.includes("最长长度")
@@ -734,9 +750,9 @@ export default async function run() {
   }
 
   // 房间解散：各联机页都回主页；服务端解散前清"在局"标记
-  const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js", "web/chess.js", "web/draw.js", "web/tetris.js", "web/doudizhu.js", "web/snake.js"]
+  const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js", "web/chess.js", "web/draw.js", "web/tetris.js", "web/doudizhu.js", "web/snake.js", "web/codenames.js", "web/hockey.js"]
     .filter((f) => !read(f).includes('location.replace("/?closed=1")'));
-  check("房间解散后八页都回主页", closedPages.length === 0, closedPages.join(","));
+  check("房间解散后十页都回主页", closedPages.length === 0, closedPages.join(","));
   check("解散前清掉排行榜观战标记",
     read("worker/room-core.js").includes("clearLive")
     && read("worker/room-core.js").includes("DELETE FROM rooms WHERE room_id"));
@@ -786,7 +802,7 @@ export default async function run() {
     && read("worker/ludo-room.js").includes('from "./rng.js"')
     && !read("worker/uno-room.js").includes("Math.random")
     && !read("worker/ludo-room.js").includes("% 6")
-    && read("worker/index.js").includes("randomInt"));
+    && read("worker/matchmaker.js").includes("randomInt"));
   check("校门口格：起飞先停在校门口，别人走不到也吃不到",
     read("worker/ludo-rules.js").includes("GATES") && read("worker/ludo-rules.js").includes('z === "gate"')
     && read("worker/ludo-room.js").includes('{ z: "gate", i: 0 }')
@@ -904,18 +920,20 @@ export default async function run() {
   // ===== 说明书与分步引导的同步性（防止"改了功能忘了改说明 / 引导打不开"）=====
   // guideSrc / settingsSrc 在前面已经声明过，这里直接复用
 
-  // 1) 说明书必须覆盖三款游戏，且页签里都点得到
+  // 1) 说明书必须覆盖全部游戏，且页签里都点得到
   const manual = manualKeys();
-  const needManual = ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess"];
+  const needManual = ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake", "codenames", "hockey"];
   const lackManual = needManual.filter((k) => !manual.has(k));
-  check("说明书覆盖基础与六款游戏", lackManual.length === 0, lackManual.join(","));
-  check("说明书页签包含九款游戏（否则该章节点不到）",
+  check("说明书覆盖基础与全部十一款游戏", lackManual.length === 0, lackManual.join(","));
+  check("说明书页签包含全部十一款游戏（否则该章节点不到）",
     guideSrc.includes('["ludo", "飞行棋"]') && guideSrc.includes('["uno", "UNO"]')
     && guideSrc.includes('["go", "围棋"]') && guideSrc.includes('["chess", "中国象棋"]')
     && guideSrc.includes('["drawguess", "你画我猜"]')
     && guideSrc.includes('["tetris", "俄罗斯方块"]')
     && guideSrc.includes('["doudizhu", "斗地主"]')
-    && guideSrc.includes('["snake", "贪吃蛇"]'));
+    && guideSrc.includes('["snake", "贪吃蛇"]')
+    && guideSrc.includes('["codenames", "行动代号"]')
+    && guideSrc.includes('["hockey", "桌面冰球"]'));
 
   // 2) 每章都要有「完整流程」与「获胜条件 / 常见误区」这类新手要素
   const flowCount = (guideAll.match(/title: "完整流程"/g) || []).length;
@@ -934,7 +952,8 @@ export default async function run() {
     "go.js": "go.html", "go-online.js": "go-online.html",
     "uno.js": "uno.html", "ludo.js": "ludo.html",
     "chess.js": "chess.html", "chess-solo.js": "chess-solo.html",
-    "draw.js": "draw.html", "tetris.js": "tetris.html", "doudizhu.js": "doudizhu.html", "snake.js": "snake.html"
+    "draw.js": "draw.html", "tetris.js": "tetris.html", "doudizhu.js": "doudizhu.html",
+    "snake.js": "snake.html", "codenames.js": "codenames.html", "hockey.js": "hockey.html"
   };
   const tourCallers = {};
   for (const [js, html] of Object.entries(scriptToHtml)) {
@@ -952,8 +971,8 @@ export default async function run() {
   const settingKeys = [...pageToursBody.matchAll(/\["([a-zA-Z]+)",/g)].map((m) => m[1]);
   const badSettingKeys = settingKeys.filter((k) => !tourKeys.includes(k));
   check("设置里的引导入口都指向真实路线", badSettingKeys.length === 0, badSettingKeys.join(","));
-  check("设置里提供九款游戏与超时的说明书入口",
-    ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
+  check("设置里提供全部十一款游戏与超时的说明书入口",
+    ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake", "codenames", "hockey", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
 
   // 5) 每条引导的每一步选择器，必须能在调用它的页面里找到（否则高亮不到 / 步骤被静默丢掉）
   const selectorExists = (html, sel) => {
@@ -992,4 +1011,84 @@ export default async function run() {
   const cspDirectives = [...cspBody.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   const cspLack = cspDirectives.filter((d) => !cspHeader.includes(d));
   check("_headers 与 security.js 的 CSP 指令一致", cspLack.length === 0, cspLack.join(" | "));
+
+  // ===== 全站审计防回归守卫（Wave 1-4 P0/P1 根因固化）=====
+  // A) 任何加载 chess-core.js 的页面必须先加载 ai-core.js（防止 daily.html 象棋残局 TypeError）
+  const badChessOrder = htmlFiles.filter((f) => {
+    const s = read(path.join("web", f));
+    const ci = s.indexOf("chess-core.js");
+    if (ci < 0) return false;
+    const ai = s.indexOf("ai-core.js");
+    return !(ai > 0 && ai < ci);
+  });
+  check("所有引用 chess-core.js 的页面均先加载 ai-core.js", badChessOrder.length === 0, badChessOrder.join(","));
+
+  // B) 前端调用的 MiniArcadeSound.<fn>() 与 MiniArcadeHaptics.<fn>() 必须全部存在于导出 API 中
+  const badSoundCalls = [];
+  const badHapticCalls = [];
+  if (stubWin && stubWin.MiniArcadeSound && stubWin.MiniArcadeHaptics) {
+    for (const f of jsFiles) {
+      const s = read(path.join("web", f));
+      for (const m of s.matchAll(/\bMiniArcadeSound\.([A-Za-z0-9_]+)\s*\(/g)) {
+        if (typeof stubWin.MiniArcadeSound[m[1]] !== "function") badSoundCalls.push(`${f}:${m[1]}`);
+      }
+      for (const m of s.matchAll(/\bMiniArcadeHaptics\.([A-Za-z0-9_]+)\s*\(/g)) {
+        if (typeof stubWin.MiniArcadeHaptics[m[1]] !== "function") badHapticCalls.push(`${f}:${m[1]}`);
+      }
+    }
+  }
+  check("MiniArcadeSound 所有页面调用方法均存在", badSoundCalls.length === 0, badSoundCalls.join(","));
+  check("MiniArcadeHaptics 所有页面调用方法均存在", badHapticCalls.length === 0, badHapticCalls.join(","));
+
+  // C) 4 组镜像规则引擎（snake / tetris / doudizhu / hockey）全部逐字节一致
+  const mirrorPairs = [
+    ["worker/snake-rules.js", "web/snake-core.js"],
+    ["worker/tetris-rules.js", "web/tetris-core.js"],
+    ["worker/doudizhu-rules.js", "web/doudizhu-core.js"],
+    ["worker/hockey-rules.js", "web/hockey-core.js"]
+  ];
+  const badMirrors = mirrorPairs.filter(([a, b]) => md5(a) !== md5(b)).map(([a, b]) => `${a} != ${b}`);
+  check("四组前后端镜像规则内核逐字节一致", badMirrors.length === 0, badMirrors.join("；"));
+
+  // D) Service Worker OFFLINE_SHELL 覆盖首页与三款单机页的全部带 ?v= 脚本与样式
+  const swSrc = read("web/sw.js");
+  const missingSw = [];
+  for (const page of ["index.html", "gomoku.html", "go.html", "chess-solo.html"]) {
+    const s = read(path.join("web", page));
+    for (const m of s.matchAll(/(?:src|href)="([^"?#]+\.(?:js|css))\?v=[0-9a-z]+"/g)) {
+      const asset = "/" + m[1].replace(/^\//, "");
+      if (!swSrc.includes(`"${asset}?v=`)) missingSw.push(`${page}:${asset}`);
+    }
+  }
+  check("sw.js 离线预缓存覆盖首页与三款单机页全部脚本/样式", missingSw.length === 0, [...new Set(missingSw)].join(","));
+
+  // E) PWA 图标清单与 apple-touch-icon 完整性
+  const pwaManifest = JSON.parse(read("web/manifest.webmanifest"));
+  const pwaIcons = Array.isArray(pwaManifest.icons) ? pwaManifest.icons : [];
+  const missingPwaIcons = pwaIcons
+    .map((ic) => String(ic.src || "").split("?")[0].replace(/^\//, ""))
+    .filter((rel) => !rel || !fs.existsSync(path.join("web", rel)));
+  const missingTouchIcon = htmlFiles.filter((f) => !read(path.join("web", f)).includes("apple-touch-icon"));
+  check("PWA 图标齐全（含 192/512/maskable PNG）且全站带 apple-touch-icon",
+    missingPwaIcons.length === 0 && missingTouchIcon.length === 0
+    && pwaIcons.some((i) => i.sizes === "192x192" && i.type === "image/png")
+    && pwaIcons.some((i) => i.sizes === "512x512" && i.purpose === "maskable"),
+    [...missingPwaIcons, ...missingTouchIcon].join(","));
+
+  // F) 每日一题 60 题与行动代号 320 词库静态合法性
+  const { PUZZLES } = await import("../worker/puzzle-data.js");
+  const { CODENAMES_WORDS } = await import("../worker/codenames-words.js");
+  const uniqueCnWords = new Set(CODENAMES_WORDS.filter((w) => typeof w === "string" && w.trim().length > 0));
+  const validPuzzle = (p) => {
+    if (!p || !p.id || !p.title || !p.hint || !p.explanation) return false;
+    if (p.type === "chess") return typeof p.fen === "string" && p.fen.split("/").length === 10;
+    if (p.type === "go") return Number(p.size) === 9 && Number(p.minCaptures) > 0 && Array.isArray(p.stones) && p.stones.length > 0;
+    if (p.type === "tetris") return typeof p.piece === "string" && Number(p.goalLines) > 0 && Array.isArray(p.rows) && p.rows.length > 0;
+    return false;
+  };
+  check("每日一题共 60 题且每题结构合法，行动代号词库 320 词零重复",
+    Array.isArray(PUZZLES) && PUZZLES.length === 60
+    && PUZZLES.every(validPuzzle)
+    && CODENAMES_WORDS.length === 320 && uniqueCnWords.size === 320,
+    `puzzles=${PUZZLES?.length} words=${CODENAMES_WORDS?.length} unique=${uniqueCnWords.size}`);
 }

@@ -62,11 +62,16 @@ const MiniArcadeSettings = (() => {
       set(key, Number(input.value));
       suppressRender = false;
     });
-    // 松手（键盘调整也会触发 change）之后再补一次状态刷新
-    input.addEventListener("change", () => {
+    // 松手 / 取消 / 失焦后解除拖拽锁并补一次状态刷新
+    const finishDrag = () => {
+      if (!rangeDragging) return;
       rangeDragging = false;
       rerenderIfOpen();
-    });
+    };
+    input.addEventListener("change", finishDrag);
+    input.addEventListener("pointerup", finishDrag);
+    input.addEventListener("pointercancel", finishDrag);
+    input.addEventListener("blur", finishDrag);
     row.append(head, input);
     return row;
   }
@@ -135,7 +140,9 @@ const MiniArcadeSettings = (() => {
     draw: ["drawLobby", "你画我猜"],
     tetris: ["tetrisLobby", "俄罗斯方块对战"],
     doudizhu: ["doudizhuLobby", "斗地主"],
-    snake: ["snakeLobby", "12 人贪吃蛇"]
+    snake: ["snakeLobby", "12 人贪吃蛇"],
+    codenames: ["codenamesLobby", "行动代号"],
+    hockey: ["hockeyLobby", "霓虹桌面冰球"]
   };
   function pageTour() {
     const nav = document.querySelector(".top-nav[data-nav]");
@@ -301,6 +308,8 @@ const MiniArcadeSettings = (() => {
       { text: "俄罗斯方块", onClick: () => openManual("tetris") },
       { text: "斗地主", onClick: () => openManual("doudizhu") },
       { text: "贪吃蛇", onClick: () => openManual("snake") },
+      { text: "行动代号", onClick: () => openManual("codenames") },
+      { text: "桌面冰球", onClick: () => openManual("hockey") },
       { text: "超时", onClick: () => openManual("limits") }
     ]));
     g3.append(actionRow("指引进度", "清除已看记录，下次进入会重新引导", [
@@ -401,10 +410,9 @@ const MiniArcadeSettings = (() => {
     if (overlay && !overlay.classList.contains("hidden")) close();
   });
 
-  // 设置变化后同步面板（例如从其他位置改了音效）
+  // 设置变化后同步面板（例如从其他位置改了音效；拖拽滑块期间跳过重建）
   subscribe(() => {
-    if (suppressRender) return;
-    if (overlay && !overlay.classList.contains("hidden")) render();
+    rerenderIfOpen();
   });
 
   // 任意页面只要放了 [data-open-settings] 按钮，就能打开设置

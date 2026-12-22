@@ -5,7 +5,7 @@ import { readJsonLimited } from "./security.js";
 import { screenMessage } from "./moderation.js";
 import { chatOptions } from "./chat.js";
 import { json } from "./http.js";
-import { liveRoomOf } from "./room-db.js";
+import { liveRoomOf, ALL_GAMES } from "./room-db.js";
 
 const BOARD_DAILY_LIMIT = 10;      // 对同一个人的留言板，每天最多 10 条
 const BOARD_GLOBAL_LIMIT = 30;      // 同一个人每天在所有留言板合计最多 30 条（防止逐个留言板刷屏）
@@ -25,30 +25,36 @@ async function findOwner(env, uid) {
 
 export async function handleSocial(pathname, request, env) {
   // 快捷发言与表情白名单（前端据此渲染面板，保持与服务端同源）
-  if (pathname === "/api/chat/options" && request.method === "GET") {
+  if (pathname === "/api/chat/options") {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
     return json(chatOptions());
   }
 
-  // ===== 公开资料：按 UID 查看任何人的主页（不暴露登录账号）=====
-  if (pathname.startsWith("/api/user/") && request.method === "GET") {
+  // ===== 公开资料：按 UID 查看任何人的主页（不暴露登录账号与私密房号）=====
+  if (pathname.startsWith("/api/user/")) {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
+    }
     const uid = uidFromPath(pathname, "/api/user/");
     if (!uid) return json({ error: "UID 格式不正确" }, 400);
 
     const row = await env.DB.prepare(
-      `SELECT u.user_id, u.uid, u.display_name, u.motto, u.created_at, u.silent,
-              gs.wins, gs.losses, gs.draws, gs.rating, gs.active_room, gs.active_at
-         FROM users u
-         LEFT JOIN game_stats gs ON gs.user_id = u.user_id AND gs.game = 'gomoku'
-        WHERE u.uid = ?`
+      "SELECT user_id, uid, display_name, motto, created_at, silent FROM users WHERE uid = ?"
     ).bind(uid).first();
     if (!row) return json({ error: "用户不存在" }, 404);
 
-    const { results: perGame } = await env.DB.prepare(
-      "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
-    ).bind(row.user_id).all();
+    const [perGameRes, viewer] = await Promise.all([
+      env.DB.prepare(
+        "SELECT game, wins, losses, draws, rating FROM game_stats WHERE user_id = ?"
+      ).bind(row.user_id).all(),
+      getCurrentUser(request, env)
+    ]);
+    const perGame = perGameRes?.results || [];
     const byGame = {};
-    for (const g of ["gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake"]) {
-      const st = (perGame || []).find((r) => r.game === g);
+    for (const g of ALL_GAMES) {
+      const st = perGame.find((r) => r.game === g);
       byGame[g] = {
         wins: st?.wins || 0,
         losses: st?.losses || 0,
@@ -57,10 +63,10 @@ export async function handleSocial(pathname, request, env) {
       };
     }
 
-    const viewer = await getCurrentUser(request, env);
     const isSelf = !!viewer && viewer.userId === row.user_id;
-    // 在局标记按 game 分行写：跨四款游戏找最新的一行，否则打 UNO / 飞行棋 / 围棋时这里没有观战入口
-    const live = await liveRoomOf(env, row.user_id, LIVE_TTL_MS);
+    // 他人查看仅暴露公开房（防泄露私密房号），本人主页仍可看到自己所在私密房
+    const live = await liveRoomOf(env, row.user_id, LIVE_TTL_MS, { publicOnly: !isSelf });
+    const g0 = byGame.gomoku;
 
     return json({
       profile: {
@@ -68,10 +74,10 @@ export async function handleSocial(pathname, request, env) {
         displayName: row.display_name,
         motto: row.motto || "",
         createdAt: row.created_at || 0,
-        wins: row.wins || 0,
-        losses: row.losses || 0,
-        draws: row.draws || 0,
-        rating: row.rating ?? 1000,
+        wins: g0.wins,
+        losses: g0.losses,
+        draws: g0.draws,
+        rating: g0.rating,
         byGame,
         isSelf,
         silent: isSelf ? !!row.silent : false, // 静默只有本人能看到自己的设置

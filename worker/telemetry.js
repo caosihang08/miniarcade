@@ -1,12 +1,13 @@
 // 线上轻量 RUM 性能遥测与站长健康面板（M2.3 · 无 PII、日聚合、30 天自动清理）
-import { getCurrentUser, clientIp } from "./auth.js";
+import { getCurrentUser, clientIp, isRateLimited, bumpRate } from "./auth.js";
 import { readJsonLimited } from "./security.js";
-import { json } from "./http.js";
+import { json, runBatch } from "./http.js";
+import { ALL_GAMES } from "./room-db.js";
 
-const VALID_GAMES = new Set([
-  "gomoku", "go", "chess", "uno", "ludo", "drawguess", "tetris", "doudizhu", "snake", "codenames", "hockey"
-]);
+const VALID_GAMES = new Set(ALL_GAMES);
 const KEEP_DAYS = 30;
+const TEL_RATE_MAX = 60;
+const TEL_RATE_WINDOW_MS = 60 * 60 * 1000;
 let _telReady = false;
 
 export async function ensureTelemetryTable(env) {
@@ -27,8 +28,8 @@ export async function ensureTelemetryTable(env) {
          PRIMARY KEY (day_key, game)
        )`
     ).run();
-  } catch (e) { /* 已存在 */ }
-  _telReady = true;
+    _telReady = true;
+  } catch (e) { /* 暂不可用时下次重试，不误置就绪 */ }
 }
 
 function bjDayKey(now = Date.now()) {
@@ -65,10 +66,18 @@ export async function handleTelemetry(pathname, request, env) {
       return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
     }
     const parsed = await readJsonLimited(request, 2048);
-    if (parsed.error) return json({ error: parsed.error }, 400);
+    if (parsed.error) return json({ error: parsed.error }, parsed.status || 400);
     const body = parsed.data || {};
     const game = String(body.game || "").toLowerCase();
     if (!VALID_GAMES.has(game)) return json({ error: "无效的游戏标识" }, 400);
+
+    // 按 IP 限流防刷库污染监控面板（IP 仅进短期计数桶，不写入 perf_metrics）
+    const ip = clientIp(request);
+    if (ip) {
+      const blocked = await isRateLimited(env, `tel:${ip}`, TEL_RATE_MAX, TEL_RATE_WINDOW_MS);
+      if (blocked) return json({ error: "上报过于频繁" }, 429);
+      await bumpRate(env, `tel:${ip}`, TEL_RATE_WINDOW_MS);
+    }
 
     const clamp = (v, lo, hi) => {
       const n = Number(v);
@@ -83,8 +92,6 @@ export async function handleTelemetry(pathname, request, env) {
     await ensureTelemetryTable(env);
     const now = Date.now();
     const dayKey = bjDayKey(now);
-    // 匿名按日 + 游戏累加，不记录 IP/UID，零 PII
-    void clientIp(request);
     await env.DB.prepare(
       `INSERT INTO perf_metrics (day_key, game, samples, rtt_sum, rtt_max, p95_max, fps_drops, reconnects, js_errors, updated_at)
        VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
@@ -118,16 +125,24 @@ export async function handleTelemetry(pathname, request, env) {
         ORDER BY day_key DESC, game ASC`
     ).bind(since).all();
 
-    const totals = await env.DB.batch([
-      env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE COALESCE(is_guest, 0) = 0"),
-      env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE COALESCE(is_guest, 0) = 1"),
+    const totals = await runBatch(env.DB, [
+      env.DB.prepare(
+        `SELECT SUM(CASE WHEN COALESCE(is_guest, 0) = 0 THEN 1 ELSE 0 END) AS users,
+                SUM(CASE WHEN COALESCE(is_guest, 0) = 1 THEN 1 ELSE 0 END) AS guests
+           FROM users`
+      ),
       env.DB.prepare("SELECT COUNT(*) AS n FROM games"),
       env.DB.prepare("SELECT COUNT(*) AS n FROM rooms")
     ]);
-    const pick = (i) => totals[i]?.results?.[0]?.n || 0;
+    const uRow = totals[0]?.results?.[0] || {};
     return json({
       now: Date.now(),
-      totals: { users: pick(0), guests: pick(1), games: pick(2), rooms: pick(3) },
+      totals: {
+        users: Number(uRow.users) || 0,
+        guests: Number(uRow.guests) || 0,
+        games: Number(totals[1]?.results?.[0]?.n) || 0,
+        rooms: Number(totals[2]?.results?.[0]?.n) || 0
+      },
       metrics: (metrics || []).map((r) => ({
         day: r.day_key,
         game: r.game,

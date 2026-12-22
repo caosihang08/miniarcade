@@ -25,6 +25,9 @@
   let lastData = null;     // 最近渲染的榜单数据（设置变更时直接重绘，不发网络请求）
   let deadline = 0;        // 本地倒计时终点（performance.now 基准，只用于显示）
   let tickTimer = 0;
+  let rolloverTimer = 0;
+  let rolloverRetries = 0;
+  let lastWeekId = "";
   let reqSeq = 0;
 
   const showUid = () => !window.MiniArcadeSettings || MiniArcadeSettings.get("showUid");
@@ -33,9 +36,9 @@
     return String(n).padStart(2, "0");
   }
 
-  // 剩余时间：按服务端给的 remaining_ms 递减显示；到点后重新拉一次，由服务端决定换没换周
+  // 剩余时间：按服务端给的 remaining_ms 递减显示；到点后按退避间隔重试拉取，防止 0ms 紧循环打爆接口
   function renderCountdown() {
-    if (!current || !countdownEl) return;
+    if (!current || !countdownEl || document.hidden) return;
     const left = Math.max(0, deadline - performance.now());
     const totalMin = Math.floor(left / 60000);
     const days = Math.floor(totalMin / 1440);
@@ -47,7 +50,15 @@
     if (left <= 0 && !current.ended) {
       clearInterval(tickTimer);
       tickTimer = 0;
-      load(null);   // 换周由服务端算：这里只是重新拉一次
+      if (!rolloverTimer && rolloverRetries < 3) {
+        const delays = [2000, 5000, 15000];
+        const waitMs = delays[rolloverRetries] || 15000;
+        rolloverRetries += 1;
+        rolloverTimer = setTimeout(() => {
+          rolloverTimer = 0;
+          load(null);
+        }, waitMs);
+      }
     }
   }
 
@@ -151,6 +162,10 @@
       if (reqId !== reqSeq) return;   // 期间又发起了新的请求：这份响应已过期
       viewing = week || null;
       if (!week) {
+        if (data.week_id && data.week_id !== lastWeekId) {
+          lastWeekId = data.week_id;
+          rolloverRetries = 0;
+        }
         current = data;
         deadline = performance.now() + Math.max(0, Number(data.remaining_ms) || 0);
         renderTheme(data);

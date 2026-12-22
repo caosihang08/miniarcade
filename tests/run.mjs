@@ -82,33 +82,17 @@ async function waitForServer(timeoutMs = 60000) {
   return false;
 }
 
+const STATIC_ONLY_SUITES = new Set([
+  "static-check.mjs",
+  "suite-ui.mjs",
+  "suite-rating.mjs",
+  "suite-tetris-rules.mjs",
+  "suite-doudizhu-rules.mjs",
+  "suite-snake-rules.mjs",
+  "suite-snake-visual.mjs"
+]);
+
 async function main() {
-  console.log(`准备隔离测试环境…  (${STATE_DIR})`);
-  rmTree(STATE_DIR);
-
-  const seed = await run("npx", [
-    "wrangler", "d1", "execute", "miniarcade-db", "--local",
-    `--persist-to=${STATE_DIR}`, "--file=schema.sql"
-  ], { capture: true });
-  if (seed.code !== 0) {
-    console.error("建表失败，输出如下：\n" + seed.out.slice(-1500));
-    process.exit(1);
-  }
-
-  console.log(`启动测试服务器 :${PORT} …`);
-  server = spawn("npx", [
-    "wrangler", "dev", "--local", `--persist-to=${STATE_DIR}`, "--port", PORT
-  ], { stdio: "ignore", shell: true });
-
-  const ready = await waitForServer();
-  if (!ready) {
-    console.error("服务器启动超时。请确认端口未被占用，或先手动运行 npx wrangler dev。");
-    killServer();
-    process.exit(1);
-  }
-  console.log("服务器就绪，开始测试\n");
-
-  const lib = await import("./lib.mjs");
   const suites = [
     "static-check.mjs",   // 先做静态检查，不依赖服务器
     "suite-ui.mjs",       // 设置与引导接入检查，不依赖服务器
@@ -156,6 +140,42 @@ async function main() {
     if (shardTotal) return (idx % shardTotal) === (shardIdx - 1);
     return true;
   });
+  if (selected.length === 0) {
+    console.error("未匹配到任何测试套件");
+    process.exit(1);
+  }
+  const needsServer = selected.some((name) => !STATIC_ONLY_SUITES.has(name));
+
+  if (needsServer) {
+    console.log(`准备隔离测试环境…  (${STATE_DIR})`);
+    rmTree(STATE_DIR);
+
+    const seed = await run("npx", [
+      "wrangler", "d1", "execute", "miniarcade-db", "--local",
+      `--persist-to=${STATE_DIR}`, "--file=schema.sql"
+    ], { capture: true });
+    if (seed.code !== 0) {
+      console.error("建表失败，输出如下：\n" + seed.out.slice(-1500));
+      process.exit(1);
+    }
+
+    console.log(`启动测试服务器 :${PORT} …`);
+    server = spawn("npx", [
+      "wrangler", "dev", "--local", `--persist-to=${STATE_DIR}`, "--port", PORT
+    ], { stdio: "ignore", shell: true });
+
+    const ready = await waitForServer();
+    if (!ready) {
+      console.error("服务器启动超时。请确认端口未被占用，或先手动运行 npx wrangler dev。");
+      killServer();
+      process.exit(1);
+    }
+    console.log("服务器就绪，开始测试\n");
+  } else {
+    console.log("仅执行离线静态/单测套件，跳过本地服务器启动\n");
+  }
+
+  const lib = await import("./lib.mjs");
   if (shardTotal) console.log(`分片 ${shardIdx}/${shardTotal}：共执行 ${selected.length}/${suites.length} 套测试\n`);
   try {
     for (const name of selected) {

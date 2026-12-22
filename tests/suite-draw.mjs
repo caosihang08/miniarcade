@@ -117,7 +117,7 @@ export default async function run() {
       replayHtml.includes("drawReplay") && replayHtml.includes("回合回放")
       && replayJs.includes("buildDrawStates") && replayJs.includes("renderDraw")
       && replayJs.includes('data.game === "drawguess"')
-      && replayJs.includes('if (gameType !== "drawguess") loadReview();'));
+      && replayJs.includes('gameType !== "drawguess"'));
   }
 
   // ===== 真实服务器：3 人（1 画 2 猜）+ 1 观战走完整一局并结算落库 =====

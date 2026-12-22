@@ -183,6 +183,8 @@ const MiniArcadeDrawBoard = (() => {
       if (last && last[0] === p[0] && last[1] === p[1]) return;
       const from = last || p;
       paint({ op: tool.mode === "erase" ? "erase" : "draw", points: [from, p], color: tool.color, width: tool.width });
+      // 每批 30ms 刷新后衔接上一批终点，防止慢网/高速运笔时猜词端与回放出现线段断口
+      if (pending.length === 0 && last) pending.push(last);
       pending.push(p);
       last = p;
       if (pending.length >= MAX_POINTS) flush();

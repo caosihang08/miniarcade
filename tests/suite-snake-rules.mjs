@@ -210,8 +210,9 @@ export default async function run() {
     const ok = S.setBoost(sn, true);
     check("加速：长度 6 可以加速", ok === true && sn.boost === true, String(ok));
     const lenBefore = sn.len;
-    for (let i = 0; i < 10; i++) { st.food = []; S.step(st, 0); }
-    check("加速：10 帧（1 秒）消耗 1 节长度", sn.len === lenBefore - 1, `${lenBefore} → ${sn.len}`);
+    const drainTicks = Math.max(1, Math.round(1000 / S.TICK_MS));
+    for (let i = 0; i < drainTicks; i++) { st.food = []; S.step(st, 0); }
+    check("加速：每秒（约 15 帧）消耗 1 节长度", sn.len === lenBefore - 1, `${lenBefore} → ${sn.len}`);
     // 加速时一帧走 2 格
     const st2 = blank();
     const sn2 = mkSnake(st2, 1, [5, 5], 1, 8);

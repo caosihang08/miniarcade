@@ -215,22 +215,37 @@ function buildGomokuStates(moves) {
   return list;
 }
 
+let gomokuCells = null;
+
 function renderGomoku() {
   const cur = states[step];
   const boardEl = el("replayBoard");
-  boardEl.textContent = "";
-  for (let r = 0; r < 15; r++) {
-    for (let c = 0; c < 15; c++) {
+  if (!gomokuCells || gomokuCells.length !== 225 || !boardEl.contains(gomokuCells[0])) {
+    boardEl.textContent = "";
+    gomokuCells = [];
+    for (let i = 0; i < 225; i++) {
       const cell = document.createElement("div");
       cell.className = "cell";
-      if (cur.last && cur.last.r === r && cur.last.c === c) cell.classList.add("last-move");
-      const v = cur.board[r][c];
-      if (v) {
-        const piece = document.createElement("div");
-        piece.className = "piece " + (v === 1 ? "black" : "white");
-        cell.appendChild(piece);
-      }
       boardEl.appendChild(cell);
+      gomokuCells.push(cell);
+    }
+  }
+  for (let r = 0; r < 15; r++) {
+    for (let c = 0; c < 15; c++) {
+      const cell = gomokuCells[r * 15 + c];
+      const isLast = !!(cur.last && cur.last.r === r && cur.last.c === c);
+      cell.classList.toggle("last-move", isLast);
+      const v = cur.board[r][c];
+      let piece = cell.firstElementChild;
+      if (v) {
+        if (!piece) {
+          piece = document.createElement("div");
+          cell.appendChild(piece);
+        }
+        piece.className = "piece " + (v === 1 ? "black" : "white");
+      } else if (piece) {
+        piece.remove();
+      }
     }
   }
   el("gomokuMeta").textContent = step === 0
@@ -636,10 +651,14 @@ function drawTetrisBoard(canvas, board, cur) {
   const cssW = cell * R.COLS;
   const cssH = cell * (R.ROWS - R.HIDDEN_ROWS);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.style.width = cssW + "px";
-  canvas.style.height = cssH + "px";
-  canvas.width = Math.round(cssW * dpr);
-  canvas.height = Math.round(cssH * dpr);
+  const targetW = Math.round(cssW * dpr);
+  const targetH = Math.round(cssH * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.style.width = cssW + "px";
+    canvas.style.height = cssH + "px";
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = "#0b1220";
@@ -760,6 +779,16 @@ function renderDoudizhu() {
       who.className = "ddz-lastplay-who";
       who.textContent = `${doudizhuNames[String(p.seat)] || p.seat + " 号位"} ${R.TYPE_LABEL[p.type] || ""}`;
       last.appendChild(who);
+      for (const rawId of p.cards) {
+        const s = String(rawId || "");
+        const m = s.match(/^(\d+)(.*)$/);
+        const rank = m ? Number(m[1]) : 0;
+        const suit = s.includes("JOKER") ? "" : (m ? m[2] : "");
+        const cardEl = document.createElement("span");
+        cardEl.className = "ddz-card" + (rank >= 16 ? " is-joker" : "");
+        cardEl.textContent = (R.RANK_LABEL[rank] || s) + (rank >= 16 ? "" : suit);
+        last.appendChild(cardEl);
+      }
     }
   }
 }
@@ -781,7 +810,7 @@ function renderStep() {
     : gameType === "drawguess" ? drawAction(step)
     : gameType === "tetris" ? tetrisAction(step)
     : gameType === "doudizhu" ? doudizhuAction(step)
-    : gameType === "snake" ? "结算面板"
+    : gameType === "snake" || gameType === "codenames" || gameType === "hockey" ? "结算面板"
     : (step === 0 ? "开局" : `第 ${step} 手`);
   if (gameType === "uno") renderUno();
   else if (gameType === "ludo") renderLudo();
@@ -790,7 +819,7 @@ function renderStep() {
   else if (gameType === "drawguess") renderDraw();
   else if (gameType === "tetris") renderTetris();
   else if (gameType === "doudizhu") renderDoudizhu();
-  else if (gameType === "snake") return;
+  else if (gameType === "snake" || gameType === "codenames" || gameType === "hockey") return;
   else renderGomoku();
   if (oddsCurve) oddsCurve.setStep(step);
   if (reviewPanel) reviewPanel.setStep(step);
@@ -935,6 +964,8 @@ async function boot() {
     : data.game === "tetris" ? "tetris"
     : data.game === "doudizhu" ? "doudizhu"
     : data.game === "snake" ? "snake"
+    : data.game === "codenames" ? "codenames"
+    : data.game === "hockey" ? "hockey"
     : "gomoku";
   el("replayLoading").classList.add("hidden");
 
@@ -943,8 +974,14 @@ async function boot() {
       showError("这局没有完整回放数据");
       return;
     }
-    const rules = await fetch("/api/ludo/rules", { cache: "no-store" });
-    ludoBoardInfo = await rules.json();
+    try {
+      const rules = await fetch("/api/ludo/rules", { cache: "no-store" });
+      if (!rules.ok) throw new Error("rules_http_" + rules.status);
+      ludoBoardInfo = await rules.json();
+    } catch (e) {
+      showError("读取飞行棋棋盘规则失败，请稍后重试");
+      return;
+    }
     seats = data.replay.initial.seats || [];
     events = data.replay.events || [];
     states = buildLudoStates(data.replay);
@@ -991,7 +1028,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.ops || !replay.bags) { showError("这局没有可回放的操作流"); return; }
     try {
-      tetrisRules = await import("/tetris-core.js?v=20261212k");
+      tetrisRules = await import("/tetris-core.js?v=20261222a");
     } catch (e) {
       showError("规则引擎加载失败，无法回放俄罗斯方块");
       return;
@@ -1023,11 +1060,39 @@ async function boot() {
     }
     el("replaySub").textContent = `12 人贪吃蛇 · 结算面板 · ${fmtTime(data.played_at)}`;
     states = [{ n: 0 }];
-    } else if (gameType === "doudizhu") {
+  } else if (gameType === "codenames" || gameType === "hockey") {
+    const box = el("summaryReplay");
+    const sc = Array.isArray(data.scoreboard) ? data.scoreboard : [];
+    const label = gameType === "codenames" ? "行动代号" : "霓虹桌面冰球";
+    if (box) {
+      box.textContent = "";
+      const note = document.createElement("p");
+      note.className = "replay-note";
+      note.textContent = gameType === "codenames"
+        ? "行动代号记录阵营胜负与结算明细（词盘不存逐手回放）。"
+        : "霓虹桌面冰球为 30Hz 实时物理对决，仅保存最终比分与积分结算。";
+      box.appendChild(note);
+      const list = document.createElement("ol");
+      list.className = "snake-rank";
+      for (const r of sc) {
+        const li = document.createElement("li");
+        li.className = "snake-rank-item";
+        const sideText = r.team ? (r.team === "red" ? "红队" : "蓝队") : (r.seat ? `${r.seat} 号位` : "");
+        const scorePart = typeof r.score === "number" ? ` · 得分 ${r.score}` : "";
+        const deltaPart = typeof r.delta === "number" && r.delta !== 0 ? ` · 积分 ${r.delta > 0 ? "+" : ""}${r.delta}` : "";
+        li.textContent = `${r.name || "玩家"}${sideText ? "（" + sideText + "）" : ""} · ${r.isWinner ? "胜" : "负"}${scorePart}${deltaPart}`;
+        list.appendChild(li);
+      }
+      box.appendChild(list);
+      box.classList.remove("hidden");
+    }
+    el("replaySub").textContent = `${label} · 结算面板 · ${fmtTime(data.played_at)}`;
+    states = [{ n: 0 }];
+  } else if (gameType === "doudizhu") {
     const replay = data.replay || {};
     if (!replay.hands || !Array.isArray(replay.plays)) { showError("这局没有可回放的发牌与出牌记录"); return; }
     try {
-      window.__ddzRules = await import("/doudizhu-core.js?v=20261212k");
+      window.__ddzRules = await import("/doudizhu-core.js?v=20261222a");
     } catch (e) {
       showError("规则引擎加载失败，无法回放斗地主");
       return;
@@ -1061,9 +1126,10 @@ async function boot() {
     el("replaySub").textContent = `五子棋 · ${data.black_name || "黑方"} 对 ${data.white_name || "白方"} · ${fmtTime(data.played_at)}`;
   }
 
-  if (gameType !== "snake") el("replayTimeline").classList.remove("hidden");
-  // 你画我猜与贪吃蛇不做胜率曲线，也不做 AI 评价
-  if (gameType !== "drawguess" && gameType !== "snake") {
+  const isSummaryOnly = gameType === "snake" || gameType === "codenames" || gameType === "hockey";
+  if (!isSummaryOnly) el("replayTimeline").classList.remove("hidden");
+  // 你画我猜与结算面板类游戏不做胜率曲线，也不做 AI 评价
+  if (gameType !== "drawguess" && !isSummaryOnly) {
     // T6：按 game_id 拉服务端胜率曲线；拉不到（老对局 / 无权限）就整块隐藏，不报错
     try {
       const res = await fetch("/api/odds?game_id=" + encodeURIComponent(gameId), { cache: "no-store" });
@@ -1079,20 +1145,20 @@ async function boot() {
       }
     } catch (e) { /* 曲线只是辅助信息，拉不到不影响回放 */ }
   }
-  if (gameType !== "snake") {
+  if (!isSummaryOnly) {
     bindTimeline();
     setStep(states.length - 1); // 默认停在终局，像看录像一样可以往回拖
   }
   loadedGameData = data;
   bindPosterButton();
   // T3：复盘报告放在最后拉（不 await，不阻塞回放）；拉不到就整块隐藏，不报错
-  if (gameType !== "drawguess") loadReview();
+  if (gameType !== "drawguess" && !isSummaryOnly) loadReview();
 }
 
 const POSTER_GAME_NAME = {
   gomoku: "五子棋", uno: "UNO", ludo: "老北京飞行棋", go: "围棋",
   chess: "中国象棋", drawguess: "你画我猜", tetris: "俄罗斯方块",
-  doudizhu: "斗地主", snake: "12 人贪吃蛇"
+  doudizhu: "斗地主", snake: "12 人贪吃蛇", codenames: "行动代号", hockey: "霓虹桌面冰球"
 };
 
 function bindPosterButton() {

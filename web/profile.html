@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#151210">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261212k" type="image/svg+xml">
+  <link rel="icon" href="img/icon.svg?v=20261222a" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261222a">
   <title>MiniArcade — 庄园档案</title>
-  <link rel="stylesheet" href="style.css?v=20261212k">
-  <script src="a11y.js?v=20261212k"></script>
-  <script src="prefs.js?v=20261212k"></script>
-  <script src="settings.js?v=20261212k"></script>
+  <link rel="stylesheet" href="style.css?v=20261222a">
+  <script src="a11y.js?v=20261222a"></script>
+  <script src="prefs.js?v=20261222a"></script>
+  <script src="settings.js?v=20261222a"></script>
 </head>
 <body>
   <nav class="top-nav" data-nav="profile" data-guide="site" data-back="auto" data-back-label="返回上一页"></nav>
@@ -102,7 +103,7 @@
               <b>静默观战</b>
               <p>开启后，你观战时不会出现在房间观战列表里。</p>
             </div>
-            <button id="silentToggle" class="switch" type="button" role="switch" aria-checked="false">
+            <button id="silentToggle" class="switch" type="button" role="switch" aria-checked="false" aria-label="静默观战开关">
               <span class="switch-dot"></span>
             </button>
           </div>
@@ -175,7 +176,7 @@
             <div class="ach-toolbar">
               <div id="achCatTabs" class="ach-cat-tabs" role="tablist" aria-label="成就分类"></div>
               <div class="ach-toolbar-right">
-                <input id="achSearch" class="field-input ach-search" type="search" maxlength="20" placeholder="搜索成就名 / 游戏…">
+                <input id="achSearch" class="field-input ach-search" type="search" maxlength="20" aria-label="搜索成就" placeholder="搜索成就名 / 游戏…">
                 <div class="pf-filter-group" id="achFilters" role="group" aria-label="解锁状态筛选">
                   <button type="button" class="pf-filter is-active" data-ach-filter="all">全部</button>
                   <button type="button" class="pf-filter" data-ach-filter="unlocked">已解锁</button>
@@ -196,7 +197,7 @@
               <span id="boardHint" class="section-hint"></span>
             </div>
             <div id="boardForm" class="board-form hidden">
-              <textarea id="boardInput" class="field-input field-textarea" maxlength="120" placeholder="写下你的庄园寄语…（不带链接与联系方式）"></textarea>
+              <textarea id="boardInput" class="field-input field-textarea" maxlength="120" aria-label="留言内容" placeholder="写下你的庄园寄语…（不带链接与联系方式）"></textarea>
               <div class="board-form-foot">
                 <span id="boardCounter" class="board-counter">0 / 120</span>
                 <button id="boardSend" class="btn btn-small" type="button">盖章留言</button>
@@ -217,7 +218,7 @@
               <span id="pfFriendsHint" class="section-hint">通过 UID 添加好友，实时查看对局状态</span>
             </div>
             <div class="pf-friend-add">
-              <input id="pfFriendUid" class="field-input" type="text" maxlength="16" placeholder="输入对方 8 位 UID 发送好友申请">
+              <input id="pfFriendUid" class="field-input" type="text" maxlength="16" aria-label="好友 UID" placeholder="输入对方 8 位 UID 发送好友申请">
               <button id="pfFriendAddBtn" type="button" class="btn btn-small">发送邀请</button>
             </div>
             <p id="pfFriendMsg" class="section-hint pf-friend-msg"></p>
@@ -231,7 +232,7 @@
     </div>
 
     <!-- 编辑资料弹层 -->
-    <div id="editPanel" class="edit-panel hidden">
+    <div id="editPanel" class="edit-panel hidden" role="dialog" aria-modal="true" aria-label="编辑庄园档案">
       <div class="edit-card manor-ornate">
         <h2>编辑庄园档案</h2>
         <label class="field-label" for="editName">昵称</label>
@@ -248,7 +249,7 @@
     </div>
 
     <!-- UNO 综合评分结算 -->
-    <div id="scorePanel" class="edit-panel hidden">
+    <div id="scorePanel" class="edit-panel hidden" role="dialog" aria-modal="true" aria-label="UNO 对局结算">
       <div class="score-card manor-ornate">
         <div class="replay-head">
           <h2>UNO 对局结算</h2>
@@ -260,13 +261,13 @@
       </div>
     </div>
   </div>
-  <script src="scoreboard.js?v=20261212k"></script>
-  <script src="guide-data.js?v=20261212k"></script>
-  <script src="guide.js?v=20261212k"></script>
-  <script src="nav.js?v=20261212k"></script>
-  <script src="sound-synth.js?v=20261212k"></script>
-  <script src="sound-files.js?v=20261212k"></script>
-  <script src="sound.js?v=20261212k"></script>
-  <script src="profile.js?v=20261212k"></script>
+  <script src="scoreboard.js?v=20261222a"></script>
+  <script src="guide-data.js?v=20261222a"></script>
+  <script src="guide.js?v=20261222a"></script>
+  <script src="nav.js?v=20261222a"></script>
+  <script src="sound-synth.js?v=20261222a"></script>
+  <script src="sound-files.js?v=20261222a"></script>
+  <script src="sound.js?v=20261222a"></script>
+  <script src="profile.js?v=20261222a"></script>
 </body>
 </html>

@@ -10,6 +10,10 @@
   let me = null;
   let state = null;
   let mySeat = 0;
+  let leaving = false;
+  let reconnectTimer = null;
+  let reconnectAttempts = 0;
+  let pointerBound = false;
 
   // 渲染插值状态
   let srvFrame = null;
@@ -93,6 +97,9 @@
   }
 
   async function createRoom(isPrivate) {
+    const pubBtn = el("hkCreatePub"), privBtn = el("hkCreatePriv");
+    if (pubBtn) pubBtn.disabled = true;
+    if (privBtn) privBtn.disabled = true;
     el("hkLobbyMsg").textContent = "正在创建房间…";
     try {
       const r = await fetch("/api/room/new?game=hockey" + (isPrivate ? "&private=1" : ""), { method: "POST" });
@@ -101,6 +108,9 @@
       else el("hkLobbyMsg").textContent = d.error || "创建房间失败";
     } catch (e) {
       el("hkLobbyMsg").textContent = "网络异常，请重试";
+    } finally {
+      if (pubBtn) pubBtn.disabled = false;
+      if (privBtn) privBtn.disabled = false;
     }
   }
 
@@ -114,7 +124,8 @@
   function renderHud() {
     if (!state) return;
     const players = state.players || [];
-    const isHost = players.some((p) => p.player === mySeat && p.isHost);
+    const isHost = !!(me && state.hostUid && String(me.uid) === String(state.hostUid))
+      || players.some((p) => p.player === mySeat && p.isHost);
     const p1 = players.find((p) => p.player === 1);
     const p2 = players.find((p) => p.player === 2);
     const botP = isFlipped() ? p2 : p1;
@@ -137,28 +148,45 @@
     if (waiting) el("hkStatus").textContent = players.filter((p) => p.player > 0).length >= 2 ? "准备就绪，房主可开局" : "等待对手加入或补电脑";
     else if (playing) el("hkStatus").textContent = "先得 7 分获胜";
     else if (finished) {
-      const wP = players.find((p) => p.player === state.winner);
-      el("hkStatus").textContent = state.winner ? `${wP ? wP.name : state.winner + "号位"} 获胜！` : "平局结束";
+      if (state.reason === "abort") {
+        el("hkStatus").textContent = "本局作废 · 可由房主重新开局";
+      } else {
+        const wP = players.find((p) => p.player === state.winner);
+        el("hkStatus").textContent = state.winner ? `${wP ? wP.name : state.winner + "号位"} 获胜！` : "平局结束";
+      }
     }
+  }
+
+  function hockeyPalette() {
+    const theme = document.documentElement.dataset.theme || "dark";
+    if (theme === "light") return { bg: "#ebe4d6", line: "rgba(28,26,23,0.18)" };
+    if (theme === "emerald") return { bg: "#0e1d19", line: "rgba(216,238,228,0.16)" };
+    if (theme === "crimson") return { bg: "#1b1012", line: "rgba(244,218,220,0.16)" };
+    return { bg: "#111317", line: "rgba(255,255,255,0.14)" };
   }
 
   function drawFrame() {
     const ctx = ensureCanvasDpr();
     if (!ctx) return;
-    const light = document.documentElement.dataset.theme === "light";
+    const pal = hockeyPalette();
+    const flipped = isFlipped();
+    const topGlow = flipped ? "rgba(56, 189, 248, 0.22)" : "rgba(224, 109, 59, 0.22)";
+    const botGlow = flipped ? "rgba(224, 109, 59, 0.22)" : "rgba(56, 189, 248, 0.22)";
+    const topBar = flipped ? "#38bdf8" : "#e06d3b";
+    const botBar = flipped ? "#e06d3b" : "#38bdf8";
 
-    // 球台底色
-    ctx.fillStyle = light ? "#ebe4d6" : "#111317";
+    // 球台底色（适配 4 套主题）
+    ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, W, H);
 
-    // 球门区光带
-    ctx.fillStyle = "rgba(224, 109, 59, 0.22)";
+    // 球门区光带（2 号位翻转后随己方/对手球拍色同步翻转）
+    ctx.fillStyle = topGlow;
     ctx.fillRect(GOAL_MIN, 0, GOAL_W, 12);
-    ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+    ctx.fillStyle = botGlow;
     ctx.fillRect(GOAL_MIN, H - 12, GOAL_W, 12);
 
     // 边界线与中场线
-    ctx.strokeStyle = light ? "rgba(28,26,23,0.16)" : "rgba(255,255,255,0.14)";
+    ctx.strokeStyle = pal.line;
     ctx.lineWidth = 4;
     ctx.strokeRect(2, 2, W - 4, H - 4);
     ctx.beginPath();
@@ -177,10 +205,10 @@
     ctx.stroke();
 
     // 球门缺口亮条
-    ctx.strokeStyle = "#e06d3b";
+    ctx.strokeStyle = topBar;
     ctx.lineWidth = 6;
     ctx.beginPath(); ctx.moveTo(GOAL_MIN, 3); ctx.lineTo(GOAL_MAX, 3); ctx.stroke();
-    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeStyle = botBar;
     ctx.beginPath(); ctx.moveTo(GOAL_MIN, H - 3); ctx.lineTo(GOAL_MAX, H - 3); ctx.stroke();
 
     if (srvFrame) {
@@ -251,6 +279,7 @@
     if (!state || state.phase !== "playing" || mySeat <= 0) return;
     const cv = el("hkCanvas");
     const rect = cv.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const vx = ((e.clientX - rect.left) / rect.width) * W;
     const vy = ((e.clientY - rect.top) / rect.height) * H;
     const wx = Math.max(MALLET_R, Math.min(W - MALLET_R, toWorldX(vx)));
@@ -265,26 +294,32 @@
     }
   }
 
-  function connectRoom() {
-    el("hkLobby").classList.add("hidden");
-    el("hkRoom").classList.remove("hidden");
-    el("hkRoomHead").textContent = "房间号 " + roomId;
+  function scheduleReconnect() {
+    if (leaving || reconnectTimer) return;
+    reconnectAttempts += 1;
+    const delay = Math.min(8000, 1000 * Math.pow(1.6, Math.min(reconnectAttempts - 1, 5)));
+    notice(`连接断开，${Math.round(delay / 1000)} 秒后自动重连…`, true);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!leaving) openSocket();
+    }, delay);
+  }
 
-    const cv = el("hkCanvas");
-    cv.addEventListener("pointermove", handlePointer);
-    cv.addEventListener("pointerdown", (e) => {
-      if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
-      handlePointer(e);
-    });
-
+  function openSocket() {
+    if (leaving) return;
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    ws = new WebSocket(`${proto}//${location.host}/ws?room=${encodeURIComponent(roomId)}`);
+    const sock = new WebSocket(`${proto}//${location.host}/ws?room=${encodeURIComponent(roomId)}`);
+    ws = sock;
     if (window.MiniArcadeRoomUI && MiniArcadeRoomUI.trackRtt) {
-      MiniArcadeRoomUI.trackRtt(ws, "hockey");
+      MiniArcadeRoomUI.trackRtt(sock, "hockey");
     }
     if (window.MiniArcadeCheer) MiniArcadeCheer.setSender(send);
 
-    ws.addEventListener("message", (ev) => {
+    sock.addEventListener("open", () => {
+      reconnectAttempts = 0;
+      notice("");
+    });
+    sock.addEventListener("message", (ev) => {
       let msg;
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
       if (msg.type === "frame") {
@@ -295,37 +330,81 @@
         if (msg.goalBy) {
           goalFlash = 1;
           trail = [];
+          localMallet = null;
           addFeed(`漂亮进球！比分 ${msg.s1} : ${msg.s2}`);
-          if (window.MiniArcadeSound) MiniArcadeSound.play("win");
-          if (window.MiniArcadeHaptics) MiniArcadeHaptics.pulse("win");
+          if (window.MiniArcadeSound) MiniArcadeSound.win();
+          if (window.MiniArcadeHaptics) MiniArcadeHaptics.win();
         } else if (msg.hit) {
-          if (window.MiniArcadeSound) MiniArcadeSound.play("click");
-          if (window.MiniArcadeHaptics) MiniArcadeHaptics.pulse("tap");
+          if (window.MiniArcadeSound) MiniArcadeSound.seat();
+          if (window.MiniArcadeHaptics) MiniArcadeHaptics.tap();
         }
       } else if (msg.type === "welcome" || msg.type === "state") {
         if (typeof msg.player === "number") mySeat = msg.player;
         if (typeof msg.mySeat === "number") mySeat = msg.mySeat;
         state = msg;
-        if (msg.match) { srvFrame = msg.match; srvAt = performance.now(); }
+        srvFrame = msg.match || null;
+        srvAt = performance.now();
+        if (msg.phase !== "playing") {
+          localMallet = null;
+          trail = [];
+        }
         renderHud();
         syncLoop();
       } else if (msg.type === "error") {
         notice(msg.text, true);
       } else if (msg.type === "system") {
         addFeed(msg.text);
-      } else if (msg.type === "dissolved") {
-        notice("房间已解散，正在返回首页…", true);
-        setTimeout(() => location.replace("index.html"), 1200);
+      } else if (msg.type === "dissolved" || msg.type === "roomClosed") {
+        leaving = true;
+        stopLoop();
+        notice(msg.text || "房间已解散，正在返回首页…", true);
+        setTimeout(() => location.replace("/?closed=1"), 1200);
+      } else if (msg.type === "kicked") {
+        leaving = true;
+        stopLoop();
+        notice(msg.text || "账号已在其他窗口加入本房间", true);
+      } else if (msg.type === "left") {
+        leaving = true;
+        stopLoop();
+        location.replace("index.html");
       } else if (msg.type === "cheer" && window.MiniArcadeCheer) {
         MiniArcadeCheer.onMessage(msg);
       } else if (msg.type === "cheerPrompt" && window.MiniArcadeCheer) {
         MiniArcadeCheer.onPrompt(msg);
       }
     });
+    sock.addEventListener("close", () => {
+      if (ws === sock) scheduleReconnect();
+    });
+    sock.addEventListener("error", () => {
+      try { sock.close(); } catch (e) { /* 忽略 */ }
+    });
+  }
 
+  function connectRoom() {
+    el("hkLobby").classList.add("hidden");
+    el("hkRoom").classList.remove("hidden");
+    el("hkRoomHead").textContent = "房间号 " + roomId;
+
+    if (!pointerBound) {
+      pointerBound = true;
+      const cv = el("hkCanvas");
+      cv.addEventListener("pointermove", handlePointer);
+      cv.addEventListener("pointerdown", (e) => {
+        if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+        handlePointer(e);
+      });
+      document.addEventListener("visibilitychange", syncLoop);
+      window.addEventListener("pagehide", stopLoop);
+      if (window.MiniArcadeSettings && typeof MiniArcadeSettings.subscribe === "function") {
+        MiniArcadeSettings.subscribe((key) => {
+          if (key === "theme" || key === "*") drawFrame();
+        });
+      }
+    }
+
+    openSocket();
     drawFrame();
-    document.addEventListener("visibilitychange", syncLoop);
-    window.addEventListener("pagehide", stopLoop);
   }
 
   el("hkCreatePub").addEventListener("click", () => createRoom(false));
@@ -343,13 +422,17 @@
     notice("已复制房间邀请链接：" + roomId, false);
   });
   el("hkLeaveBtn").addEventListener("click", () => {
+    leaving = true;
+    stopLoop();
     send({ type: "leave" });
     setTimeout(() => location.href = "index.html", 200);
   });
 
+  window.__pageReady = true;
   ensureLogin().then(async (ok) => {
     if (!ok) return;
-    try { window.__hkRules = await import("/hockey-core.js?v=20261212k"); } catch (e) { /* 降级本地常量 */ }
+    try { window.__hkRules = await import("/hockey-core.js?v=20261222a"); } catch (e) { /* 降级本地常量 */ }
     if (/^\d{6}$/.test(roomId)) connectRoom();
+    else if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("hockeyLobby", { delay: 700 });
   });
 })();

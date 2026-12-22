@@ -69,7 +69,88 @@ const MiniArcadeA11y = (() => {
     return () => container.removeEventListener("keydown", onKey);
   }
 
-  return { focusables, trapFocus, restoreFocus, menuKeys };
+  // 统一弹窗无障碍包装：ARIA 角色、焦点陷阱、Escape / 点击遮罩关闭、关闭后焦点还原
+  function bindModal(overlayEl, onClose) {
+    if (!overlayEl) return { open() {}, close() {} };
+    if (!overlayEl.hasAttribute("role")) overlayEl.setAttribute("role", "dialog");
+    overlayEl.setAttribute("aria-modal", "true");
+    let releaseTrap = null;
+    let triggerEl = null;
+    let onKey = null;
+
+    const cleanup = (restore) => {
+      if (releaseTrap) { releaseTrap(); releaseTrap = null; }
+      if (onKey) { document.removeEventListener("keydown", onKey); onKey = null; }
+      const back = triggerEl;
+      triggerEl = null;
+      if (restore && back) restoreFocus(back);
+    };
+
+    const close = (restore = true) => {
+      if (overlayEl.classList.contains("hidden")) { cleanup(false); return; }
+      overlayEl.classList.add("hidden");
+      cleanup(restore);
+      if (typeof onClose === "function") { try { onClose(); } catch (e) { /* 忽略 */ } }
+    };
+
+    const open = (trigger) => {
+      triggerEl = trigger || document.activeElement;
+      overlayEl.classList.remove("hidden");
+      cleanup(false);
+      triggerEl = trigger || triggerEl;
+      releaseTrap = trapFocus(overlayEl);
+      onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(true); } };
+      document.addEventListener("keydown", onKey);
+      const first = focusables(overlayEl)[0];
+      if (first) { try { first.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ } }
+    };
+
+    overlayEl.addEventListener("click", (e) => {
+      if (e.target === overlayEl) close(true);
+    });
+
+    return { open, close };
+  }
+
+  // role="tablist" 键盘方向键导航与 roving tabindex（ArrowLeft/ArrowRight/Home/End）
+  function bindTablist(tablistEl, onActivate) {
+    if (!tablistEl) return () => {};
+    const visibleTabs = () => [...tablistEl.querySelectorAll('[role="tab"]')].filter((t) => {
+      if (t.classList.contains("hidden") || t.hasAttribute("disabled")) return false;
+      const st = getComputedStyle(t);
+      return st.display !== "none" && st.visibility !== "hidden";
+    });
+    const syncTabindex = (activeTab) => {
+      const list = visibleTabs();
+      list.forEach((t) => {
+        const on = activeTab ? t === activeTab : t.getAttribute("aria-selected") === "true";
+        t.tabIndex = on ? 0 : -1;
+      });
+    };
+    const onKey = (e) => {
+      const list = visibleTabs();
+      if (!list.length) return;
+      const i = list.indexOf(document.activeElement);
+      if (i < 0) return;
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (i + 1) % list.length;
+      else if (e.key === "ArrowLeft") nextIdx = (i - 1 + list.length) % list.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = list.length - 1;
+      if (nextIdx < 0) return;
+      e.preventDefault();
+      const target = list[nextIdx];
+      syncTabindex(target);
+      try { target.focus(); } catch (err) { /* 忽略 */ }
+      if (typeof onActivate === "function") onActivate(target);
+      else target.click();
+    };
+    syncTabindex();
+    tablistEl.addEventListener("keydown", onKey);
+    return () => tablistEl.removeEventListener("keydown", onKey);
+  }
+
+  return { focusables, trapFocus, restoreFocus, menuKeys, bindModal, bindTablist };
 })();
 
 // 顶层 const 不会成为 window 属性，显式挂载供其他脚本使用

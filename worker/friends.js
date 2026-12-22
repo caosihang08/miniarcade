@@ -1,19 +1,21 @@
 // M3.3 好友系统 + 在线在局状态 + 房内拉人邀请
 // 写独立表 friendships / room_invites，零侵入对局核心；游客禁止加好友/发邀请（403）。
 import { getCurrentUser, ensureGuestColumn } from "./auth.js";
-import { json } from "./http.js";
+import { json, runBatch } from "./http.js";
 import { readJsonLimited } from "./security.js";
 import { isBotPid } from "./ai-bot.js";
 import { judgeSocialAchievements } from "./achievements.js";
 
 const INVITE_TTL_MS = 5 * 60 * 1000;
 const MAX_FRIENDS = 100;
+const MAX_PENDING_REQ = 50;
+const MAX_ACTIVE_INVITES = 10;
 let _friendsTablesReady = false;
 
 export async function ensureFriendsTables(env) {
   if (_friendsTablesReady || !env || !env.DB) return;
   try {
-    await env.DB.batch([
+    await runBatch(env.DB, [
       env.DB.prepare(
         `CREATE TABLE IF NOT EXISTS friendships (
            user_a TEXT NOT NULL,
@@ -38,7 +40,8 @@ export async function ensureFriendsTables(env) {
            expires_at INTEGER NOT NULL
          )`
       ),
-      env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_invites_to ON room_invites(to_user_id, expires_at)")
+      env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_invites_to ON room_invites(to_user_id, expires_at)"),
+      env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_invites_expires ON room_invites(expires_at)")
     ]);
     _friendsTablesReady = true;
   } catch (e) {
@@ -92,56 +95,59 @@ export async function handleFriends(pathname, request, env) {
     if (user.isGuest) {
       return json({ friends: [], incoming: [], outgoing: [], isGuest: true });
     }
-    const { results } = await env.DB.prepare(
-      `SELECT f.user_a, f.user_b, f.requester_id, f.status, f.created_at,
-              u.user_id AS peer_id, u.uid AS peer_uid, u.display_name AS peer_name
-         FROM friendships f
-         JOIN users u ON u.user_id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
-        WHERE (f.user_a = ? OR f.user_b = ?)
-        ORDER BY f.updated_at DESC
-        LIMIT 200`
-    ).bind(user.userId, user.userId, user.userId).all();
-
-    const rows = results || [];
-    const acceptedIds = rows.filter((r) => r.status === "accepted").map((r) => r.peer_id);
-    const activeMap = new Map();
-    if (acceptedIds.length) {
-      // 查询好友近 2 小时内活跃且房间仍存在的在局状态
-      const placeholders = acceptedIds.map(() => "?").join(",");
-      const cutoff = now - 2 * 60 * 60 * 1000;
-      const { results: liveRows } = await env.DB.prepare(
+    const cutoff = now - 2 * 60 * 60 * 1000;
+    // 拆分 accepted / pending 查询，且在局状态直接 JOIN friendships（恒定 4 参数，彻底杜绝 D1 100 参数上限崩溃），并只暴露公开房
+    const [accRes, pendRes, liveRes] = await runBatch(env.DB, [
+      env.DB.prepare(
+        `SELECT f.created_at, u.user_id AS peer_id, u.uid AS peer_uid, u.display_name AS peer_name
+           FROM friendships f
+           JOIN users u ON u.user_id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
+          WHERE (f.user_a = ? OR f.user_b = ?) AND f.status = 'accepted'
+          ORDER BY f.updated_at DESC
+          LIMIT 120`
+      ).bind(user.userId, user.userId, user.userId),
+      env.DB.prepare(
+        `SELECT f.requester_id, f.created_at, u.user_id AS peer_id, u.uid AS peer_uid, u.display_name AS peer_name
+           FROM friendships f
+           JOIN users u ON u.user_id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
+          WHERE (f.user_a = ? OR f.user_b = ?) AND f.status = 'pending'
+          ORDER BY f.updated_at DESC
+          LIMIT 120`
+      ).bind(user.userId, user.userId, user.userId),
+      env.DB.prepare(
         `SELECT gs.user_id, gs.active_room, gs.game, gs.active_at
-           FROM game_stats gs
-           JOIN rooms r ON r.room_id = gs.active_room
-          WHERE gs.user_id IN (${placeholders}) AND gs.active_at > ?
+           FROM friendships f
+           JOIN game_stats gs ON gs.user_id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
+           JOIN rooms r ON r.room_id = gs.active_room AND r.is_public = 1
+          WHERE (f.user_a = ? OR f.user_b = ?) AND f.status = 'accepted' AND gs.active_at > ?
           ORDER BY gs.active_at DESC`
-      ).bind(...acceptedIds, cutoff).all();
-      for (const lr of (liveRows || [])) {
-        if (!activeMap.has(lr.user_id)) {
-          activeMap.set(lr.user_id, { activeRoom: lr.active_room, activeGame: lr.game || "gomoku" });
-        }
+      ).bind(user.userId, user.userId, user.userId, cutoff)
+    ]);
+
+    const activeMap = new Map();
+    for (const lr of (liveRes?.results || [])) {
+      if (!activeMap.has(lr.user_id)) {
+        activeMap.set(lr.user_id, { activeRoom: lr.active_room, activeGame: lr.game || "gomoku" });
       }
     }
 
-    const friends = [];
+    const friends = (accRes?.results || []).map((r) => {
+      const live = activeMap.get(r.peer_id);
+      return {
+        uid: r.peer_uid || "",
+        displayName: r.peer_name || "玩家",
+        inGame: !!live,
+        activeRoom: live ? live.activeRoom : "",
+        activeGame: live ? live.activeGame : ""
+      };
+    });
     const incoming = [];
     const outgoing = [];
-    for (const r of rows) {
-      if (r.status === "accepted") {
-        const live = activeMap.get(r.peer_id);
-        friends.push({
-          uid: r.peer_uid || "",
-          displayName: r.peer_name || "玩家",
-          inGame: !!live,
-          activeRoom: live ? live.activeRoom : "",
-          activeGame: live ? live.activeGame : ""
-        });
-      } else if (r.status === "pending") {
-        if (r.requester_id === user.userId) {
-          outgoing.push({ uid: r.peer_uid || "", displayName: r.peer_name || "玩家", createdAt: r.created_at });
-        } else {
-          incoming.push({ uid: r.peer_uid || "", displayName: r.peer_name || "玩家", createdAt: r.created_at });
-        }
+    for (const r of (pendRes?.results || [])) {
+      if (r.requester_id === user.userId) {
+        outgoing.push({ uid: r.peer_uid || "", displayName: r.peer_name || "玩家", createdAt: r.created_at });
+      } else {
+        incoming.push({ uid: r.peer_uid || "", displayName: r.peer_name || "玩家", createdAt: r.created_at });
       }
     }
     return json({ friends, incoming, outgoing, isGuest: false });
@@ -216,20 +222,42 @@ export async function handleFriends(pathname, request, env) {
       if (existing.requester_id === user.userId) {
         return json({ ok: true, status: "pending", message: "已发送好友申请，等待对方通过" });
       }
-      // 对方之前已经申请加我们：直接互加成功！
+      // 对方之前已经申请加我们：双向校验好友上限后再自动互加，并补发成就判定
+      const [myCnt, targetCnt] = await runBatch(env.DB, [
+        env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE (user_a = ? OR user_b = ?) AND status = 'accepted'").bind(user.userId, user.userId),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE (user_a = ? OR user_b = ?) AND status = 'accepted'").bind(target.user_id, target.user_id)
+      ]);
+      if ((Number(myCnt?.results?.[0]?.n) || 0) >= MAX_FRIENDS) {
+        return json({ error: `你的好友数量已达上限（${MAX_FRIENDS} 人）` }, 400);
+      }
+      if ((Number(targetCnt?.results?.[0]?.n) || 0) >= MAX_FRIENDS) {
+        return json({ error: `对方好友数量已达上限（${MAX_FRIENDS} 人）` }, 400);
+      }
       await env.DB.prepare(
-        "UPDATE friendships SET status = 'accepted', updated_at = ? WHERE user_a = ? AND user_b = ?"
+        "UPDATE friendships SET status = 'accepted', updated_at = ? WHERE user_a = ? AND user_b = ? AND status = 'pending'"
       ).bind(now, ua, ub).run();
+      await Promise.all([
+        judgeSocialAchievements(env, user.userId, "friends"),
+        judgeSocialAchievements(env, target.user_id, "friends")
+      ]);
       return json({ ok: true, status: "accepted", message: `已与 ${target.display_name} 成为好友` });
     }
-    const cntRow = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM friendships WHERE (user_a = ? OR user_b = ?) AND status = 'accepted'"
-    ).bind(user.userId, user.userId).first();
-    if ((Number(cntRow?.n) || 0) >= MAX_FRIENDS) {
+    const [accCntRes, outCntRes, inCntRes] = await runBatch(env.DB, [
+      env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE (user_a = ? OR user_b = ?) AND status = 'accepted'").bind(user.userId, user.userId),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE requester_id = ? AND status = 'pending'").bind(user.userId),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE (user_a = ? OR user_b = ?) AND requester_id <> ? AND status = 'pending'").bind(target.user_id, target.user_id, target.user_id)
+    ]);
+    if ((Number(accCntRes?.results?.[0]?.n) || 0) >= MAX_FRIENDS) {
       return json({ error: `好友数量已达上限（${MAX_FRIENDS} 人）` }, 400);
     }
+    if ((Number(outCntRes?.results?.[0]?.n) || 0) >= MAX_PENDING_REQ) {
+      return json({ error: "待对方通过的好友申请过多，请稍后再试" }, 429);
+    }
+    if ((Number(inCntRes?.results?.[0]?.n) || 0) >= MAX_PENDING_REQ) {
+      return json({ error: "对方当前待处理的好友申请已满" }, 429);
+    }
     await env.DB.prepare(
-      "INSERT INTO friendships (user_a, user_b, requester_id, status, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)"
+      "INSERT OR IGNORE INTO friendships (user_a, user_b, requester_id, status, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)"
     ).bind(ua, ub, user.userId, now, now).run();
     return json({ ok: true, status: "pending", message: `已向 ${target.display_name} 发送好友申请` });
   }
@@ -244,8 +272,18 @@ export async function handleFriends(pathname, request, env) {
     if (action === "accept") {
       if (existing.status === "accepted") return json({ ok: true, status: "accepted" });
       if (existing.requester_id === user.userId) return json({ error: "不能自己通过自己的申请" }, 400);
+      const [myCnt, targetCnt] = await runBatch(env.DB, [
+        env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE (user_a = ? OR user_b = ?) AND status = 'accepted'").bind(user.userId, user.userId),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE (user_a = ? OR user_b = ?) AND status = 'accepted'").bind(target.user_id, target.user_id)
+      ]);
+      if ((Number(myCnt?.results?.[0]?.n) || 0) >= MAX_FRIENDS) {
+        return json({ error: `你的好友数量已达上限（${MAX_FRIENDS} 人）` }, 400);
+      }
+      if ((Number(targetCnt?.results?.[0]?.n) || 0) >= MAX_FRIENDS) {
+        return json({ error: `对方好友数量已达上限（${MAX_FRIENDS} 人）` }, 400);
+      }
       await env.DB.prepare(
-        "UPDATE friendships SET status = 'accepted', updated_at = ? WHERE user_a = ? AND user_b = ?"
+        "UPDATE friendships SET status = 'accepted', updated_at = ? WHERE user_a = ? AND user_b = ? AND status = 'pending'"
       ).bind(now, ua, ub).run();
       await Promise.all([
         judgeSocialAchievements(env, user.userId, "friends"),
@@ -266,22 +304,33 @@ export async function handleFriends(pathname, request, env) {
   if (pathname === "/api/friends/invite") {
     const roomId = String(body.roomId || "").trim();
     if (!/^\d{6}$/.test(roomId)) return json({ error: "房间号无效" }, 400);
-    const rel = await env.DB.prepare(
-      "SELECT status FROM friendships WHERE user_a = ? AND user_b = ?"
-    ).bind(ua, ub).first();
+    const [relRes, roomRes, activeCntRes, inRoomRes] = await runBatch(env.DB, [
+      env.DB.prepare("SELECT status FROM friendships WHERE user_a = ? AND user_b = ?").bind(ua, ub),
+      env.DB.prepare("SELECT room_id, game, is_public, host_user_id FROM rooms WHERE room_id = ?").bind(roomId),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM room_invites WHERE from_user_id = ? AND expires_at > ?").bind(user.userId, now),
+      env.DB.prepare("SELECT 1 AS ok FROM game_stats WHERE user_id = ? AND active_room = ? AND active_at > ? LIMIT 1").bind(user.userId, roomId, now - 2 * 60 * 60 * 1000)
+    ]);
+    const rel = relRes?.results?.[0];
     if (!rel || rel.status !== "accepted") {
       return json({ error: "只能邀请已互加的好友" }, 403);
     }
-    const room = await env.DB.prepare("SELECT room_id, game FROM rooms WHERE room_id = ?").bind(roomId).first();
+    const room = roomRes?.results?.[0];
     if (!room) return json({ error: "房间不存在或已解散" }, 404);
+    // 私密房只允许房主或正在该房对局的成员发出邀请，防止猜号盗邀
+    if (Number(room.is_public) === 0 && room.host_user_id !== user.userId && !(inRoomRes?.results?.length)) {
+      return json({ error: "仅房主或房内成员可邀请好友进入私密房" }, 403);
+    }
+    if ((Number(activeCntRes?.results?.[0]?.n) || 0) >= MAX_ACTIVE_INVITES) {
+      return json({ error: "发出邀请过于频繁，请稍后再试" }, 429);
+    }
     const id = genInviteId();
-    await env.DB.prepare(
-      "DELETE FROM room_invites WHERE from_user_id = ? AND to_user_id = ? AND room_id = ?"
-    ).bind(user.userId, target.user_id, roomId).run();
-    await env.DB.prepare(
-      `INSERT INTO room_invites (id, from_user_id, to_user_id, room_id, game, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).bind(id, user.userId, target.user_id, roomId, room.game || "gomoku", now, now + INVITE_TTL_MS).run();
+    await runBatch(env.DB, [
+      env.DB.prepare("DELETE FROM room_invites WHERE from_user_id = ? AND to_user_id = ? AND room_id = ?").bind(user.userId, target.user_id, roomId),
+      env.DB.prepare(
+        `INSERT INTO room_invites (id, from_user_id, to_user_id, room_id, game, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).bind(id, user.userId, target.user_id, roomId, room.game || "gomoku", now, now + INVITE_TTL_MS)
+    ]);
     return json({ ok: true, id, roomId, game: room.game || "gomoku", toName: target.display_name });
   }
 

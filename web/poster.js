@@ -1,11 +1,12 @@
 // M3.2 纯 Canvas 9:16 战绩海报生成器（零外部依赖、内置二维码编码器、支持深炭/暖纸双主题）
 // 供回放页（replay.html）与对局结算一键导出高清 720×1280 竖版战绩卡，支持下载 PNG 与复制剪贴板。
 const MiniArcadePoster = (() => {
-  // ===== 轻量 QR 码编码器（Byte 模式，自动选 Version 2–4，EC Level L，标准可扫码）=====
+  // ===== 轻量 QR 码编码器（Byte 模式，自动选 Version 2–5，EC Level L，标准可扫码，最多 106 字节）=====
   const QR_SPEC = {
     2: { size: 25, dataCw: 34, ecCw: 10, align: [18] },
     3: { size: 29, dataCw: 55, ecCw: 15, align: [22] },
-    4: { size: 33, dataCw: 80, ecCw: 20, align: [26] }
+    4: { size: 33, dataCw: 80, ecCw: 20, align: [26] },
+    5: { size: 37, dataCw: 108, ecCw: 26, align: [30] }
   };
   const GF_EXP = new Uint8Array(512);
   const GF_LOG = new Uint8Array(256);
@@ -50,7 +51,7 @@ const MiniArcadePoster = (() => {
 
   function encodeQrMatrix(text) {
     const bytes = new TextEncoder().encode(String(text || "https://miniarcade.3352271303.workers.dev"));
-    const ver = bytes.length <= 32 ? 2 : bytes.length <= 53 ? 3 : 4;
+    const ver = bytes.length <= 32 ? 2 : bytes.length <= 53 ? 3 : bytes.length <= 78 ? 4 : 5;
     const spec = QR_SPEC[ver];
     const trimmed = bytes.slice(0, spec.dataCw - 2);
     const bits = [];
@@ -313,26 +314,50 @@ const MiniArcadePoster = (() => {
     cv.height = H;
     const ctx = cv.getContext("2d");
 
-    const light = document.documentElement.dataset.theme === "light";
-    const pal = light ? {
-      bg: "#f4efe6",
-      card: "#ffffff",
-      panel: "#ede7dc",
-      text: "#1c1a17",
-      muted: "#6d6559",
-      accent: "#d15a2a",
-      accentSoft: "rgba(209,90,42,0.12)",
-      border: "rgba(28,26,23,0.1)"
-    } : {
-      bg: "#121110",
-      card: "#1c1a17",
-      panel: "#151412",
-      text: "#f3efe8",
-      muted: "#9e9689",
-      accent: "#e06d3b",
-      accentSoft: "rgba(224,109,59,0.16)",
-      border: "rgba(255,255,255,0.09)"
+    const theme = document.documentElement.dataset.theme || "dark";
+    const PALETTES = {
+      light: {
+        bg: "#ede5d4",
+        card: "#faf5e9",
+        panel: "#f0e8d7",
+        text: "#231b14",
+        muted: "#5a4b3c",
+        accent: "#a8382d",
+        accentSoft: "rgba(168,56,45,0.12)",
+        border: "rgba(88,66,40,0.16)"
+      },
+      emerald: {
+        bg: "#0d1616",
+        card: "#132121",
+        panel: "#1a2c2b",
+        text: "#ebf4f0",
+        muted: "#a5beb9",
+        accent: "#d4a04c",
+        accentSoft: "rgba(212,160,76,0.16)",
+        border: "rgba(124,198,184,0.16)"
+      },
+      crimson: {
+        bg: "#170f13",
+        card: "#23161b",
+        panel: "#2e1e24",
+        text: "#f7eee8",
+        muted: "#c4afb4",
+        accent: "#d44d52",
+        accentSoft: "rgba(212,77,82,0.18)",
+        border: "rgba(226,182,114,0.17)"
+      },
+      dark: {
+        bg: "#14110e",
+        card: "#1d1814",
+        panel: "#26201a",
+        text: "#f4ecdc",
+        muted: "#b9ad99",
+        accent: "#c9513f",
+        accentSoft: "rgba(201,81,63,0.16)",
+        border: "rgba(214,178,124,0.16)"
+      }
     };
+    const pal = PALETTES[theme] || PALETTES.dark;
 
     // 背景
     ctx.fillStyle = pal.bg;
@@ -526,10 +551,23 @@ const MiniArcadePoster = (() => {
     card.append(head, imgWrap, status, actions);
     mask.appendChild(card);
 
-    const close = () => mask.remove();
+    const prevFocus = document.activeElement;
+    let releaseTrap = null;
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+    };
+    const close = () => {
+      if (releaseTrap) { releaseTrap(); releaseTrap = null; }
+      document.removeEventListener("keydown", onKey);
+      mask.remove();
+      if (window.MiniArcadeA11y && prevFocus) MiniArcadeA11y.restoreFocus(prevFocus);
+    };
     closeBtn.addEventListener("click", close);
     mask.addEventListener("click", (e) => { if (e.target === mask) close(); });
+    document.addEventListener("keydown", onKey);
     document.body.appendChild(mask);
+    if (window.MiniArcadeA11y) releaseTrap = MiniArcadeA11y.trapFocus(mask);
+    try { closeBtn.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
   }
 
   return { renderCanvas, openModal, encodeQrMatrix };

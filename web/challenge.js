@@ -27,6 +27,19 @@
   let targets = [];        // 象棋：选中棋子的合法落点（仅提示，服务端才判定）
   let pollTimer = 0;
   let reqSeq = 0;
+  let busy = false;        // 防止连续双击重复发送落子/认输
+  let pendingCell = null;  // 触屏二次确认落子预览 { row, col }
+  let resignArmed = false;
+  let resignTimer = 0;
+
+  function disarmResign() {
+    resignArmed = false;
+    if (resignTimer) { clearTimeout(resignTimer); resignTimer = 0; }
+    if (resignBtn) {
+      resignBtn.textContent = "认输";
+      resignBtn.classList.remove("is-armed");
+    }
+  }
 
   function setHint(text) {
     if (hintEl) hintEl.textContent = text || "";
@@ -129,10 +142,12 @@
       for (let col = 0; col < size; col++) {
         const v = board[r][col];
         const b = cells[r][col];
+        const isPending = !!pendingCell && pendingCell.row === r && pendingCell.col === col && v === 0;
         b.className = "challenge-cell"
           + (v === 1 ? " is-black" : v === 2 ? " is-white" : "")
           + (c.last_move && c.last_move.row === r && c.last_move.col === col ? " is-last" : "")
-          + (win.has(`${r},${col}`) ? " is-win" : "");
+          + (win.has(`${r},${col}`) ? " is-win" : "")
+          + (isPending ? " is-pending" : "");
         b.disabled = !(canMove && v === 0);
       }
     }
@@ -245,6 +260,8 @@
       current = data.challenge;
       selected = null;
       targets = [];
+      pendingCell = null;
+      disarmResign();
       renderDetail();
       setHint("");
     } catch (e) {
@@ -254,12 +271,17 @@
 
   function select(id) {
     currentId = id;
+    pendingCell = null;
+    disarmResign();
     renderDetail();
     loadDetail(id);
     loadList();
   }
 
   async function act(path, body) {
+    if (busy) return;
+    busy = true;
+    disarmResign();
     setHint("处理中…");
     try {
       const res = await fetch(path, {
@@ -272,23 +294,44 @@
         current = data.challenge;
         selected = null;
         targets = [];
+        pendingCell = null;
         renderDetail();
       }
       setHint(res.ok ? "" : (data.error || `操作失败（HTTP ${res.status}）`));
       await loadList();
     } catch (e) {
       setHint("网络异常，请稍后再试");
+    } finally {
+      busy = false;
     }
   }
 
   function onCell(row, col) {
-    if (!current || current.status !== "active" || !current.me.is_turn) return;
+    if (busy || !current || current.status !== "active" || !current.me.is_turn) return;
+    const needConfirm = typeof IS_COARSE_POINTER !== "undefined" && IS_COARSE_POINTER
+      && (!window.MiniArcadeSettings || MiniArcadeSettings.tapConfirm());
+    if (needConfirm && !(pendingCell && pendingCell.row === row && pendingCell.col === col)) {
+      pendingCell = { row, col };
+      renderGomokuBoard(current);
+      setHint("再次点击同一格确认落子");
+      return;
+    }
+    pendingCell = null;
     act(`/api/challenges/${encodeURIComponent(current.id)}/move`, { row, col });
   }
 
   if (resignBtn) {
     resignBtn.addEventListener("click", () => {
-      if (!current || current.status !== "active") return;
+      if (busy || !current || current.status !== "active") return;
+      if (!resignArmed) {
+        resignArmed = true;
+        resignBtn.textContent = "再点一次确认认输";
+        resignBtn.classList.add("is-armed");
+        setHint("3.5 秒内再次点击「确认认输」即刻认负");
+        resignTimer = setTimeout(disarmResign, 3500);
+        return;
+      }
+      disarmResign();
       act(`/api/challenges/${encodeURIComponent(current.id)}/resign`, {});
     });
   }
@@ -307,7 +350,9 @@
         setCreateHint("先填对手的 UID");
         return;
       }
+      if (createBtn.disabled) return;
       const game = gameSelect && gameSelect.value === "chess" ? "chess" : "gomoku";
+      createBtn.disabled = true;
       setCreateHint("发送中…");
       try {
         const res = await fetch("/api/challenges", {
@@ -326,6 +371,8 @@
         if (data.challenge && data.challenge.id) select(data.challenge.id);
       } catch (e) {
         setCreateHint("网络异常，请稍后再试");
+      } finally {
+        createBtn.disabled = false;
       }
     });
   }
