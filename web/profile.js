@@ -531,6 +531,8 @@ function render() {
       : p.activeGame === "snake" ? "snake.html"
       : p.activeGame === "codenames" ? "codenames.html"
       : p.activeGame === "hockey" ? "hockey.html"
+      : p.activeGame === "reversi" ? "reversi.html"
+      : p.activeGame === "mines" ? "mines.html"
       : "multiplayer.html";
     el("liveBadge").href = watchPage + "?room=" + encodeURIComponent(p.activeRoom);
   }
@@ -571,9 +573,10 @@ function render() {
 // 分游戏战绩：有对局的项目按活跃度与积分优先呈现，未开局项目折叠收起，降低噪音
 const GAME_ENTRY_PAGE = {
   gomoku: "multiplayer.html", go: "go-online.html", uno: "uno.html",
-  ludo: "ludo.html", chess: "chess.html", drawguess: "draw.html",
-  tetris: "tetris.html", doudizhu: "doudizhu.html", snake: "snake.html",
-  codenames: "codenames.html", hockey: "hockey.html"
+  ludo: "ludo.html", chess: "chess.html", reversi: "reversi.html",
+  drawguess: "draw.html", tetris: "tetris.html", doudizhu: "doudizhu.html",
+  snake: "snake.html", codenames: "codenames.html", hockey: "hockey.html",
+  mines: "mines.html"
 };
 
 function renderPerGame(p) {
@@ -581,10 +584,10 @@ function renderPerGame(p) {
   if (!box) return;
   const games = p.byGame || {};
   const defs = [
-    ["gomoku", "五子棋"], ["go", "围棋"], ["chess", "中国象棋"],
+    ["gomoku", "五子棋"], ["go", "围棋"], ["chess", "中国象棋"], ["reversi", "黑白棋"],
     ["uno", "UNO"], ["doudizhu", "斗地主"], ["ludo", "老北京飞行棋"],
     ["drawguess", "你画我猜"], ["codenames", "行动代号"],
-    ["tetris", "俄罗斯方块"], ["snake", "贪吃蛇"], ["hockey", "桌面冰球"]
+    ["tetris", "俄罗斯方块"], ["snake", "贪吃蛇"], ["hockey", "桌面冰球"], ["mines", "庄园排雷"]
   ];
   const entries = defs.map(([key, label]) => {
     const st = games[key] || { wins: 0, losses: 0, draws: 0, rating: 1000 };
@@ -1215,7 +1218,62 @@ function recentRow(g) {
     const tag = document.createElement("span");
     tag.className = "recent-tag";
     tag.textContent = "桌面冰球";
-    row.append(badge, info, tag);
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "结算面板";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 黑白棋：8×8 翻转策略棋，支持完整逐手回放
+  if (g.game === "reversi") {
+    let rows = [];
+    try { rows = JSON.parse(g.score_json || "[]"); } catch (e) { rows = []; }
+    const s1 = rows[0]?.score;
+    const s2 = rows[1]?.score;
+    const scorePart = (typeof s1 === "number" && typeof s2 === "number") ? ` · ${s1}:${s2}` : "";
+    l1.textContent = `黑白棋 · ${isBlack ? "执黑" : "执白"} 对 ${oppName || "对手"}${scorePart}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count} 手 · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "黑白棋";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "回放";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 庄园排雷：2–8 人同图竞速，展示排名与结算面板
+  if (g.game === "mines") {
+    let rows = [];
+    try { rows = JSON.parse(g.score_json || "[]"); } catch (e) { rows = []; }
+    const mine = rows.find((r) => r && !r.isBot && r.uid === (profile && profile.uid)) || null;
+    const rank = mine ? Number(mine.rank) || 0 : 0;
+    const won = !!mine && !!mine.isWinner;
+    badge.className = "recent-result " + (won ? "win" : "lose");
+    badge.textContent = won ? "胜" : (rank ? `第${rank}` : "局");
+    const progTxt = mine ? (mine.finishMs > 0 ? ` · 用时 ${(mine.finishMs / 1000).toFixed(1)}s` : ` · 进度 ${mine.pct || 0}%`) : "";
+    l1.textContent = `庄园排雷 · ${rows.length || 2} 人竞速${progTxt}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count || 0} 雷 · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "庄园排雷";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "结算面板";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
     return row;
   }
 

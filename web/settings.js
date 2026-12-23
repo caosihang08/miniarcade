@@ -142,7 +142,9 @@ const MiniArcadeSettings = (() => {
     doudizhu: ["doudizhuLobby", "斗地主"],
     snake: ["snakeLobby", "12 人贪吃蛇"],
     codenames: ["codenamesLobby", "行动代号"],
-    hockey: ["hockeyLobby", "霓虹桌面冰球"]
+    hockey: ["hockeyLobby", "霓虹桌面冰球"],
+    reversi: ["reversiLobby", "黑白棋"],
+    mines: ["minesLobby", "庄园排雷"]
   };
   function pageTour() {
     const nav = document.querySelector(".top-nav[data-nav]");
@@ -310,6 +312,8 @@ const MiniArcadeSettings = (() => {
       { text: "贪吃蛇", onClick: () => openManual("snake") },
       { text: "行动代号", onClick: () => openManual("codenames") },
       { text: "桌面冰球", onClick: () => openManual("hockey") },
+      { text: "黑白棋", onClick: () => openManual("reversi") },
+      { text: "庄园排雷", onClick: () => openManual("mines") },
       { text: "超时", onClick: () => openManual("limits") }
     ]));
     g3.append(actionRow("指引进度", "清除已看记录，下次进入会重新引导", [

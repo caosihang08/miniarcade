@@ -477,6 +477,8 @@ const MiniArcadeGuide = (() => {
       ["snake", "贪吃蛇"],
       ["codenames", "行动代号"],
       ["hockey", "桌面冰球"],
+      ["reversi", "黑白棋"],
+      ["mines", "庄园排雷"],
       ["limits", "超时"]
     ];
     for (const [key, name] of tabs) {

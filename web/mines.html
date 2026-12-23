@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#14110e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="img/icon.svg?v=20261223b" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261223b">
+  <title>MiniArcade — 庄园排雷（联机扫雷竞速）</title>
+  <link rel="stylesheet" href="style.css?v=20261223b">
+  <script src="a11y.js?v=20261223b"></script>
+  <script src="prefs.js?v=20261223b"></script>
+  <script src="settings.js?v=20261223b"></script>
+</head>
+<body>
+  <nav class="top-nav" data-nav="mines" data-guide="mines" data-back="index.html" data-back-label="返回游戏大厅"></nav>
+
+  <div class="app mn-app">
+    <header class="home-header">
+      <div class="home-head-left">
+        <h1 class="home-title">庄园排雷</h1>
+        <p class="home-tagline">2–8 人同图逻辑扫雷竞速 · 共享安全起手区，3 枚护盾容错，比推理更比手速</p>
+      </div>
+      <div class="home-head-right room-header" id="mnRoomHead"></div>
+    </header>
+
+    <!-- 大厅区 -->
+    <section id="mnLobby" class="lobby-card manor-ornate">
+      <h2>创建或加入庄园排雷房间</h2>
+      <div class="lobby-actions">
+        <button id="mnCreatePub" type="button" class="btn">创建公开房</button>
+        <button id="mnCreatePriv" type="button" class="btn btn-ghost">创建私密房</button>
+      </div>
+      <div class="lobby-join-row">
+        <input id="mnJoinInput" class="field-input" type="text" maxlength="6" inputmode="numeric" aria-label="输入 6 位房间号" placeholder="输入 6 位房间号">
+        <button id="mnJoinBtn" type="button" class="btn btn-ghost">加入房间</button>
+      </div>
+      <p id="mnLobbyMsg" class="section-hint"></p>
+    </section>
+
+    <!-- 房间对局区 -->
+    <section id="mnRoom" class="mn-room hidden">
+      <!-- 顶部状态与难度/操作条 -->
+      <div class="mn-topbar">
+        <div class="mn-stat-pill">
+          <span>剩余标雷</span>
+          <b id="mnMinesLeft">22</b>
+        </div>
+        <div class="mn-stat-pill">
+          <span>护盾</span>
+          <b id="mnShields" class="mn-shields">♥♥♥</b>
+        </div>
+        <div class="mn-stat-pill">
+          <span>计时</span>
+          <b id="mnTimer">00:00</b>
+        </div>
+        <div class="mn-stat-pill">
+          <span>进度</span>
+          <b id="mnPct">0%</b>
+        </div>
+      </div>
+
+      <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
+
+      <!-- 控制栏 -->
+      <div class="mn-controls">
+        <select id="mnDiffSelect" class="qm-select mn-diff-select hidden" aria-label="雷盘难度">
+          <option value="quick">极速 9×9（10 雷）</option>
+          <option value="standard" selected>标准 12×12（22 雷）</option>
+          <option value="master">大师 14×14（36 雷）</option>
+        </select>
+        <button id="mnStartBtn" type="button" class="btn btn-small hidden">开始竞速</button>
+        <button id="mnRematchBtn" type="button" class="btn btn-small hidden">再来一局</button>
+        <button id="mnSeatBtn" type="button" class="btn btn-ghost btn-small">座位与电脑</button>
+        <button id="mnGiveUpBtn" type="button" class="btn btn-ghost btn-small hidden">放弃本局</button>
+        <button id="mnCopyBtn" type="button" class="btn btn-ghost btn-small">复制邀请</button>
+        <button id="mnLeaveBtn" type="button" class="btn btn-ghost btn-small">离开房间</button>
+      </div>
+
+      <!-- 实时选手进度条（观战时点击可切换视角） -->
+      <div id="mnRacers" class="mn-racers" aria-label="选手实时排雷进度"></div>
+
+      <!-- 主舞台：雷盘 + 触屏模式切换 + 战报 -->
+      <div class="mn-main">
+        <div class="mn-board-panel manor-ornate">
+          <div class="mn-mode-bar" role="group" aria-label="操作模式切换">
+            <button id="mnModeDig" type="button" class="mn-mode-btn is-active" data-mode="dig">掘开格</button>
+            <button id="mnModeFlag" type="button" class="mn-mode-btn" data-mode="flag">插旗标雷</button>
+            <span class="mn-mode-hint">桌面右键可插旗 · 点已翻数字一键展开</span>
+          </div>
+          <div id="mnStunBanner" class="mn-stun-banner hidden" role="alert">护盾震荡中… 2 秒后恢复操作</div>
+          <div id="mnGrid" class="mn-grid" role="grid" aria-label="庄园排雷网格"></div>
+        </div>
+
+        <aside class="mn-side">
+          <div id="mnResultCard" class="rv-result-card hidden">
+            <h3 id="mnResultTitle">竞速结算</h3>
+            <p id="mnResultSub" class="section-hint"></p>
+            <div id="mnResultRows" class="rv-result-rows"></div>
+          </div>
+          <div id="feed" class="feed"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 座位与电脑弹窗 -->
+    <div id="mnSeatPanel" class="edit-panel hidden" role="dialog" aria-modal="true" aria-label="座位与电脑">
+      <div class="seat-card manor-ornate">
+        <div class="replay-head">
+          <h2>座位与电脑（最多 8 人）</h2>
+          <button id="mnCloseSeatBtn" type="button" class="link-btn">关闭</button>
+        </div>
+        <p id="mnSeatHint" class="seat-hint">至少 2 名选手即可开赛；房主可为空位安排三档逻辑推导电脑同场竞速。</p>
+        <div id="mnSeatGrid" class="seat-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="boot-check.js?v=20261223b"></script>
+  <script src="guide-data.js?v=20261223b"></script>
+  <script src="guide.js?v=20261223b"></script>
+  <script src="nav.js?v=20261223b"></script>
+  <script src="sound-synth.js?v=20261223b"></script>
+  <script src="sound-files.js?v=20261223b"></script>
+  <script src="sound.js?v=20261223b"></script>
+  <script src="room-ui.js?v=20261223b"></script>
+  <script src="feed.js?v=20261223b"></script>
+  <script src="cheer.js?v=20261223b"></script>
+  <script src="mines.js?v=20261223b"></script>
+</body>
+</html>

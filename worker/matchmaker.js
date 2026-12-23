@@ -7,8 +7,8 @@ const QUEUE_TTL_MS = 90 * 1000;        // 超过 90 秒无心跳自动移出队�
 const MATCHED_TTL_MS = 5 * 60 * 1000;  // 匹配成功后票据保留 5 分钟供轮询取走
 
 const MAX_PLAYERS = {
-  gomoku: 2, go: 2, chess: 2, tetris: 2,
-  doudizhu: 3, ludo: 4, drawguess: 6, uno: 12, snake: 12, codenames: 12, hockey: 2
+  gomoku: 2, go: 2, chess: 2, reversi: 2, tetris: 2,
+  doudizhu: 3, ludo: 4, drawguess: 6, mines: 8, uno: 12, snake: 12, codenames: 12, hockey: 2
 };
 
 function minPlayersFor(game) {

@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#14110e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="img/icon.svg?v=20261223b" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261223b">
+  <title>MiniArcade — 黑白棋（Reversi）</title>
+  <link rel="stylesheet" href="style.css?v=20261223b">
+  <script src="a11y.js?v=20261223b"></script>
+  <script src="prefs.js?v=20261223b"></script>
+  <script src="settings.js?v=20261223b"></script>
+</head>
+<body>
+  <nav class="top-nav" data-nav="reversi" data-guide="reversi" data-back="index.html" data-back-label="返回游戏大厅"></nav>
+
+  <div class="app rv-app">
+    <header class="home-header">
+      <div class="home-head-left">
+        <h1 class="home-title">黑白棋</h1>
+        <p class="home-tagline">8×8 夹击翻转策略对弈 · 占角控势、绝境翻盘，三分钟一局爽感拉满</p>
+      </div>
+      <div class="home-head-right room-header" id="rvRoomHead"></div>
+    </header>
+
+    <!-- 大厅区 -->
+    <section id="rvLobby" class="lobby-card manor-ornate">
+      <h2>创建或加入黑白棋房间</h2>
+      <div class="lobby-actions">
+        <button id="rvCreatePub" type="button" class="btn">创建公开房</button>
+        <button id="rvCreatePriv" type="button" class="btn btn-ghost">创建私密房</button>
+      </div>
+      <div class="lobby-join-row">
+        <input id="rvJoinInput" class="field-input" type="text" maxlength="6" inputmode="numeric" aria-label="输入 6 位房间号" placeholder="输入 6 位房间号">
+        <button id="rvJoinBtn" type="button" class="btn btn-ghost">加入房间</button>
+      </div>
+      <p id="rvLobbyMsg" class="section-hint"></p>
+    </section>
+
+    <!-- 房间对局区 -->
+    <section id="rvRoom" class="rv-room hidden">
+      <!-- 顶部双方子数与优势条 -->
+      <div class="rv-hud">
+        <div class="rv-side-card is-black" id="rvBlackCard">
+          <span class="rv-disc-mini is-black" aria-hidden="true"></span>
+          <div class="rv-side-info">
+            <span id="rvBlackName" class="rv-side-name">黑方 · 空座</span>
+            <small id="rvBlackTag" class="rv-side-tag">先手</small>
+          </div>
+          <b id="rvBlackCount" class="rv-side-score">2</b>
+        </div>
+
+        <div class="rv-center-hud">
+          <div id="rvTurnText" class="rv-turn-text">等待玩家入座</div>
+          <div class="rv-dom-bar" aria-label="黑白棋子数占比">
+            <div id="rvDomBlack" class="rv-dom-black" style="width:50%"></div>
+          </div>
+          <div id="rvMoveMeta" class="rv-move-meta">第 0 手 · 剩余 60 空位</div>
+        </div>
+
+        <div class="rv-side-card is-white" id="rvWhiteCard">
+          <b id="rvWhiteCount" class="rv-side-score">2</b>
+          <div class="rv-side-info is-right">
+            <span id="rvWhiteName" class="rv-side-name">白方 · 空座</span>
+            <small id="rvWhiteTag" class="rv-side-tag">后手</small>
+          </div>
+          <span class="rv-disc-mini is-white" aria-hidden="true"></span>
+        </div>
+      </div>
+
+      <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
+
+      <!-- 操作控制栏 -->
+      <div class="rv-controls">
+        <button id="rvStartBtn" type="button" class="btn btn-small hidden">开始对局</button>
+        <button id="rvRematchBtn" type="button" class="btn btn-small hidden">再来一局</button>
+        <button id="rvSeatBtn" type="button" class="btn btn-ghost btn-small">座位与电脑</button>
+        <button id="rvResignBtn" type="button" class="btn btn-ghost btn-small hidden">认输</button>
+        <button id="rvCopyBtn" type="button" class="btn btn-ghost btn-small">复制邀请</button>
+        <button id="rvLeaveBtn" type="button" class="btn btn-ghost btn-small">离开房间</button>
+      </div>
+
+      <!-- 主舞台：8×8 绿绒棋盘 + 右侧战报与结算 -->
+      <div class="rv-main">
+        <div class="rv-board-wrap manor-ornate">
+          <div id="rvBoard" class="rv-board" role="grid" aria-label="黑白棋 8×8 棋盘"></div>
+        </div>
+
+        <aside class="rv-side">
+          <div id="rvResultCard" class="rv-result-card hidden">
+            <h3 id="rvResultTitle">对局结束</h3>
+            <p id="rvResultSub" class="section-hint"></p>
+            <div id="rvResultRows" class="rv-result-rows"></div>
+          </div>
+          <div id="feed" class="feed"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 座位与电脑配置弹窗 -->
+    <div id="rvSeatPanel" class="edit-panel hidden" role="dialog" aria-modal="true" aria-label="座位与电脑">
+      <div class="seat-card manor-ornate">
+        <div class="replay-head">
+          <h2>座位与电脑</h2>
+          <button id="rvCloseSeatBtn" type="button" class="link-btn">关闭</button>
+        </div>
+        <p id="rvSeatHint" class="seat-hint">1 号位执黑先手、2 号位执白后手；空位可安排三档难度电脑陪练。</p>
+        <div id="rvSeatGrid" class="seat-grid two"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="boot-check.js?v=20261223b"></script>
+  <script src="board-touch.js?v=20261223b"></script>
+  <script src="guide-data.js?v=20261223b"></script>
+  <script src="guide.js?v=20261223b"></script>
+  <script src="nav.js?v=20261223b"></script>
+  <script src="sound-synth.js?v=20261223b"></script>
+  <script src="sound-files.js?v=20261223b"></script>
+  <script src="sound.js?v=20261223b"></script>
+  <script src="room-ui.js?v=20261223b"></script>
+  <script src="feed.js?v=20261223b"></script>
+  <script src="cheer.js?v=20261223b"></script>
+  <script src="reversi.js?v=20261223b"></script>
+</body>
+</html>

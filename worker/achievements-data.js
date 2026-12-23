@@ -272,7 +272,17 @@ const LIST = [
   def("wins_50", "五十胜冠", "全站累计赢下 50 场联机胜利", "全站累计获胜 50 局", "persist", "rare", "star", "", { kind: "total_wins", target: 50 }),
   def("wins_100", "百胜将军", "全站累计赢下 100 场联机胜利", "全站累计获胜 100 局", "persist", "epic", "crown", "", { kind: "total_wins", target: 100 }),
   def("wins_250", "二百五十胜", "全站累计赢下 250 场联机胜利，威震八方", "全站累计获胜 250 局", "persist", "epic", "crown", "", { kind: "total_wins", target: 250 }),
-  def("wins_500", "五百胜神话", "全站累计赢下 500 场联机胜利，无双传奇", "全站累计获胜 500 局", "persist", "legendary", "crown", "", { kind: "total_wins", target: 500 })
+  def("wins_500", "五百胜神话", "全站累计赢下 500 场联机胜利，无双传奇", "全站累计获胜 500 局", "persist", "legendary", "crown", "", { kind: "total_wins", target: 500 }),
+
+  // ======================== 8. 黑白棋与庄园排雷新篇（8 项） ========================
+  def("reversi_win_1", "黑白初翻", "在黑白棋联机对弈中首次逆转取胜", "黑白棋：赢下 1 局", "first", "common", "go", "reversi"),
+  def("reversi_flip_8", "横扫千军", "在黑白棋中单手一次翻转至少 8 枚对手棋子", "黑白棋：单手翻子 ≥ 8 枚", "limit", "rare", "sword", "reversi"),
+  def("reversi_corner_4", "四角镇盘", "在黑白棋终局时独占棋盘全部 4 个角位并获胜", "黑白棋：独占四角获胜", "mastery", "epic", "crown", "reversi"),
+  def("reversi_shutout", "乾坤清场", "在黑白棋中净胜对手 ≥ 30 子或清盘获胜", "黑白棋：净胜 ≥ 30 子或清盘", "mastery", "legendary", "seal", "reversi"),
+  def("mines_win_1", "排雷新锐", "在庄园排雷竞速中首次拔得头筹", "庄园排雷：获得 1 次第一名", "first", "common", "eye", "mines"),
+  def("mines_flawless", "无伤拆弹", "在庄园排雷中 3 枚护盾完好无损地率先清空安全区", "庄园排雷：满护盾完赛夺冠", "limit", "rare", "star", "mines"),
+  def("mines_speed_60", "电光雷手", "在 60 秒内完成庄园排雷安全区全清并夺冠", "庄园排雷：≤ 60 秒完赛夺冠", "limit", "epic", "hourglass", "mines"),
+  def("mines_master_win", "深渊排雷师", "在 14×14 大师难度庄园排雷中完赛夺冠", "庄园排雷：大师难度完赛夺冠", "mastery", "legendary", "crown", "mines")
 ];
 
 export const ACHIEVEMENTS = LIST;

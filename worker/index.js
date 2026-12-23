@@ -11,6 +11,8 @@ import { SnakeRoom } from "./snake-room.js";
 import { Matchmaker, allocateRoomRow } from "./matchmaker.js";
 import { CodenamesRoom } from "./codenames-room.js";
 import { HockeyRoom } from "./hockey-room.js";
+import { ReversiRoom } from "./reversi-room.js";
+import { MinesRoom } from "./mines-room.js";
 import { boardInfo } from "./ludo-rules.js";
 import { handleAuth } from "./auth-routes.js";
 import { handleSocial } from "./social-routes.js";
@@ -34,13 +36,14 @@ import { roomStubFor } from "./room-db.js";
 import { judgeSocialAchievements } from "./achievements.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
-export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom, TetrisRoom, DoudizhuRoom, SnakeRoom, Matchmaker, CodenamesRoom, HockeyRoom };
+export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom, TetrisRoom, DoudizhuRoom, SnakeRoom, Matchmaker, CodenamesRoom, HockeyRoom, ReversiRoom, MinesRoom };
 
 // 游戏名归一化：只允许这几种，避免把任意字符串写进 D1 或当成 DO 名称
 function normalizeGame(param) {
   const g = String(param || "").toLowerCase();
   return g === "uno" || g === "ludo" || g === "go" || g === "chess" || g === "drawguess"
-    || g === "tetris" || g === "doudizhu" || g === "snake" || g === "codenames" || g === "hockey" ? g : "gomoku";
+    || g === "tetris" || g === "doudizhu" || g === "snake" || g === "codenames" || g === "hockey"
+    || g === "reversi" || g === "mines" ? g : "gomoku";
 }
 
 // 北京时间（UTC+8）当日零点毫秒时间戳

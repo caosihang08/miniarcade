@@ -43,6 +43,8 @@ export default async function run() {
     "snake.html": { guide: true, script: "snake.js" },
     "codenames.html": { guide: true, script: "codenames.js" },
     "hockey.html": { guide: true, script: "hockey.js" },
+    "reversi.html": { guide: true, script: "reversi.js" },
+    "mines.html": { guide: true, script: "mines.js" },
     "daily.html": { guide: true, script: "daily.js" },
     "challenge.html": { guide: true, script: "challenge.js" },
     "profile.html": { guide: true, script: "profile.js" },
@@ -750,9 +752,9 @@ export default async function run() {
   }
 
   // 房间解散：各联机页都回主页；服务端解散前清"在局"标记
-  const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js", "web/chess.js", "web/draw.js", "web/tetris.js", "web/doudizhu.js", "web/snake.js", "web/codenames.js", "web/hockey.js"]
+  const closedPages = ["web/multiplayer.js", "web/uno.js", "web/ludo.js", "web/chess.js", "web/draw.js", "web/tetris.js", "web/doudizhu.js", "web/snake.js", "web/codenames.js", "web/hockey.js", "web/reversi.js", "web/mines.js"]
     .filter((f) => !read(f).includes('location.replace("/?closed=1")'));
-  check("房间解散后十页都回主页", closedPages.length === 0, closedPages.join(","));
+  check("房间解散后十二页都回主页", closedPages.length === 0, closedPages.join(","));
   check("解散前清掉排行榜观战标记",
     read("worker/room-core.js").includes("clearLive")
     && read("worker/room-core.js").includes("DELETE FROM rooms WHERE room_id"));
@@ -818,11 +820,11 @@ export default async function run() {
     read("web/home.js").includes('"/api/room/check?room="')
     && read("web/home.js").includes("setInterval(() => { if (!document.hidden) loadLeaderboard(); }"));
 
-  // 排行榜页签的无障碍语义：只有样式没有 aria 时，读屏软件会把四个按钮当普通按钮
+  // 排行榜页签的无障碍语义：只有样式没有 aria 时，读屏软件会把按钮当普通按钮
   const lbHtml = read("web/index.html");
   check("排行榜页签有 aria-selected / aria-controls，面板是 tabpanel",
-    (lbHtml.match(/role="tab"/g) || []).length === 11
-    && (lbHtml.match(/aria-selected="/g) || []).length === 11
+    (lbHtml.match(/role="tab"/g) || []).length === 13
+    && (lbHtml.match(/aria-selected="/g) || []).length === 13
     && lbHtml.includes('aria-controls="leaderboard"')
     && lbHtml.includes('role="tabpanel"')
     && read("web/home.js").includes('setAttribute("aria-selected"'));
@@ -922,10 +924,10 @@ export default async function run() {
 
   // 1) 说明书必须覆盖全部游戏，且页签里都点得到
   const manual = manualKeys();
-  const needManual = ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake", "codenames", "hockey"];
+  const needManual = ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake", "codenames", "hockey", "reversi", "mines"];
   const lackManual = needManual.filter((k) => !manual.has(k));
-  check("说明书覆盖基础与全部十一款游戏", lackManual.length === 0, lackManual.join(","));
-  check("说明书页签包含全部十一款游戏（否则该章节点不到）",
+  check("说明书覆盖基础与全部十三款游戏", lackManual.length === 0, lackManual.join(","));
+  check("说明书页签包含全部十三款游戏（否则该章节点不到）",
     guideSrc.includes('["ludo", "飞行棋"]') && guideSrc.includes('["uno", "UNO"]')
     && guideSrc.includes('["go", "围棋"]') && guideSrc.includes('["chess", "中国象棋"]')
     && guideSrc.includes('["drawguess", "你画我猜"]')
@@ -933,7 +935,9 @@ export default async function run() {
     && guideSrc.includes('["doudizhu", "斗地主"]')
     && guideSrc.includes('["snake", "贪吃蛇"]')
     && guideSrc.includes('["codenames", "行动代号"]')
-    && guideSrc.includes('["hockey", "桌面冰球"]'));
+    && guideSrc.includes('["hockey", "桌面冰球"]')
+    && guideSrc.includes('["reversi", "黑白棋"]')
+    && guideSrc.includes('["mines", "庄园排雷"]'));
 
   // 2) 每章都要有「完整流程」与「获胜条件 / 常见误区」这类新手要素
   const flowCount = (guideAll.match(/title: "完整流程"/g) || []).length;
@@ -953,7 +957,8 @@ export default async function run() {
     "uno.js": "uno.html", "ludo.js": "ludo.html",
     "chess.js": "chess.html", "chess-solo.js": "chess-solo.html",
     "draw.js": "draw.html", "tetris.js": "tetris.html", "doudizhu.js": "doudizhu.html",
-    "snake.js": "snake.html", "codenames.js": "codenames.html", "hockey.js": "hockey.html"
+    "snake.js": "snake.html", "codenames.js": "codenames.html", "hockey.js": "hockey.html",
+    "reversi.js": "reversi.html", "mines.js": "mines.html"
   };
   const tourCallers = {};
   for (const [js, html] of Object.entries(scriptToHtml)) {
@@ -971,8 +976,8 @@ export default async function run() {
   const settingKeys = [...pageToursBody.matchAll(/\["([a-zA-Z]+)",/g)].map((m) => m[1]);
   const badSettingKeys = settingKeys.filter((k) => !tourKeys.includes(k));
   check("设置里的引导入口都指向真实路线", badSettingKeys.length === 0, badSettingKeys.join(","));
-  check("设置里提供全部十一款游戏与超时的说明书入口",
-    ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake", "codenames", "hockey", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
+  check("设置里提供全部十三款游戏与超时的说明书入口",
+    ["site", "gomoku", "go", "uno", "ludo", "chess", "drawguess", "tetris", "doudizhu", "snake", "codenames", "hockey", "reversi", "mines", "limits"].every((k) => settingsSrc.includes(`openManual("${k}")`)));
 
   // 5) 每条引导的每一步选择器，必须能在调用它的页面里找到（否则高亮不到 / 步骤被静默丢掉）
   const selectorExists = (html, sel) => {
@@ -1040,15 +1045,17 @@ export default async function run() {
   check("MiniArcadeSound 所有页面调用方法均存在", badSoundCalls.length === 0, badSoundCalls.join(","));
   check("MiniArcadeHaptics 所有页面调用方法均存在", badHapticCalls.length === 0, badHapticCalls.join(","));
 
-  // C) 4 组镜像规则引擎（snake / tetris / doudizhu / hockey）全部逐字节一致
+  // C) 6 组镜像规则引擎（snake / tetris / doudizhu / hockey / reversi / mines）全部逐字节一致
   const mirrorPairs = [
     ["worker/snake-rules.js", "web/snake-core.js"],
     ["worker/tetris-rules.js", "web/tetris-core.js"],
     ["worker/doudizhu-rules.js", "web/doudizhu-core.js"],
-    ["worker/hockey-rules.js", "web/hockey-core.js"]
+    ["worker/hockey-rules.js", "web/hockey-core.js"],
+    ["worker/reversi-rules.js", "web/reversi-core.js"],
+    ["worker/mines-rules.js", "web/mines-core.js"]
   ];
   const badMirrors = mirrorPairs.filter(([a, b]) => md5(a) !== md5(b)).map(([a, b]) => `${a} != ${b}`);
-  check("四组前后端镜像规则内核逐字节一致", badMirrors.length === 0, badMirrors.join("；"));
+  check("六组前后端镜像规则内核逐字节一致", badMirrors.length === 0, badMirrors.join("；"));
 
   // D) Service Worker OFFLINE_SHELL 覆盖首页与三款单机页的全部带 ?v= 脚本与样式
   const swSrc = read("web/sw.js");

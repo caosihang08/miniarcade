@@ -1387,7 +1387,7 @@ const inviteRoom = params.get("room");
 
 (async () => {
   try {
-    T = await import("/tetris-core.js?v=20261222a");
+    T = await import("/tetris-core.js?v=20261223b");
   } catch (e) {
     lobbyMsg.textContent = "规则引擎加载失败，请强制刷新重试";
     return;

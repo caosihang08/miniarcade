@@ -72,6 +72,14 @@
       {
         "name": "HOCKEY_ROOM",
         "class_name": "HockeyRoom"
+      },
+      {
+        "name": "REVERSI_ROOM",
+        "class_name": "ReversiRoom"
+      },
+      {
+        "name": "MINES_ROOM",
+        "class_name": "MinesRoom"
       }
     ]
   },
@@ -128,6 +136,10 @@
     {
       "tag": "v11",
       "new_sqlite_classes": ["CodenamesRoom", "HockeyRoom"]
+    },
+    {
+      "tag": "v12",
+      "new_sqlite_classes": ["ReversiRoom", "MinesRoom"]
     }
   ]
 }

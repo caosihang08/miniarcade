@@ -40,6 +40,10 @@
     snake_gold: '<circle cx="12" cy="12" r="6"/><path d="M12 6l1.5 3 3 .5-2.2 2.2.5 3-2.8-1.5-2.8 1.5.5-3L7.5 9.5l3-.5z"/>',
     snake_dead: '<path d="M6 6l12 12M18 6L6 18"/>',
     snake_win: '<path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M12 13v4M8.5 20h7"/>',
+    reversi_flip: '<circle cx="9" cy="12" r="5" fill="currentColor"/><circle cx="16" cy="12" r="5"/>',
+    reversi_pass: '<circle cx="12" cy="12" r="8"/><path d="M8 12h8"/>',
+    mines_clear: '<path d="M5 13l4 4L19 7"/><circle cx="12" cy="12" r="9" opacity=".35"/>',
+    mines_boom: '<circle cx="12" cy="12" r="4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.5"/>'
   };
 
@@ -80,6 +84,10 @@
     snake_gold: { tone: "gold", label: "金食" },
     snake_dead: { tone: "red", label: "出局" },
     snake_win: { tone: "gold", label: "吃鸡" },
+    reversi_flip: { tone: "green", label: "翻子" },
+    reversi_pass: { tone: "gray", label: "跳过" },
+    mines_clear: { tone: "gold", label: "清雷" },
+    mines_boom: { tone: "red", label: "触雷" },
     info: { tone: "gray", label: "" }
   };
 

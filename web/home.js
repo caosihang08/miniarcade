@@ -40,7 +40,8 @@ async function initAccount() {
       // 联机版引导登录/试玩；单机版无需账号（胜场仍存本地）
       const ONLINE_PAGES = new Set([
         "multiplayer.html", "uno.html", "ludo.html", "go-online.html",
-        "chess.html", "draw.html", "tetris.html", "doudizhu.html", "snake.html", "codenames.html", "hockey.html"
+        "chess.html", "reversi.html", "draw.html", "tetris.html", "doudizhu.html",
+        "snake.html", "codenames.html", "hockey.html", "mines.html"
       ]);
       document.addEventListener("click", (e) => {
         const link = e.target.closest(".game-card-link");
@@ -80,6 +81,8 @@ function lbWatchPage(game) {
     : game === "snake" ? "snake.html"
     : game === "codenames" ? "codenames.html"
     : game === "hockey" ? "hockey.html"
+    : game === "reversi" ? "reversi.html"
+    : game === "mines" ? "mines.html"
     : "multiplayer.html";
 }
 
@@ -342,6 +345,8 @@ function roomRow(r) {
     : r.game === "snake" ? "snake.html"
     : r.game === "codenames" ? "codenames.html"
     : r.game === "hockey" ? "hockey.html"
+    : r.game === "reversi" ? "reversi.html"
+    : r.game === "mines" ? "mines.html"
     : "multiplayer.html";
   const row = document.createElement("a");
   row.className = "room-row";
@@ -358,6 +363,8 @@ function roomRow(r) {
     : r.game === "snake" ? "snake"
     : r.game === "codenames" ? "codenames"
     : r.game === "hockey" ? "hockey"
+    : r.game === "reversi" ? "reversi"
+    : r.game === "mines" ? "mines"
     : "gomoku");
   game.textContent = r.game === "uno" ? "UNO"
     : r.game === "ludo" ? "飞行棋"
@@ -369,6 +376,8 @@ function roomRow(r) {
     : r.game === "snake" ? "贪吃蛇"
     : r.game === "codenames" ? "行动代号"
     : r.game === "hockey" ? "桌面冰球"
+    : r.game === "reversi" ? "黑白棋"
+    : r.game === "mines" ? "庄园排雷"
     : "五子棋";
 
   const main = document.createElement("div");
@@ -763,7 +772,9 @@ const MANOR_FORTUNES = [
   { seal: "灵犀签", title: "一笔传神", luck: "宜：抓大放小 · 忌：纠结细节", text: "灵感如泉涌，寥寥几笔便能让全场秒懂，正是派对高光时刻。", game: "你画我猜", href: "draw.html" },
   { seal: "孤狼签", title: "金果长蛇", luck: "宜：借势截杀 · 忌：贪吃贴壁", text: "十二人混战正酣，灵巧绕尾抢食金果，笑到最后方显猎手本色。", game: "12 人贪吃蛇", href: "snake.html" },
   { seal: "妙手签", title: "反转制胜", luck: "宜：留存变色 · 忌：忘喊 UNO", text: "牌局瞬息万变，留一张万能牌掌控节奏，终盘一举清光手牌。", game: "UNO", href: "uno.html" },
-  { seal: "连珠签", title: "天元活四", luck: "宜：占尽中腹 · 忌：只守不攻", text: "落子干脆利落，先占天元要津，四三杀机便在谈笑间悄然成型。", game: "五子棋", href: "multiplayer.html" }
+  { seal: "连珠签", title: "天元活四", luck: "宜：占尽中腹 · 忌：只守不攻", text: "落子干脆利落，先占天元要津，四三杀机便在谈笑间悄然成型。", game: "五子棋", href: "multiplayer.html" },
+  { seal: "逆转签", title: "四角乾坤", luck: "宜：让子夺角 · 忌：贪多露边", text: "黑白棋终盘藏奇变，前期少翻保行动力，一手落角翻盘定胜局。", game: "黑白棋", href: "reversi.html" },
+  { seal: "神算签", title: "抽丝排雷", luck: "宜：先标必雷 · 忌：心浮盲点", text: "逻辑链条清晰如镜，借一键展开行云流水，率先清空整片庄园雷区。", game: "庄园排雷", href: "mines.html" }
 ];
 
 (() => {

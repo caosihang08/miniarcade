@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#121110">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261222a" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261222a">
+  <link rel="icon" href="img/icon.svg?v=20261223b" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261223b">
   <title>MiniArcade — 实时棋牌与经典街机大厅</title>
-  <link rel="stylesheet" href="style.css?v=20261222a">
-  <script src="a11y.js?v=20261222a"></script>
-  <script src="prefs.js?v=20261222a"></script>
-  <script src="settings.js?v=20261222a"></script>
+  <link rel="stylesheet" href="style.css?v=20261223b">
+  <script src="a11y.js?v=20261223b"></script>
+  <script src="prefs.js?v=20261223b"></script>
+  <script src="settings.js?v=20261223b"></script>
 </head>
 <body class="home">
   <nav class="top-nav" data-nav="home" data-guide="site"></nav>
@@ -45,10 +45,14 @@
             <option value="gomoku">五子棋</option>
             <option value="chess">中国象棋</option>
             <option value="go">围棋</option>
+            <option value="reversi">黑白棋</option>
+            <option value="mines">庄园排雷</option>
             <option value="uno">UNO</option>
             <option value="doudizhu">斗地主</option>
             <option value="ludo">老北京飞行棋</option>
             <option value="drawguess">你画我猜</option>
+            <option value="codenames">行动代号</option>
+            <option value="hockey">霓虹桌面冰球</option>
           </select>
           <button type="button" id="qmStartBtn" class="btn btn-small qm-btn">快速开打</button>
         </div>
@@ -102,10 +106,10 @@
       <div class="games-head">
         <h2 class="section-title">全部游戏</h2>
         <div class="cat-tabs" id="catTabs" role="group" aria-label="游戏分类">
-          <button type="button" class="cat-tab active" data-cat="all">全部 <span>11</span></button>
-          <button type="button" class="cat-tab" data-cat="board">棋类 <span>3</span></button>
+          <button type="button" class="cat-tab active" data-cat="all">全部 <span>13</span></button>
+          <button type="button" class="cat-tab" data-cat="board">棋类 <span>4</span></button>
           <button type="button" class="cat-tab" data-cat="party">牌类与派对 <span>5</span></button>
-          <button type="button" class="cat-tab" data-cat="arcade">街机竞技 <span>3</span></button>
+          <button type="button" class="cat-tab" data-cat="arcade">街机竞技 <span>4</span></button>
         </div>
       </div>
 
@@ -227,6 +231,40 @@
             <div class="game-card-actions">
               <a href="chess.html" class="card-btn card-btn-primary game-card-link">联机对弈</a>
               <a href="chess-solo.html" class="card-btn card-btn-sub">单机练习</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 3.5 黑白棋 / 奥赛罗 -->
+        <article class="game-card" data-cat="board">
+          <a href="reversi.html" class="game-card-link game-cover-link" aria-label="进入黑白棋">
+            <div class="game-cover card-icon-reversi">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#173a2f"/>
+                <g stroke="#d4a355" stroke-width="1" opacity="0.28">
+                  <path d="M88 12v144M124 12v144M160 12v144M196 12v144M232 12v144"/>
+                  <path d="M52 48h216M52 84h216M52 120h216"/>
+                </g>
+                <rect x="52" y="12" width="216" height="144" rx="6" fill="none" stroke="#d4a355" stroke-width="1.6" opacity="0.55"/>
+                <circle cx="106" cy="66" r="13" fill="#18181b" stroke="#3c3a36" stroke-width="1.5"/>
+                <circle cx="142" cy="66" r="13" fill="#f4efe4" stroke="#b9ad99" stroke-width="1.2"/>
+                <circle cx="178" cy="66" r="13" fill="#18181b" stroke="#3c3a36" stroke-width="1.5"/>
+                <circle cx="142" cy="102" r="13" fill="#18181b" stroke="#3c3a36" stroke-width="1.5"/>
+                <circle cx="178" cy="102" r="13" fill="#f4efe4" stroke="#b9ad99" stroke-width="1.2"/>
+                <circle cx="214" cy="102" r="13" fill="#18181b" stroke="#d4a355" stroke-width="2.2"/>
+                <circle cx="106" cy="102" r="5" fill="#d4a355" opacity="0.72"/>
+                <circle cx="214" cy="66" r="5" fill="#d4a355" opacity="0.72"/>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>黑白棋</h3>
+              <span class="game-meta">2 人 · 三档 AI · 全盘回放</span>
+            </div>
+            <p>8×8 夹击翻转策略轻棋，占角控势、终盘瞬间大翻盘。</p>
+            <div class="game-card-actions">
+              <a href="reversi.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
             </div>
           </div>
         </article>
@@ -517,6 +555,65 @@
             </div>
           </div>
         </article>
+
+        <!-- 13. 庄园排雷（联机扫雷竞速） -->
+        <article class="game-card" data-cat="arcade">
+          <a href="mines.html" class="game-card-link game-cover-link" aria-label="进入庄园排雷">
+            <div class="game-cover card-icon-mines">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#1d1814"/>
+                <g transform="translate(56 18)">
+                  <rect x="0" y="0" width="208" height="132" rx="10" fill="#27211b" stroke="#d4a355" stroke-width="1.4" opacity="0.75"/>
+                  <g fill="#352d24" stroke="#4c4134" stroke-width="1">
+                    <rect x="10" y="10" width="28" height="26" rx="4"/>
+                    <rect x="42" y="10" width="28" height="26" rx="4"/>
+                    <rect x="74" y="10" width="28" height="26" rx="4"/>
+                    <rect x="106" y="10" width="28" height="26" rx="4"/>
+                    <rect x="138" y="10" width="28" height="26" rx="4"/>
+                    <rect x="170" y="10" width="28" height="26" rx="4"/>
+                    <rect x="10" y="40" width="28" height="26" rx="4"/>
+                    <rect x="170" y="40" width="28" height="26" rx="4"/>
+                    <rect x="10" y="70" width="28" height="26" rx="4"/>
+                    <rect x="170" y="70" width="28" height="26" rx="4"/>
+                    <rect x="10" y="100" width="28" height="26" rx="4"/>
+                    <rect x="42" y="100" width="28" height="26" rx="4"/>
+                    <rect x="138" y="100" width="28" height="26" rx="4"/>
+                    <rect x="170" y="100" width="28" height="26" rx="4"/>
+                  </g>
+                  <g fill="#191511" stroke="#362e26" stroke-width="1">
+                    <rect x="42" y="40" width="28" height="26" rx="4"/>
+                    <rect x="74" y="40" width="28" height="26" rx="4"/>
+                    <rect x="106" y="40" width="28" height="26" rx="4"/>
+                    <rect x="138" y="40" width="28" height="26" rx="4"/>
+                    <rect x="42" y="70" width="28" height="26" rx="4"/>
+                    <rect x="74" y="70" width="28" height="26" rx="4"/>
+                    <rect x="106" y="70" width="28" height="26" rx="4"/>
+                    <rect x="138" y="70" width="28" height="26" rx="4"/>
+                    <rect x="74" y="100" width="28" height="26" rx="4"/>
+                    <rect x="106" y="100" width="28" height="26" rx="4"/>
+                  </g>
+                  <text x="56" y="59" text-anchor="middle" font-size="15" font-weight="800" fill="#58a6ff">1</text>
+                  <text x="88" y="59" text-anchor="middle" font-size="15" font-weight="800" fill="#49ba8b">2</text>
+                  <text x="152" y="59" text-anchor="middle" font-size="15" font-weight="800" fill="#e25549">3</text>
+                  <text x="56" y="89" text-anchor="middle" font-size="15" font-weight="800" fill="#58a6ff">1</text>
+                  <text x="152" y="89" text-anchor="middle" font-size="15" font-weight="800" fill="#49ba8b">2</text>
+                  <text x="88" y="29" text-anchor="middle" font-size="15" font-weight="800" fill="#e25549">⚑</text>
+                  <text x="152" y="29" text-anchor="middle" font-size="15" font-weight="800" fill="#e25549">⚑</text>
+                </g>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>庄园排雷</h3>
+              <span class="game-meta">2–8 人 · 同图竞速 · 逻辑 AI</span>
+            </div>
+            <p>同种子安全起手扫雷竞速，3 盾容错、一键展开，比推理更比手速。</p>
+            <div class="game-card-actions">
+              <a href="mines.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
 
@@ -606,6 +703,8 @@
         <button class="lb-tab" id="lbTab-snake" data-game="snake" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">贪吃蛇</button>
         <button class="lb-tab" id="lbTab-codenames" data-game="codenames" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">行动代号</button>
         <button class="lb-tab" id="lbTab-hockey" data-game="hockey" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">桌面冰球</button>
+        <button class="lb-tab" id="lbTab-reversi" data-game="reversi" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">黑白棋</button>
+        <button class="lb-tab" id="lbTab-mines" data-game="mines" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">庄园排雷</button>
       </div>
       <div id="leaderboard" class="leaderboard" role="tabpanel" aria-labelledby="lbTab-gomoku" tabindex="0">
         <p class="lb-loading">加载中…</p>
@@ -642,13 +741,13 @@
     </a>
   </nav>
 
-  <script src="guide-data.js?v=20261222a"></script>
-  <script src="guide.js?v=20261222a"></script>
-  <script src="nav.js?v=20261222a"></script>
-  <script src="sound-synth.js?v=20261222a"></script>
-  <script src="sound-files.js?v=20261222a"></script>
-  <script src="sound.js?v=20261222a"></script>
-  <script src="seasons.js?v=20261222a"></script>
-  <script src="home.js?v=20261222a"></script>
+  <script src="guide-data.js?v=20261223b"></script>
+  <script src="guide.js?v=20261223b"></script>
+  <script src="nav.js?v=20261223b"></script>
+  <script src="sound-synth.js?v=20261223b"></script>
+  <script src="sound-files.js?v=20261223b"></script>
+  <script src="sound.js?v=20261223b"></script>
+  <script src="seasons.js?v=20261223b"></script>
+  <script src="home.js?v=20261223b"></script>
 </body>
 </html>

@@ -244,6 +244,37 @@ const MiniArcadePoster = (() => {
       return;
     }
 
+    if (snap && snap.reversiBoard) {
+      const size = 8;
+      const side = Math.min(w, h) - 48;
+      const ox = x + (w - side) / 2;
+      const oy = y + (h - side) / 2;
+      roundRect(ctx, ox - 10, oy - 10, side + 20, side + 20, 14);
+      ctx.fillStyle = "#173a2f";
+      ctx.fill();
+      const cell = side / size;
+      ctx.strokeStyle = "rgba(212,163,85,0.35)";
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i <= size; i++) {
+        ctx.beginPath(); ctx.moveTo(ox, oy + i * cell); ctx.lineTo(ox + side, oy + i * cell); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ox + i * cell, oy); ctx.lineTo(ox + i * cell, oy + side); ctx.stroke();
+      }
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          const v = snap.reversiBoard[r][c];
+          if (!v) continue;
+          ctx.beginPath();
+          ctx.arc(ox + (c + 0.5) * cell, oy + (r + 0.5) * cell, cell * 0.39, 0, Math.PI * 2);
+          ctx.fillStyle = v === 1 ? "#161618" : "#f5f1e8";
+          ctx.fill();
+          ctx.strokeStyle = v === 1 ? "#3a3630" : "#b9ad99";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+      }
+      return;
+    }
+
     if (snap && snap.goBoard && snap.goSize) {
       const N = snap.goSize;
       const side = Math.min(w, h) - 48;

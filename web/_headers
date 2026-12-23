@@ -60,6 +60,10 @@
   Cache-Control: no-cache
 /hockey
   Cache-Control: no-cache
+/reversi
+  Cache-Control: no-cache
+/mines
+  Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
 /manifest.webmanifest
@@ -180,6 +184,14 @@
 /hockey.js
   Cache-Control: public, max-age=31536000, immutable
 /hockey-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/reversi.js
+  Cache-Control: public, max-age=31536000, immutable
+/reversi-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/mines.js
+  Cache-Control: public, max-age=31536000, immutable
+/mines-core.js
   Cache-Control: public, max-age=31536000, immutable
 
 # 例外：这几个文件还会被无版本号加载（new Worker("go-worker.js") / new Worker("chess-worker.js") /

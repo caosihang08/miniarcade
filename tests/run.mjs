@@ -132,6 +132,8 @@ async function main() {
     "suite-custom-rules.mjs",
     "suite-codenames.mjs",
     "suite-hockey.mjs",
+    "suite-reversi.mjs",
+    "suite-mines.mjs",
     "suite-security.mjs"
   ];
 
