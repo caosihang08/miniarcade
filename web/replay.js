@@ -856,6 +856,86 @@ function renderReversi() {
   el("reversiMeta").textContent = `第 ${step} / ${states.length - 1} 手 · 黑 ${cur.counts.black} : 白 ${cur.counts.white}`;
 }
 
+// ===== 海战奇谋逐炮回放 =====
+let battleshipRules = null;
+let bsReplayCells1 = [];
+let bsReplayCells2 = [];
+
+function buildBattleshipStates(replay) {
+  const B = battleshipRules;
+  const f1 = (replay.fleets && replay.fleets[1]) || [];
+  const f2 = (replay.fleets && replay.fleets[2]) || [];
+  const s1 = B.createShotGrid();
+  const s2 = B.createShotGrid();
+  const list = [{
+    shots1: B.cloneShotGrid(s1),
+    shots2: B.cloneShotGrid(s2),
+    fleets: { 1: f1, 2: f2 },
+    last: null
+  }];
+  for (const h of (replay.history || [])) {
+    const by = Number(h.by);
+    const r = Number(h.r);
+    const c = Number(h.c);
+    if (by === 1) B.applyShot(f2, s1, r, c);
+    else if (by === 2) B.applyShot(f1, s2, r, c);
+    list.push({
+      shots1: B.cloneShotGrid(s1),
+      shots2: B.cloneShotGrid(s2),
+      fleets: { 1: f1, 2: f2 },
+      last: { by, r, c, hit: !!h.hit, sunkId: h.sunkId || "" }
+    });
+  }
+  return list;
+}
+
+function battleshipAction(st) {
+  if (!st || !st.last) return "布阵完毕，开战";
+  const who = st.last.by === 1 ? "1 号舰长" : "2 号舰长";
+  const coord = String.fromCharCode(65 + st.last.c) + (st.last.r + 1);
+  return `${who} 炮击 ${coord} · ${st.last.sunkId ? "击沉敌舰！" : st.last.hit ? "命中" : "落空"}`;
+}
+
+function renderBattleshipBoard(host, cache, fleet, shots, lastHit) {
+  const B = battleshipRules;
+  if (!host || !B) return cache;
+  if (!cache || cache.length !== 64 || !host.contains(cache[0])) {
+    host.textContent = "";
+    cache = [];
+    for (let i = 0; i < 64; i++) {
+      const d = document.createElement("div");
+      d.className = "bs-cell";
+      host.appendChild(d);
+      cache.push(d);
+    }
+  }
+  const shipSet = new Set();
+  for (const s of (fleet || [])) {
+    for (const [sr, sc] of B.shipCells(s)) shipSet.add(sr * 8 + sc);
+  }
+  for (let i = 0; i < 64; i++) {
+    const r = Math.floor(i / 8), c = i % 8;
+    const v = shots[r][c];
+    const isLast = !!(lastHit && lastHit.r === r && lastHit.c === c);
+    cache[i].className = "bs-cell"
+      + (shipSet.has(i) ? " is-own-ship" : "")
+      + (v === 1 ? " is-miss" : v === 2 ? " is-hit" : v === 3 ? " is-sunk" : "")
+      + (isLast ? " is-last" : "");
+    cache[i].textContent = v === 1 ? "•" : v === 2 ? "✕" : v === 3 ? "☠" : "";
+  }
+  return cache;
+}
+
+function renderBattleship() {
+  const cur = states[step];
+  if (!cur) return;
+  const lastOn1 = cur.last && cur.last.by === 2 ? cur.last : null;
+  const lastOn2 = cur.last && cur.last.by === 1 ? cur.last : null;
+  bsReplayCells1 = renderBattleshipBoard(el("bsReplayBoard1"), bsReplayCells1, cur.fleets[1], cur.shots2, lastOn1);
+  bsReplayCells2 = renderBattleshipBoard(el("bsReplayBoard2"), bsReplayCells2, cur.fleets[2], cur.shots1, lastOn2);
+  el("battleshipMeta").textContent = `第 ${step} / ${states.length - 1} 炮 · ${battleshipAction(cur)}`;
+}
+
 // ===== 时间轴 =====
 function stopPlay() {
   if (timer) { clearInterval(timer); timer = null; }
@@ -871,20 +951,22 @@ function renderStep() {
     : gameType === "go" ? goAction(goMoves[step - 1])
     : gameType === "chess" ? chessAction(states[step])
     : gameType === "reversi" ? reversiAction(states[step])
+    : gameType === "battleship" ? battleshipAction(states[step])
     : gameType === "drawguess" ? drawAction(step)
     : gameType === "tetris" ? tetrisAction(step)
     : gameType === "doudizhu" ? doudizhuAction(step)
-    : gameType === "snake" || gameType === "codenames" || gameType === "hockey" || gameType === "mines" ? "结算面板"
+    : gameType === "snake" || gameType === "codenames" || gameType === "hockey" || gameType === "mines" || gameType === "yahtzee" || gameType === "match3" ? "结算面板"
     : (step === 0 ? "开局" : `第 ${step} 手`);
   if (gameType === "uno") renderUno();
   else if (gameType === "ludo") renderLudo();
   else if (gameType === "go") renderGo();
   else if (gameType === "chess") renderChess();
   else if (gameType === "reversi") renderReversi();
+  else if (gameType === "battleship") renderBattleship();
   else if (gameType === "drawguess") renderDraw();
   else if (gameType === "tetris") renderTetris();
   else if (gameType === "doudizhu") renderDoudizhu();
-  else if (gameType === "snake" || gameType === "codenames" || gameType === "hockey" || gameType === "mines") return;
+  else if (gameType === "snake" || gameType === "codenames" || gameType === "hockey" || gameType === "mines" || gameType === "yahtzee" || gameType === "match3") return;
   else renderGomoku();
   if (oddsCurve) oddsCurve.setStep(step);
   if (reviewPanel) reviewPanel.setStep(step);
@@ -898,7 +980,7 @@ function setStep(next) {
 function playEventSound(i) {
   if (!window.MiniArcadeSound) return;
   if (gameType === "drawguess" || gameType === "snake") return;   // 回合回放 / 结算面板不出声
-  if (gameType === "gomoku" || gameType === "reversi") { MiniArcadeSound.stone(i % 2 === 1 ? 1 : 2); return; }
+  if (gameType === "gomoku" || gameType === "reversi" || gameType === "battleship") { MiniArcadeSound.stone(i % 2 === 1 ? 1 : 2); return; }
   if (gameType === "chess") {
     // 象棋红先：奇数手是红方（1）、偶数手是黑方（2）
     MiniArcadeSound.stone(i % 2 === 1 ? 1 : 2);
@@ -951,7 +1033,7 @@ function togglePlay() {
 
 function jumpTurn(dir) {
   stopPlay();
-  if (gameType === "gomoku" || gameType === "go" || gameType === "chess" || gameType === "reversi" || gameType === "tetris") { setStep(step + dir); return; }
+  if (gameType === "gomoku" || gameType === "go" || gameType === "chess" || gameType === "reversi" || gameType === "battleship" || gameType === "tetris") { setStep(step + dir); return; }
   if (gameType === "doudizhu") { setStep(step + dir); return; }
   if (gameType === "drawguess") {
     // 你画我猜：一个回合 = 一位画者的整段笔画；跳到上一 / 下一回合的第一笔
@@ -1033,6 +1115,9 @@ async function boot() {
     : data.game === "hockey" ? "hockey"
     : data.game === "reversi" ? "reversi"
     : data.game === "mines" ? "mines"
+    : data.game === "battleship" ? "battleship"
+    : data.game === "yahtzee" ? "yahtzee"
+    : data.game === "match3" ? "match3"
     : "gomoku";
   el("replayLoading").classList.add("hidden");
 
@@ -1095,7 +1180,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.ops || !replay.bags) { showError("这局没有可回放的操作流"); return; }
     try {
-      tetrisRules = await import("/tetris-core.js?v=20261223b");
+      tetrisRules = await import("/tetris-core.js?v=20261224b");
     } catch (e) {
       showError("规则引擎加载失败，无法回放俄罗斯方块");
       return;
@@ -1134,7 +1219,7 @@ async function boot() {
       : (Array.isArray(data.moves) ? data.moves : []);
     if (!moves.length) { showError("这局没有可回放的黑白棋棋谱"); return; }
     try {
-      reversiRules = await import("/reversi-core.js?v=20261223b");
+      reversiRules = await import("/reversi-core.js?v=20261224b");
     } catch (e) {
       showError("黑白棋规则引擎加载失败，无法回放");
       return;
@@ -1142,10 +1227,28 @@ async function boot() {
     states = buildReversiStates(moves);
     el("reversiReplay").classList.remove("hidden");
     el("replaySub").textContent = `黑白棋 · ${data.black_name || "黑方"} 对 ${data.white_name || "白方"} · ${fmtTime(data.played_at)}`;
-  } else if (gameType === "codenames" || gameType === "hockey" || gameType === "mines") {
+  } else if (gameType === "battleship") {
+    const replay = data.replay || {};
+    if (!replay.fleets || !Array.isArray(replay.history)) { showError("这局没有可回放的海战记录"); return; }
+    try {
+      battleshipRules = await import("/battleship-core.js?v=20261224b");
+    } catch (e) {
+      showError("海战规则引擎加载失败，无法回放");
+      return;
+    }
+    states = buildBattleshipStates(replay);
+    el("bsReplayName1").textContent = `${data.black_name || "1 号舰长"} 的海域`;
+    el("bsReplayName2").textContent = `${data.white_name || "2 号舰长"} 的海域`;
+    el("battleshipReplay").classList.remove("hidden");
+    el("replaySub").textContent = `海战奇谋 · ${data.black_name || "1 号舰长"} 对 ${data.white_name || "2 号舰长"} · ${fmtTime(data.played_at)}`;
+  } else if (gameType === "codenames" || gameType === "hockey" || gameType === "mines" || gameType === "yahtzee" || gameType === "match3") {
     const box = el("summaryReplay");
     const sc = Array.isArray(data.scoreboard) ? data.scoreboard : [];
-    const label = gameType === "codenames" ? "行动代号" : gameType === "hockey" ? "霓虹桌面冰球" : "庄园排雷";
+    const label = gameType === "codenames" ? "行动代号"
+      : gameType === "hockey" ? "霓虹桌面冰球"
+      : gameType === "mines" ? "庄园排雷"
+      : gameType === "yahtzee" ? "庄园十三骰"
+      : "秘石连消";
     if (box) {
       box.textContent = "";
       const note = document.createElement("p");
@@ -1154,7 +1257,11 @@ async function boot() {
         ? "行动代号记录阵营胜负与结算明细（词盘不存逐手回放）。"
         : gameType === "hockey"
           ? "霓虹桌面冰球为 30Hz 实时物理对决，仅保存最终比分与积分结算。"
-          : "庄园排雷记录同图竞速完赛排名、耗时、剩余护盾与积分结算。";
+          : gameType === "mines"
+            ? "庄园排雷记录同图竞速完赛排名、耗时、剩余护盾与积分结算。"
+            : gameType === "yahtzee"
+              ? "庄园十三骰记录各玩家终局总分、上区奖励达成与排名积分结算。"
+              : "秘石连消记录同种子实时三消总分、最高连锁与排名积分结算。";
       box.appendChild(note);
       const list = document.createElement("ol");
       list.className = "snake-rank";
@@ -1164,7 +1271,11 @@ async function boot() {
         const sideText = r.team ? (r.team === "red" ? "红队" : "蓝队") : (r.rank ? `第 ${r.rank} 名` : (r.seat ? `${r.seat} 号位` : ""));
         const extra = gameType === "mines"
           ? (r.finishMs > 0 ? ` · 用时 ${(r.finishMs / 1000).toFixed(1)}s` : ` · 进度 ${r.pct || 0}%`) + ` · 护盾 ${r.shields ?? 0}`
-          : (typeof r.score === "number" ? ` · 得分 ${r.score}` : "");
+          : gameType === "yahtzee"
+            ? ` · 总分 ${r.total || 0}${r.upperBonus > 0 ? "（含上区奖）" : ""}`
+            : gameType === "match3"
+              ? ` · 得分 ${r.score || 0} · 最高 ${r.maxChain || 0}× 连锁`
+              : (typeof r.score === "number" ? ` · 得分 ${r.score}` : "");
         const deltaPart = typeof r.delta === "number" && r.delta !== 0 ? ` · 积分 ${r.delta > 0 ? "+" : ""}${r.delta}` : "";
         li.textContent = `${r.name || "玩家"}${sideText ? "（" + sideText + "）" : ""} · ${r.isWinner ? "胜" : "负"}${extra}${deltaPart}`;
         list.appendChild(li);
@@ -1178,7 +1289,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.hands || !Array.isArray(replay.plays)) { showError("这局没有可回放的发牌与出牌记录"); return; }
     try {
-      window.__ddzRules = await import("/doudizhu-core.js?v=20261223b");
+      window.__ddzRules = await import("/doudizhu-core.js?v=20261224b");
     } catch (e) {
       showError("规则引擎加载失败，无法回放斗地主");
       return;
@@ -1212,10 +1323,10 @@ async function boot() {
     el("replaySub").textContent = `五子棋 · ${data.black_name || "黑方"} 对 ${data.white_name || "白方"} · ${fmtTime(data.played_at)}`;
   }
 
-  const isSummaryOnly = gameType === "snake" || gameType === "codenames" || gameType === "hockey" || gameType === "mines";
+  const isSummaryOnly = gameType === "snake" || gameType === "codenames" || gameType === "hockey" || gameType === "mines" || gameType === "yahtzee" || gameType === "match3";
   if (!isSummaryOnly) el("replayTimeline").classList.remove("hidden");
-  // 你画我猜、黑白棋与结算面板类游戏不做胜率曲线，也不做 AI 评价
-  if (gameType !== "drawguess" && gameType !== "reversi" && !isSummaryOnly) {
+  // 你画我猜、黑白棋、海战奇谋与结算面板类游戏不做胜率曲线，也不做 AI 评价
+  if (gameType !== "drawguess" && gameType !== "reversi" && gameType !== "battleship" && !isSummaryOnly) {
     // T6：按 game_id 拉服务端胜率曲线；拉不到（老对局 / 无权限）就整块隐藏，不报错
     try {
       const res = await fetch("/api/odds?game_id=" + encodeURIComponent(gameId), { cache: "no-store" });
@@ -1238,14 +1349,14 @@ async function boot() {
   loadedGameData = data;
   bindPosterButton();
   // T3：复盘报告放在最后拉（不 await，不阻塞回放）；拉不到就整块隐藏，不报错
-  if (gameType !== "drawguess" && gameType !== "reversi" && !isSummaryOnly) loadReview();
+  if (gameType !== "drawguess" && gameType !== "reversi" && gameType !== "battleship" && !isSummaryOnly) loadReview();
 }
 
 const POSTER_GAME_NAME = {
   gomoku: "五子棋", uno: "UNO", ludo: "老北京飞行棋", go: "围棋",
-  chess: "中国象棋", reversi: "黑白棋", drawguess: "你画我猜", tetris: "俄罗斯方块",
+  chess: "中国象棋", reversi: "黑白棋", battleship: "海战奇谋", drawguess: "你画我猜", tetris: "俄罗斯方块",
   doudizhu: "斗地主", snake: "12 人贪吃蛇", codenames: "行动代号", hockey: "霓虹桌面冰球",
-  mines: "庄园排雷"
+  mines: "庄园排雷", yahtzee: "庄园十三骰", match3: "秘石连消"
 };
 
 function bindPosterButton() {
@@ -1263,6 +1374,7 @@ function bindPosterButton() {
     else if (gameType === "tetris") snap.canvas = el("tetrisBoard1");
     else if (gameType === "gomoku" && cur.board) snap.gomokuBoard = cur.board;
     else if (gameType === "reversi" && cur.board) snap.reversiBoard = cur.board;
+    else if (gameType === "battleship" && cur.shots1) snap.battleshipShots = cur.shots1;
     else if (gameType === "go" && cur.board) { snap.goBoard = cur.board; snap.goSize = goSize; }
     else if (Array.isArray(d.scoreboard) && d.scoreboard.length) snap.scoreboard = d.scoreboard;
     else snap.fallbackText = `${d.black_name || "玩家"} VS ${d.white_name || "对手"}`;

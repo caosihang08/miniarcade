@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#121110">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261223b" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261223b">
+  <link rel="icon" href="img/icon.svg?v=20261224b" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261224b">
   <title>MiniArcade — 实时棋牌与经典街机大厅</title>
-  <link rel="stylesheet" href="style.css?v=20261223b">
-  <script src="a11y.js?v=20261223b"></script>
-  <script src="prefs.js?v=20261223b"></script>
-  <script src="settings.js?v=20261223b"></script>
+  <link rel="stylesheet" href="style.css?v=20261224b">
+  <script src="a11y.js?v=20261224b"></script>
+  <script src="prefs.js?v=20261224b"></script>
+  <script src="settings.js?v=20261224b"></script>
 </head>
 <body class="home">
   <nav class="top-nav" data-nav="home" data-guide="site"></nav>
@@ -20,7 +20,7 @@
     <header class="home-header">
       <div class="home-head-left">
         <h1 class="home-title">MiniArcade</h1>
-        <p class="home-tagline">11 款实时棋牌与经典街机 · 打开即战</p>
+        <p class="home-tagline">16 款实时棋牌与经典街机 · 打开即战</p>
       </div>
       <div class="home-head-right">
         <div id="siteStats" class="site-stats"></div>
@@ -46,13 +46,14 @@
             <option value="chess">中国象棋</option>
             <option value="go">围棋</option>
             <option value="reversi">黑白棋</option>
+            <option value="battleship">海战奇谋</option>
             <option value="mines">庄园排雷</option>
+            <option value="match3">秘石连消</option>
+            <option value="yahtzee">庄园十三骰</option>
             <option value="uno">UNO</option>
             <option value="doudizhu">斗地主</option>
             <option value="ludo">老北京飞行棋</option>
             <option value="drawguess">你画我猜</option>
-            <option value="codenames">行动代号</option>
-            <option value="hockey">霓虹桌面冰球</option>
           </select>
           <button type="button" id="qmStartBtn" class="btn btn-small qm-btn">快速开打</button>
         </div>
@@ -106,10 +107,10 @@
       <div class="games-head">
         <h2 class="section-title">全部游戏</h2>
         <div class="cat-tabs" id="catTabs" role="group" aria-label="游戏分类">
-          <button type="button" class="cat-tab active" data-cat="all">全部 <span>13</span></button>
-          <button type="button" class="cat-tab" data-cat="board">棋类 <span>4</span></button>
-          <button type="button" class="cat-tab" data-cat="party">牌类与派对 <span>5</span></button>
-          <button type="button" class="cat-tab" data-cat="arcade">街机竞技 <span>4</span></button>
+          <button type="button" class="cat-tab active" data-cat="all">全部 <span>16</span></button>
+          <button type="button" class="cat-tab" data-cat="board">棋类 <span>5</span></button>
+          <button type="button" class="cat-tab" data-cat="party">牌类与派对 <span>6</span></button>
+          <button type="button" class="cat-tab" data-cat="arcade">街机竞技 <span>5</span></button>
         </div>
       </div>
 
@@ -614,6 +615,124 @@
             </div>
           </div>
         </article>
+
+        <!-- 14. 海战奇谋 -->
+        <article class="game-card" data-cat="board">
+          <a href="battleship.html" class="game-card-link game-cover-link" aria-label="进入海战奇谋">
+            <div class="game-cover card-icon-battleship">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#102030"/>
+                <g stroke="#294866" stroke-width="1" opacity="0.65">
+                  <path d="M40 0v168M80 0v168M120 0v168M160 0v168M200 0v168M240 0v168M280 0v168"/>
+                  <path d="M0 28h320M0 56h320M0 84h320M0 112h320M0 140h320"/>
+                </g>
+                <circle cx="160" cy="84" r="62" fill="none" stroke="#4f83b2" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.55"/>
+                <circle cx="160" cy="84" r="34" fill="none" stroke="#4f83b2" stroke-width="1" opacity="0.5"/>
+                <rect x="86" y="60" width="108" height="20" rx="8" fill="#6f5838" stroke="#d4a355" stroke-width="1.8"/>
+                <rect x="206" y="34" width="20" height="76" rx="8" fill="#5e492e" stroke="#d4a355" stroke-width="1.8"/>
+                <circle cx="140" cy="70" r="8" fill="#c93b37" stroke="#ffd4b8" stroke-width="2"/>
+                <circle cx="216" cy="72" r="8" fill="#c93b37" stroke="#ffd4b8" stroke-width="2"/>
+                <circle cx="100" cy="126" r="4.5" fill="#7cb0d8" opacity="0.8"/>
+                <circle cx="258" cy="126" r="4.5" fill="#7cb0d8" opacity="0.8"/>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>海战奇谋</h3>
+              <span class="game-meta">1v1 · 迷雾布阵 · 贝叶斯 AI</span>
+            </div>
+            <p>8×8 隐藏舰队阵型与声呐猎杀，命中连射、沉舰揭图，完整战局回放。</p>
+            <div class="game-card-actions">
+              <a href="battleship.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 15. 庄园十三骰 -->
+        <article class="game-card" data-cat="party">
+          <a href="yahtzee.html" class="game-card-link game-cover-link" aria-label="进入庄园十三骰">
+            <div class="game-cover card-icon-yahtzee">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#231c16"/>
+                <g transform="translate(36 44) rotate(-8)">
+                  <rect width="46" height="46" rx="9" fill="#f5ede0" stroke="#cbbba0" stroke-width="2"/>
+                  <circle cx="23" cy="23" r="4.2" fill="#a82d26"/>
+                </g>
+                <g transform="translate(96 34) rotate(4)">
+                  <rect width="48" height="48" rx="9" fill="#f5ede0" stroke="#d4a355" stroke-width="2.5"/>
+                  <circle cx="14" cy="14" r="3.6" fill="#231d17"/><circle cx="34" cy="14" r="3.6" fill="#231d17"/>
+                  <circle cx="24" cy="24" r="3.6" fill="#231d17"/>
+                  <circle cx="14" cy="34" r="3.6" fill="#231d17"/><circle cx="34" cy="34" r="3.6" fill="#231d17"/>
+                </g>
+                <g transform="translate(158 58) rotate(-5)">
+                  <rect width="48" height="48" rx="9" fill="#f5ede0" stroke="#d4a355" stroke-width="2.5"/>
+                  <circle cx="14" cy="14" r="3.6" fill="#231d17"/><circle cx="34" cy="14" r="3.6" fill="#231d17"/>
+                  <circle cx="24" cy="24" r="3.6" fill="#231d17"/>
+                  <circle cx="14" cy="34" r="3.6" fill="#231d17"/><circle cx="34" cy="34" r="3.6" fill="#231d17"/>
+                </g>
+                <g transform="translate(222 40) rotate(9)">
+                  <rect width="46" height="46" rx="9" fill="#f5ede0" stroke="#cbbba0" stroke-width="2"/>
+                  <circle cx="14" cy="13" r="3.4" fill="#231d17"/><circle cx="32" cy="13" r="3.4" fill="#231d17"/>
+                  <circle cx="14" cy="23" r="3.4" fill="#231d17"/><circle cx="32" cy="23" r="3.4" fill="#231d17"/>
+                  <circle cx="14" cy="33" r="3.4" fill="#231d17"/><circle cx="32" cy="33" r="3.4" fill="#231d17"/>
+                </g>
+                <rect x="64" y="124" width="192" height="22" rx="6" fill="#352a20" stroke="#d4a355" stroke-width="1"/>
+                <text x="160" y="139" text-anchor="middle" font-size="11.5" font-weight="700" fill="#e8c884">五连星 50 · 大顺 40 · 上区奖 +35</text>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>庄园十三骰</h3>
+              <span class="game-meta">2–6 人 · 快艇骰子 · 策略锁骰</span>
+            </div>
+            <p>五颗象牙骰三次锁掷，十三栏概率取舍冲击五连星与上区奖励。</p>
+            <div class="game-card-actions">
+              <a href="yahtzee.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 16. 秘石连消 -->
+        <article class="game-card" data-cat="arcade">
+          <a href="match3.html" class="game-card-link game-cover-link" aria-label="进入秘石连消">
+            <div class="game-cover card-icon-match3">
+              <svg class="cover-svg" viewBox="0 0 320 168" aria-hidden="true">
+                <rect width="320" height="168" fill="#18141c"/>
+                <g transform="translate(56 20)">
+                  <rect x="0" y="0" width="38" height="38" rx="8" fill="#c93b37" stroke="#f28a84" stroke-width="1.5"/>
+                  <rect x="44" y="0" width="38" height="38" rx="8" fill="#2b79c2" stroke="#7dc0f7" stroke-width="1.5"/>
+                  <rect x="88" y="0" width="38" height="38" rx="8" fill="#d68b24" stroke="#f7c774" stroke-width="1.5"/>
+                  <rect x="132" y="0" width="38" height="38" rx="8" fill="#279466" stroke="#74d9ae" stroke-width="1.5"/>
+                  <rect x="176" y="0" width="38" height="38" rx="8" fill="#854bb8" stroke="#cca2f2" stroke-width="1.5"/>
+                  <rect x="0" y="44" width="38" height="38" rx="8" fill="#279466" stroke="#74d9ae" stroke-width="1.5"/>
+                  <rect x="44" y="44" width="38" height="38" rx="8" fill="#d68b24" stroke="#fff3c4" stroke-width="2.4"/>
+                  <rect x="88" y="44" width="38" height="38" rx="8" fill="#d68b24" stroke="#fff3c4" stroke-width="2.4"/>
+                  <rect x="132" y="44" width="38" height="38" rx="8" fill="#d68b24" stroke="#fff3c4" stroke-width="2.4"/>
+                  <rect x="176" y="44" width="38" height="38" rx="8" fill="#2b79c2" stroke="#7dc0f7" stroke-width="1.5"/>
+                  <rect x="0" y="88" width="38" height="38" rx="8" fill="#854bb8" stroke="#cca2f2" stroke-width="1.5"/>
+                  <rect x="44" y="88" width="38" height="38" rx="8" fill="#c93b37" stroke="#f28a84" stroke-width="1.5"/>
+                  <rect x="88" y="88" width="38" height="38" rx="8" fill="#b8c2cc" stroke="#eef3f7" stroke-width="1.5"/>
+                  <rect x="132" y="88" width="38" height="38" rx="8" fill="#c93b37" stroke="#f28a84" stroke-width="1.5"/>
+                  <rect x="176" y="88" width="38" height="38" rx="8" fill="#46423d" stroke="#9e968c" stroke-width="1.5"/>
+                  <text x="107" y="70" text-anchor="middle" font-size="20" font-weight="900" fill="#fff">✸</text>
+                  <text x="195" y="113" text-anchor="middle" font-size="14" font-weight="800" fill="#e8dcc8">封</text>
+                </g>
+              </svg>
+            </div>
+          </a>
+          <div class="game-card-body">
+            <div class="game-card-top">
+              <h3>秘石连消</h3>
+              <span class="game-meta">2–4 人 · 实时三消 · 封印攻防</span>
+            </div>
+            <p>同种子实时宝石连击，合成光束/星爆/棱镜，连锁向对手施加石化封印。</p>
+            <div class="game-card-actions">
+              <a href="match3.html" class="card-btn card-btn-primary game-card-link">进入大厅</a>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
 
@@ -705,6 +824,9 @@
         <button class="lb-tab" id="lbTab-hockey" data-game="hockey" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">桌面冰球</button>
         <button class="lb-tab" id="lbTab-reversi" data-game="reversi" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">黑白棋</button>
         <button class="lb-tab" id="lbTab-mines" data-game="mines" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">庄园排雷</button>
+        <button class="lb-tab" id="lbTab-battleship" data-game="battleship" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">海战奇谋</button>
+        <button class="lb-tab" id="lbTab-yahtzee" data-game="yahtzee" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">庄园十三骰</button>
+        <button class="lb-tab" id="lbTab-match3" data-game="match3" role="tab" aria-selected="false" aria-controls="leaderboard" tabindex="-1">秘石连消</button>
       </div>
       <div id="leaderboard" class="leaderboard" role="tabpanel" aria-labelledby="lbTab-gomoku" tabindex="0">
         <p class="lb-loading">加载中…</p>
@@ -741,13 +863,13 @@
     </a>
   </nav>
 
-  <script src="guide-data.js?v=20261223b"></script>
-  <script src="guide.js?v=20261223b"></script>
-  <script src="nav.js?v=20261223b"></script>
-  <script src="sound-synth.js?v=20261223b"></script>
-  <script src="sound-files.js?v=20261223b"></script>
-  <script src="sound.js?v=20261223b"></script>
-  <script src="seasons.js?v=20261223b"></script>
-  <script src="home.js?v=20261223b"></script>
+  <script src="guide-data.js?v=20261224b"></script>
+  <script src="guide.js?v=20261224b"></script>
+  <script src="nav.js?v=20261224b"></script>
+  <script src="sound-synth.js?v=20261224b"></script>
+  <script src="sound-files.js?v=20261224b"></script>
+  <script src="sound.js?v=20261224b"></script>
+  <script src="seasons.js?v=20261224b"></script>
+  <script src="home.js?v=20261224b"></script>
 </body>
 </html>

@@ -44,6 +44,9 @@
     reversi_pass: '<circle cx="12" cy="12" r="8"/><path d="M8 12h8"/>',
     mines_clear: '<path d="M5 13l4 4L19 7"/><circle cx="12" cy="12" r="9" opacity=".35"/>',
     mines_boom: '<circle cx="12" cy="12" r="4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
+    battleship_sink: '<path d="M3 16h18l-2 4H5zM7 16V9h10v7M11 9V5h2v4"/>',
+    yahtzee_five: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="9" cy="9" r="1.3"/><circle cx="15" cy="9" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="9" cy="15" r="1.3"/><circle cx="15" cy="15" r="1.3"/>',
+    match3_chain: '<polygon points="12,3 20,12 12,21 4,12"/>',
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.5"/>'
   };
 
@@ -88,6 +91,9 @@
     reversi_pass: { tone: "gray", label: "跳过" },
     mines_clear: { tone: "gold", label: "清雷" },
     mines_boom: { tone: "red", label: "触雷" },
+    battleship_sink: { tone: "red", label: "击沉" },
+    yahtzee_five: { tone: "gold", label: "五连星" },
+    match3_chain: { tone: "violet", label: "秘石连锁" },
     info: { tone: "gray", label: "" }
   };
 

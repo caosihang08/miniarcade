@@ -479,6 +479,9 @@ const MiniArcadeGuide = (() => {
       ["hockey", "桌面冰球"],
       ["reversi", "黑白棋"],
       ["mines", "庄园排雷"],
+      ["battleship", "海战奇谋"],
+      ["yahtzee", "庄园十三骰"],
+      ["match3", "秘石连消"],
       ["limits", "超时"]
     ];
     for (const [key, name] of tabs) {

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#14110e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="img/icon.svg?v=20261224b" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261224b">
+  <title>MiniArcade — 海战奇谋（庄园舰队）</title>
+  <link rel="stylesheet" href="style.css?v=20261224b">
+  <script src="a11y.js?v=20261224b"></script>
+  <script src="prefs.js?v=20261224b"></script>
+  <script src="settings.js?v=20261224b"></script>
+</head>
+<body>
+  <nav class="top-nav" data-nav="battleship" data-guide="battleship" data-back="index.html" data-back-label="返回游戏大厅"></nav>
+
+  <div class="app bs-app">
+    <header class="home-header">
+      <div class="home-head-left">
+        <h1 class="home-title">海战奇谋</h1>
+        <p class="home-tagline">8×8 战争迷雾隐蔽布阵 · 声呐推演与精准齐射，击沉敌方全部五艘庄园舰队</p>
+      </div>
+      <div class="home-head-right room-header" id="bsRoomHead"></div>
+    </header>
+
+    <!-- 大厅区 -->
+    <section id="bsLobby" class="lobby-card manor-ornate">
+      <h2>创建或加入海战奇谋房间</h2>
+      <div class="lobby-actions">
+        <button id="bsCreatePub" type="button" class="btn">创建公开房</button>
+        <button id="bsCreatePriv" type="button" class="btn btn-ghost">创建私密房</button>
+      </div>
+      <div class="lobby-join-row">
+        <input id="bsJoinInput" class="field-input" type="text" maxlength="6" inputmode="numeric" aria-label="输入 6 位房间号" placeholder="输入 6 位房间号">
+        <button id="bsJoinBtn" type="button" class="btn btn-ghost">加入房间</button>
+      </div>
+      <p id="bsLobbyMsg" class="section-hint"></p>
+    </section>
+
+    <!-- 房间对局区 -->
+    <section id="bsRoom" class="bs-room hidden">
+      <!-- 顶部双方舰队态势 HUD -->
+      <div class="bs-hud">
+        <div class="bs-fleet-card" id="bsP1Card">
+          <div class="bs-fleet-meta">
+            <span id="bsP1Name" class="bs-fleet-name">1 号舰长 · 空座</span>
+            <small id="bsP1Sub" class="bs-fleet-sub">剩余 5 艘舰船</small>
+          </div>
+          <b id="bsP1Shots" class="bs-fleet-shots">0 炮</b>
+        </div>
+
+        <div class="bs-center-hud">
+          <div id="bsPhaseText" class="bs-phase-text">等待舰长入座</div>
+          <div id="bsTimerText" class="bs-timer-text">双方就绪后进入隐蔽布阵</div>
+        </div>
+
+        <div class="bs-fleet-card is-right" id="bsP2Card">
+          <b id="bsP2Shots" class="bs-fleet-shots">0 炮</b>
+          <div class="bs-fleet-meta is-right">
+            <span id="bsP2Name" class="bs-fleet-name">2 号舰长 · 空座</span>
+            <small id="bsP2Sub" class="bs-fleet-sub">剩余 5 艘舰船</small>
+          </div>
+        </div>
+      </div>
+
+      <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
+
+      <!-- 控制条 -->
+      <div class="bs-controls">
+        <label id="bsRuleLabel" class="bs-rule-toggle hidden">
+          <input id="bsBonusChk" type="checkbox" checked>
+          <span>命中连射</span>
+        </label>
+        <button id="bsStartBtn" type="button" class="btn btn-small hidden">开始海战</button>
+        <button id="bsRematchBtn" type="button" class="btn btn-small hidden">再来一局</button>
+        <button id="bsSeatBtn" type="button" class="btn btn-ghost btn-small">座位与电脑</button>
+        <button id="bsResignBtn" type="button" class="btn btn-ghost btn-small hidden">认输</button>
+        <button id="bsCopyBtn" type="button" class="btn btn-ghost btn-small">复制邀请</button>
+        <button id="bsLeaveBtn" type="button" class="btn btn-ghost btn-small">离开房间</button>
+      </div>
+
+      <!-- 布阵工具栏（仅 setup 阶段显示） -->
+      <div id="bsSetupBar" class="bs-setup-bar manor-ornate hidden">
+        <div class="bs-setup-info">
+          <span id="bsSelectedShipLabel">当前舰船：旗舰（4 格）</span>
+          <span id="bsDirLabel" class="bs-dir-badge">横向</span>
+        </div>
+        <div id="bsShipPalette" class="bs-ship-palette" aria-label="选择要部署的舰船"></div>
+        <div class="bs-setup-btns">
+          <button id="bsRotateBtn" type="button" class="btn btn-ghost btn-small">旋转方向（R）</button>
+          <button id="bsRandomBtn" type="button" class="btn btn-ghost btn-small">随机布阵</button>
+          <button id="bsReadyBtn" type="button" class="btn btn-small">确认出征</button>
+        </div>
+      </div>
+
+      <!-- 双海图主舞台 + 右侧战报结算 -->
+      <div class="bs-main">
+        <div class="bs-charts">
+          <div class="bs-chart-box manor-ornate">
+            <div class="bs-chart-head">
+              <h3 id="bsLeftTitle">敌方海域（点击开火）</h3>
+              <span id="bsLeftHint" class="bs-chart-hint">未沉舰船隐匿于迷雾中</span>
+            </div>
+            <div id="bsTargetGrid" class="bs-grid" role="grid" aria-label="敌方 8×8 炮击海图"></div>
+            <div id="bsEnemyShips" class="bs-ship-status" aria-label="敌方剩余船型"></div>
+          </div>
+
+          <div class="bs-chart-box manor-ornate">
+            <div class="bs-chart-head">
+              <h3 id="bsRightTitle">我方海域（舰队阵型）</h3>
+              <span id="bsRightHint" class="bs-chart-hint">布阵阶段点击格子放置舰船</span>
+            </div>
+            <div id="bsOwnGrid" class="bs-grid" role="grid" aria-label="我方 8×8 防御海图"></div>
+            <div id="bsOwnShips" class="bs-ship-status" aria-label="我方舰船状态"></div>
+          </div>
+        </div>
+
+        <aside class="bs-side">
+          <div id="bsResultCard" class="rv-result-card hidden">
+            <h3 id="bsResultTitle">海战结算</h3>
+            <p id="bsResultSub" class="section-hint"></p>
+            <div id="bsResultRows" class="rv-result-rows"></div>
+          </div>
+          <div id="feed" class="feed"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 座位与电脑弹窗 -->
+    <div id="bsSeatPanel" class="edit-panel hidden" role="dialog" aria-modal="true" aria-label="座位与电脑">
+      <div class="seat-card manor-ornate">
+        <div class="replay-head">
+          <h2>座位与电脑</h2>
+          <button id="bsCloseSeatBtn" type="button" class="link-btn">关闭</button>
+        </div>
+        <p id="bsSeatHint" class="seat-hint">1 号舰长先手开火；空位可安排三档零偷看电脑（困难档搭载贝叶斯概率热力图引擎）。</p>
+        <div id="bsSeatGrid" class="seat-grid two"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="boot-check.js?v=20261224b"></script>
+  <script src="guide-data.js?v=20261224b"></script>
+  <script src="guide.js?v=20261224b"></script>
+  <script src="nav.js?v=20261224b"></script>
+  <script src="sound-synth.js?v=20261224b"></script>
+  <script src="sound-files.js?v=20261224b"></script>
+  <script src="sound.js?v=20261224b"></script>
+  <script src="room-ui.js?v=20261224b"></script>
+  <script src="feed.js?v=20261224b"></script>
+  <script src="cheer.js?v=20261224b"></script>
+  <script src="battleship.js?v=20261224b"></script>
+</body>
+</html>

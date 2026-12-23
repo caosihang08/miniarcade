@@ -282,7 +282,23 @@ const LIST = [
   def("mines_win_1", "排雷新锐", "在庄园排雷竞速中首次拔得头筹", "庄园排雷：获得 1 次第一名", "first", "common", "eye", "mines"),
   def("mines_flawless", "无伤拆弹", "在庄园排雷中 3 枚护盾完好无损地率先清空安全区", "庄园排雷：满护盾完赛夺冠", "limit", "rare", "star", "mines"),
   def("mines_speed_60", "电光雷手", "在 60 秒内完成庄园排雷安全区全清并夺冠", "庄园排雷：≤ 60 秒完赛夺冠", "limit", "epic", "hourglass", "mines"),
-  def("mines_master_win", "深渊排雷师", "在 14×14 大师难度庄园排雷中完赛夺冠", "庄园排雷：大师难度完赛夺冠", "mastery", "legendary", "crown", "mines")
+  def("mines_master_win", "深渊排雷师", "在 14×14 大师难度庄园排雷中完赛夺冠", "庄园排雷：大师难度完赛夺冠", "mastery", "legendary", "crown", "mines"),
+
+  // ======================== 9. 海战、十三骰与秘石新篇（12 项） ========================
+  def("battleship_win_1", "破浪初航", "在海战奇谋联机海战中首次全歼敌方舰队", "海战奇谋：赢下 1 局", "first", "common", "sword", "battleship"),
+  def("battleship_streak_4", "连发齐射", "在海战奇谋中连续精准命中至少 4 发炮弹", "海战奇谋：单局连中 ≥ 4 发", "limit", "rare", "star", "battleship"),
+  def("battleship_flawless", "铁壁舰队", "在海战奇谋中损失不超过 1 艘舰船并赢得胜利", "海战奇谋：最多沉 1 舰获胜", "mastery", "epic", "seal", "battleship"),
+  def("battleship_fast_sink", "深海猎手", "在海战奇谋中仅用不超过 28 发炮弹击沉敌方全部 5 艘舰船", "海战奇谋：≤ 28 炮全歼敌舰", "mastery", "legendary", "crown", "battleship"),
+
+  def("yahtzee_win_1", "象牙初掷", "在庄园十三骰中首次夺得全场第一名", "庄园十三骰：获得 1 次第一名", "first", "common", "dice", "yahtzee"),
+  def("yahtzee_five_kind", "五星同辉", "在庄园十三骰中掷出 5 颗同点斩获【五连星】50 分", "庄园十三骰：达成五连星 50 分", "limit", "rare", "star", "yahtzee"),
+  def("yahtzee_upper_bonus", "上区满额", "在庄园十三骰中达成上区达标奖励并收官", "庄园十三骰：解锁上区额外奖励", "mind", "uncommon", "seal", "yahtzee"),
+  def("yahtzee_score_250", "骰盘宗师", "在单局庄园十三骰中斩获 250 分以上高分", "庄园十三骰：单局总分 ≥ 250", "mastery", "legendary", "crown", "yahtzee"),
+
+  def("match3_win_1", "秘石初耀", "在秘石连消对决中首次斩获第一名", "秘石连消：获得 1 次第一名", "first", "common", "star", "match3"),
+  def("match3_chain_4", "四重共鸣", "在秘石连消中单次交换触发至少 4× 连锁消除", "秘石连消：单步触发 ≥ 4× 连锁", "limit", "rare", "sword", "match3"),
+  def("match3_prism", "棱镜耀世", "在秘石连消中合成并引爆一枚【棱镜秘石】清屏同色", "秘石连消：触发 1 次棱镜秘石", "limit", "epic", "eye", "match3"),
+  def("match3_score_3000", "晶核霸主", "在单局秘石连消中轰出 3,000 分以上的超高战绩", "秘石连消：单局得分 ≥ 3000", "mastery", "legendary", "crown", "match3")
 ];
 
 export const ACHIEVEMENTS = LIST;

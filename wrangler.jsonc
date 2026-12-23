@@ -80,6 +80,18 @@
       {
         "name": "MINES_ROOM",
         "class_name": "MinesRoom"
+      },
+      {
+        "name": "BATTLESHIP_ROOM",
+        "class_name": "BattleshipRoom"
+      },
+      {
+        "name": "YAHTZEE_ROOM",
+        "class_name": "YahtzeeRoom"
+      },
+      {
+        "name": "MATCH3_ROOM",
+        "class_name": "Match3Room"
       }
     ]
   },
@@ -140,6 +152,10 @@
     {
       "tag": "v12",
       "new_sqlite_classes": ["ReversiRoom", "MinesRoom"]
+    },
+    {
+      "tag": "v13",
+      "new_sqlite_classes": ["BattleshipRoom", "YahtzeeRoom", "Match3Room"]
     }
   ]
 }

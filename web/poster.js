@@ -244,6 +244,36 @@ const MiniArcadePoster = (() => {
       return;
     }
 
+    if (snap && snap.battleshipShots) {
+      const size = 8;
+      const side = Math.min(w, h) - 48;
+      const ox = x + (w - side) / 2;
+      const oy = y + (h - side) / 2;
+      roundRect(ctx, ox - 10, oy - 10, side + 20, side + 20, 14);
+      ctx.fillStyle = "#102030";
+      ctx.fill();
+      const cell = side / size;
+      ctx.strokeStyle = "rgba(130,175,215,0.28)";
+      ctx.lineWidth = 1.1;
+      for (let i = 0; i <= size; i++) {
+        ctx.beginPath(); ctx.moveTo(ox, oy + i * cell); ctx.lineTo(ox + side, oy + i * cell); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ox + i * cell, oy); ctx.lineTo(ox + i * cell, oy + side); ctx.stroke();
+      }
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          const v = snap.battleshipShots[r][c];
+          if (!v) continue;
+          const cx = ox + c * cell + cell / 2;
+          const cy = oy + r * cell + cell / 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, cell * (v === 1 ? 0.16 : 0.34), 0, Math.PI * 2);
+          ctx.fillStyle = v === 1 ? "#7cb0d8" : v === 2 ? "#cf3f38" : "#e0b25c";
+          ctx.fill();
+        }
+      }
+      return;
+    }
+
     if (snap && snap.reversiBoard) {
       const size = 8;
       const side = Math.min(w, h) - 48;

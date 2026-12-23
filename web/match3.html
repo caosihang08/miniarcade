@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#14110e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="img/icon.svg?v=20261224b" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261224b">
+  <title>MiniArcade — 秘石连消（宝石对决）</title>
+  <link rel="stylesheet" href="style.css?v=20261224b">
+  <script src="a11y.js?v=20261224b"></script>
+  <script src="prefs.js?v=20261224b"></script>
+  <script src="settings.js?v=20261224b"></script>
+</head>
+<body>
+  <nav class="top-nav" data-nav="match3" data-guide="match3" data-back="index.html" data-back-label="返回游戏大厅"></nav>
+
+  <div class="app m3-app">
+    <header class="home-header">
+      <div class="home-head-left">
+        <h1 class="home-title">秘石连消</h1>
+        <p class="home-tagline">2–4 人同种子实时三消对决 · 4 连光束、L/T 星爆、5 连棱镜，打出连锁向对手施加石化封印</p>
+      </div>
+      <div class="home-head-right room-header" id="m3RoomHead"></div>
+    </header>
+
+    <!-- 大厅区 -->
+    <section id="m3Lobby" class="lobby-card manor-ornate">
+      <h2>创建或加入秘石连消房间</h2>
+      <div class="lobby-actions">
+        <button id="m3CreatePub" type="button" class="btn">创建公开房</button>
+        <button id="m3CreatePriv" type="button" class="btn btn-ghost">创建私密房</button>
+      </div>
+      <div class="lobby-join-row">
+        <input id="m3JoinInput" class="field-input" type="text" maxlength="6" inputmode="numeric" aria-label="输入 6 位房间号" placeholder="输入 6 位房间号">
+        <button id="m3JoinBtn" type="button" class="btn btn-ghost">加入房间</button>
+      </div>
+      <p id="m3LobbyMsg" class="section-hint"></p>
+    </section>
+
+    <!-- 房间对局区 -->
+    <section id="m3Room" class="m3-room hidden">
+      <!-- 顶部战绩数据条 -->
+      <div class="mn-topbar">
+        <div class="mn-stat-pill">
+          <span>当前得分</span>
+          <b id="m3ScoreVal">0</b>
+        </div>
+        <div class="mn-stat-pill">
+          <span>剩余时间</span>
+          <b id="m3TimerVal">01:30</b>
+        </div>
+        <div class="mn-stat-pill">
+          <span>最高连锁</span>
+          <b id="m3ChainVal">0×</b>
+        </div>
+        <div class="mn-stat-pill">
+          <span>石化封印</span>
+          <b id="m3SealsVal">0</b>
+        </div>
+      </div>
+
+      <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
+
+      <!-- 控制栏 -->
+      <div class="mn-controls">
+        <select id="m3DurSelect" class="qm-select mn-diff-select hidden" aria-label="对战时长">
+          <option value="60">极速 60 秒</option>
+          <option value="90" selected>标准 90 秒</option>
+          <option value="120">持久 120 秒</option>
+        </select>
+        <button id="m3StartBtn" type="button" class="btn btn-small hidden">开始对决</button>
+        <button id="m3RematchBtn" type="button" class="btn btn-small hidden">再来一局</button>
+        <button id="m3HintBtn" type="button" class="btn btn-ghost btn-small hidden">提示一步</button>
+        <button id="m3SeatBtn" type="button" class="btn btn-ghost btn-small">座位与电脑</button>
+        <button id="m3GiveUpBtn" type="button" class="btn btn-ghost btn-small hidden">退出本局</button>
+        <button id="m3CopyBtn" type="button" class="btn btn-ghost btn-small">复制邀请</button>
+        <button id="m3LeaveBtn" type="button" class="btn btn-ghost btn-small">离开房间</button>
+      </div>
+
+      <!-- 实时选手得分榜（观战可点切视角） -->
+      <div id="m3Racers" class="mn-racers" aria-label="实时秘石得分榜"></div>
+
+      <!-- 主舞台：8×8 秘石盘 + 右侧图例/结算/战报 -->
+      <div class="m3-main">
+        <div class="m3-board-panel manor-ornate">
+          <div id="m3ComboBanner" class="m3-combo-banner hidden" aria-live="polite"></div>
+          <div id="m3Grid" class="m3-grid" role="grid" aria-label="8×8 秘石连消盘面"></div>
+          <div class="m3-legend">
+            <span>4 连 → 光束清整行/列</span>
+            <span>L/T → 星爆 3×3</span>
+            <span>5 连 → 棱镜清同色</span>
+            <span>邻格消除破石化封印</span>
+          </div>
+        </div>
+
+        <aside class="mn-side">
+          <div id="m3ResultCard" class="rv-result-card hidden">
+            <h3 id="m3ResultTitle">秘石结算</h3>
+            <p id="m3ResultSub" class="section-hint"></p>
+            <div id="m3ResultRows" class="rv-result-rows"></div>
+          </div>
+          <div id="feed" class="feed"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 座位与电脑弹窗 -->
+    <div id="m3SeatPanel" class="edit-panel hidden" role="dialog" aria-modal="true" aria-label="座位与电脑">
+      <div class="seat-card manor-ornate">
+        <div class="replay-head">
+          <h2>座位与电脑（最多 4 人）</h2>
+          <button id="m3CloseSeatBtn" type="button" class="link-btn">关闭</button>
+        </div>
+        <p id="m3SeatHint" class="seat-hint">2–4 人同种子实时竞分；空位可安排三档电脑同场对决。</p>
+        <div id="m3SeatGrid" class="seat-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="boot-check.js?v=20261224b"></script>
+  <script src="guide-data.js?v=20261224b"></script>
+  <script src="guide.js?v=20261224b"></script>
+  <script src="nav.js?v=20261224b"></script>
+  <script src="sound-synth.js?v=20261224b"></script>
+  <script src="sound-files.js?v=20261224b"></script>
+  <script src="sound.js?v=20261224b"></script>
+  <script src="room-ui.js?v=20261224b"></script>
+  <script src="feed.js?v=20261224b"></script>
+  <script src="cheer.js?v=20261224b"></script>
+  <script src="match3.js?v=20261224b"></script>
+</body>
+</html>

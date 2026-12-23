@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#121110">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="img/icon.svg?v=20261223b" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261223b">
+  <link rel="icon" href="img/icon.svg?v=20261224b" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/icon-192.png?v=20261224b">
   <title>MiniArcade — 对局回放</title>
-  <link rel="stylesheet" href="style.css?v=20261223b">
-  <script src="a11y.js?v=20261223b"></script>
-  <script src="prefs.js?v=20261223b"></script>
-  <script src="settings.js?v=20261223b"></script>
+  <link rel="stylesheet" href="style.css?v=20261224b">
+  <script src="a11y.js?v=20261224b"></script>
+  <script src="prefs.js?v=20261224b"></script>
+  <script src="settings.js?v=20261224b"></script>
 </head>
 <body>
   <div class="app replay-app">
@@ -87,6 +87,20 @@
       <p id="reversiMeta" class="replay-meta"></p>
       <div class="rv-board-wrap manor-ornate">
         <div id="reversiReplayBoard" class="rv-board"></div>
+      </div>
+    </section>
+
+    <section id="battleshipReplay" class="battleship-replay hidden">
+      <p id="battleshipMeta" class="replay-meta"></p>
+      <div class="bs-charts">
+        <div class="bs-chart-box manor-ornate">
+          <div class="bs-chart-head"><h3 id="bsReplayName1">1 号舰长海域</h3></div>
+          <div id="bsReplayBoard1" class="bs-grid"></div>
+        </div>
+        <div class="bs-chart-box manor-ornate">
+          <div class="bs-chart-head"><h3 id="bsReplayName2">2 号舰长海域</h3></div>
+          <div id="bsReplayBoard2" class="bs-grid"></div>
+        </div>
       </div>
     </section>
 
@@ -168,23 +182,23 @@
     </section>
   </div>
 
-  <script src="guide-data.js?v=20261223b"></script>
-  <script src="guide.js?v=20261223b"></script>
-  <script src="nav.js?v=20261223b"></script>
-  <script src="sound-synth.js?v=20261223b"></script>
-  <script src="sound-files.js?v=20261223b"></script>
-  <script src="sound.js?v=20261223b"></script>
-  <script src="room-ui.js?v=20261223b"></script>
-  <script src="ludo-board.js?v=20261223b"></script>
-  <script src="ai-core.js?v=20261223b"></script>
-  <script src="go-core.js?v=20261223b"></script>
-  <script src="go-board.js?v=20261223b"></script>
-  <script src="chess-core.js?v=20261223b"></script>
-  <script src="chess-board.js?v=20261223b"></script>
-  <script src="draw-board.js?v=20261223b"></script>
-  <script src="odds.js?v=20261223b"></script>
-  <script src="review.js?v=20261223b"></script>
-  <script src="poster.js?v=20261223b"></script>
-  <script src="replay.js?v=20261223b"></script>
+  <script src="guide-data.js?v=20261224b"></script>
+  <script src="guide.js?v=20261224b"></script>
+  <script src="nav.js?v=20261224b"></script>
+  <script src="sound-synth.js?v=20261224b"></script>
+  <script src="sound-files.js?v=20261224b"></script>
+  <script src="sound.js?v=20261224b"></script>
+  <script src="room-ui.js?v=20261224b"></script>
+  <script src="ludo-board.js?v=20261224b"></script>
+  <script src="ai-core.js?v=20261224b"></script>
+  <script src="go-core.js?v=20261224b"></script>
+  <script src="go-board.js?v=20261224b"></script>
+  <script src="chess-core.js?v=20261224b"></script>
+  <script src="chess-board.js?v=20261224b"></script>
+  <script src="draw-board.js?v=20261224b"></script>
+  <script src="odds.js?v=20261224b"></script>
+  <script src="review.js?v=20261224b"></script>
+  <script src="poster.js?v=20261224b"></script>
+  <script src="replay.js?v=20261224b"></script>
 </body>
 </html>

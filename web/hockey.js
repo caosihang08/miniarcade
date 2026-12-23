@@ -431,7 +431,7 @@
   window.__pageReady = true;
   ensureLogin().then(async (ok) => {
     if (!ok) return;
-    try { window.__hkRules = await import("/hockey-core.js?v=20261223b"); } catch (e) { /* 降级本地常量 */ }
+    try { window.__hkRules = await import("/hockey-core.js?v=20261224b"); } catch (e) { /* 降级本地常量 */ }
     if (/^\d{6}$/.test(roomId)) connectRoom();
     else if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("hockeyLobby", { delay: 700 });
   });

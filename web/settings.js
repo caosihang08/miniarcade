@@ -144,7 +144,10 @@ const MiniArcadeSettings = (() => {
     codenames: ["codenamesLobby", "行动代号"],
     hockey: ["hockeyLobby", "霓虹桌面冰球"],
     reversi: ["reversiLobby", "黑白棋"],
-    mines: ["minesLobby", "庄园排雷"]
+    mines: ["minesLobby", "庄园排雷"],
+    battleship: ["battleshipLobby", "海战奇谋"],
+    yahtzee: ["yahtzeeLobby", "庄园十三骰"],
+    match3: ["match3Lobby", "秘石连消"]
   };
   function pageTour() {
     const nav = document.querySelector(".top-nav[data-nav]");
@@ -314,6 +317,9 @@ const MiniArcadeSettings = (() => {
       { text: "桌面冰球", onClick: () => openManual("hockey") },
       { text: "黑白棋", onClick: () => openManual("reversi") },
       { text: "庄园排雷", onClick: () => openManual("mines") },
+      { text: "海战奇谋", onClick: () => openManual("battleship") },
+      { text: "庄园十三骰", onClick: () => openManual("yahtzee") },
+      { text: "秘石连消", onClick: () => openManual("match3") },
       { text: "超时", onClick: () => openManual("limits") }
     ]));
     g3.append(actionRow("指引进度", "清除已看记录，下次进入会重新引导", [

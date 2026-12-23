@@ -533,6 +533,9 @@ function render() {
       : p.activeGame === "hockey" ? "hockey.html"
       : p.activeGame === "reversi" ? "reversi.html"
       : p.activeGame === "mines" ? "mines.html"
+      : p.activeGame === "battleship" ? "battleship.html"
+      : p.activeGame === "yahtzee" ? "yahtzee.html"
+      : p.activeGame === "match3" ? "match3.html"
       : "multiplayer.html";
     el("liveBadge").href = watchPage + "?room=" + encodeURIComponent(p.activeRoom);
   }
@@ -573,10 +576,10 @@ function render() {
 // 分游戏战绩：有对局的项目按活跃度与积分优先呈现，未开局项目折叠收起，降低噪音
 const GAME_ENTRY_PAGE = {
   gomoku: "multiplayer.html", go: "go-online.html", uno: "uno.html",
-  ludo: "ludo.html", chess: "chess.html", reversi: "reversi.html",
+  ludo: "ludo.html", chess: "chess.html", reversi: "reversi.html", battleship: "battleship.html",
   drawguess: "draw.html", tetris: "tetris.html", doudizhu: "doudizhu.html",
   snake: "snake.html", codenames: "codenames.html", hockey: "hockey.html",
-  mines: "mines.html"
+  mines: "mines.html", yahtzee: "yahtzee.html", match3: "match3.html"
 };
 
 function renderPerGame(p) {
@@ -584,10 +587,10 @@ function renderPerGame(p) {
   if (!box) return;
   const games = p.byGame || {};
   const defs = [
-    ["gomoku", "五子棋"], ["go", "围棋"], ["chess", "中国象棋"], ["reversi", "黑白棋"],
+    ["gomoku", "五子棋"], ["go", "围棋"], ["chess", "中国象棋"], ["reversi", "黑白棋"], ["battleship", "海战奇谋"],
     ["uno", "UNO"], ["doudizhu", "斗地主"], ["ludo", "老北京飞行棋"],
-    ["drawguess", "你画我猜"], ["codenames", "行动代号"],
-    ["tetris", "俄罗斯方块"], ["snake", "贪吃蛇"], ["hockey", "桌面冰球"], ["mines", "庄园排雷"]
+    ["drawguess", "你画我猜"], ["codenames", "行动代号"], ["yahtzee", "庄园十三骰"],
+    ["tetris", "俄罗斯方块"], ["snake", "贪吃蛇"], ["hockey", "桌面冰球"], ["mines", "庄园排雷"], ["match3", "秘石连消"]
   ];
   const entries = defs.map(([key, label]) => {
     const st = games[key] || { wins: 0, losses: 0, draws: 0, rating: 1000 };
@@ -1267,6 +1270,80 @@ function recentRow(g) {
     const tag = document.createElement("span");
     tag.className = "recent-tag";
     tag.textContent = "庄园排雷";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "结算面板";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 海战奇谋：1v1 隐藏舰队，支持完整逐炮回放
+  if (g.game === "battleship") {
+    const mySeat = g.black_user_id === (profile && profile.userId) ? 1
+      : g.white_user_id === (profile && profile.userId) ? 2 : 0;
+    const won = Number(g.winner) > 0 && Number(g.winner) === mySeat;
+    badge.className = "recent-result " + (won ? "win" : "lose");
+    badge.textContent = won ? "胜" : "负";
+    const opp = mySeat === 1 ? g.white_name : g.black_name;
+    l1.textContent = `海战奇谋 · ${mySeat === 1 ? "先手" : "后手"} 对 ${opp || "对手"}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count || 0} 炮 · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "海战奇谋";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "回放";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 庄园十三骰：2–6 人锁骰竞分
+  if (g.game === "yahtzee") {
+    let rows = [];
+    try { rows = JSON.parse(g.score_json || "[]"); } catch (e) { rows = []; }
+    const mine = rows.find((r) => r && !r.isBot && r.uid === (profile && profile.uid)) || null;
+    const rank = mine ? Number(mine.rank) || 0 : 0;
+    const won = !!mine && !!mine.isWinner;
+    badge.className = "recent-result " + (won ? "win" : "lose");
+    badge.textContent = won ? "胜" : (rank ? `第${rank}` : "局");
+    l1.textContent = `庄园十三骰 · ${rows.length || 2} 人局${mine ? ` · ${mine.total || 0} 分` : ""}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "庄园十三骰";
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "结算面板";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
+    return row;
+  }
+
+  // 秘石连消：2–4 人实时三消对决
+  if (g.game === "match3") {
+    let rows = [];
+    try { rows = JSON.parse(g.score_json || "[]"); } catch (e) { rows = []; }
+    const mine = rows.find((r) => r && !r.isBot && r.uid === (profile && profile.uid)) || null;
+    const rank = mine ? Number(mine.rank) || 0 : 0;
+    const won = !!mine && !!mine.isWinner;
+    badge.className = "recent-result " + (won ? "win" : "lose");
+    badge.textContent = won ? "胜" : (rank ? `第${rank}` : "局");
+    l1.textContent = `秘石连消 · ${rows.length || 2} 人对决${mine ? ` · ${mine.score || 0} 分（${mine.maxChain || 0}×连锁）` : ""}`;
+    l2.textContent = `${fmtTime(g.played_at)} · ${g.move_count || 0} 次交换 · ${fmtDur(g.duration_ms)}`;
+    info.append(l1, l2);
+    const tag = document.createElement("span");
+    tag.className = "recent-tag";
+    tag.textContent = "秘石连消";
     const replayBtn = document.createElement("button");
     replayBtn.className = "btn btn-ghost btn-small";
     replayBtn.textContent = "结算面板";

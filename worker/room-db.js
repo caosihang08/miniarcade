@@ -5,8 +5,9 @@ import { isBotPid } from "./ai-bot.js";
 import { runBatch } from "./http.js";
 
 export const ALL_GAMES = [
-  "gomoku", "go", "chess", "reversi", "uno", "ludo", "drawguess",
-  "tetris", "doudizhu", "snake", "codenames", "hockey", "mines"
+  "gomoku", "go", "chess", "reversi", "battleship",
+  "uno", "ludo", "drawguess", "doudizhu", "codenames", "yahtzee",
+  "tetris", "snake", "hockey", "mines", "match3"
 ];
 
 // 开局时把座位标记为"在局"，排行榜据此给出观战入口；电脑一律不写库
@@ -96,5 +97,8 @@ export function roomStubFor(env, game, roomId) {
   if (g === "hockey") return env.HOCKEY_ROOM ? env.HOCKEY_ROOM.getByName(roomId) : null;
   if (g === "reversi") return env.REVERSI_ROOM ? env.REVERSI_ROOM.getByName(roomId) : null;
   if (g === "mines") return env.MINES_ROOM ? env.MINES_ROOM.getByName(roomId) : null;
+  if (g === "battleship") return env.BATTLESHIP_ROOM ? env.BATTLESHIP_ROOM.getByName(roomId) : null;
+  if (g === "yahtzee") return env.YAHTZEE_ROOM ? env.YAHTZEE_ROOM.getByName(roomId) : null;
+  if (g === "match3") return env.MATCH3_ROOM ? env.MATCH3_ROOM.getByName(roomId) : null;
   return env.GAME_ROOM ? env.GAME_ROOM.getByName(roomId) : null;
 }

@@ -64,6 +64,12 @@
   Cache-Control: no-cache
 /mines
   Cache-Control: no-cache
+/battleship
+  Cache-Control: no-cache
+/yahtzee
+  Cache-Control: no-cache
+/match3
+  Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
 /manifest.webmanifest
@@ -192,6 +198,18 @@
 /mines.js
   Cache-Control: public, max-age=31536000, immutable
 /mines-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/battleship.js
+  Cache-Control: public, max-age=31536000, immutable
+/battleship-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/yahtzee.js
+  Cache-Control: public, max-age=31536000, immutable
+/yahtzee-core.js
+  Cache-Control: public, max-age=31536000, immutable
+/match3.js
+  Cache-Control: public, max-age=31536000, immutable
+/match3-core.js
   Cache-Control: public, max-age=31536000, immutable
 
 # 例外：这几个文件还会被无版本号加载（new Worker("go-worker.js") / new Worker("chess-worker.js") /

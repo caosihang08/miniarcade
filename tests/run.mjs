@@ -134,6 +134,9 @@ async function main() {
     "suite-hockey.mjs",
     "suite-reversi.mjs",
     "suite-mines.mjs",
+    "suite-battleship.mjs",
+    "suite-yahtzee.mjs",
+    "suite-match3.mjs",
     "suite-security.mjs"
   ];
 

@@ -40,8 +40,8 @@ async function initAccount() {
       // 联机版引导登录/试玩；单机版无需账号（胜场仍存本地）
       const ONLINE_PAGES = new Set([
         "multiplayer.html", "uno.html", "ludo.html", "go-online.html",
-        "chess.html", "reversi.html", "draw.html", "tetris.html", "doudizhu.html",
-        "snake.html", "codenames.html", "hockey.html", "mines.html"
+        "chess.html", "reversi.html", "battleship.html", "draw.html", "tetris.html", "doudizhu.html",
+        "snake.html", "codenames.html", "hockey.html", "mines.html", "yahtzee.html", "match3.html"
       ]);
       document.addEventListener("click", (e) => {
         const link = e.target.closest(".game-card-link");
@@ -83,6 +83,9 @@ function lbWatchPage(game) {
     : game === "hockey" ? "hockey.html"
     : game === "reversi" ? "reversi.html"
     : game === "mines" ? "mines.html"
+    : game === "battleship" ? "battleship.html"
+    : game === "yahtzee" ? "yahtzee.html"
+    : game === "match3" ? "match3.html"
     : "multiplayer.html";
 }
 
@@ -347,6 +350,9 @@ function roomRow(r) {
     : r.game === "hockey" ? "hockey.html"
     : r.game === "reversi" ? "reversi.html"
     : r.game === "mines" ? "mines.html"
+    : r.game === "battleship" ? "battleship.html"
+    : r.game === "yahtzee" ? "yahtzee.html"
+    : r.game === "match3" ? "match3.html"
     : "multiplayer.html";
   const row = document.createElement("a");
   row.className = "room-row";
@@ -365,6 +371,9 @@ function roomRow(r) {
     : r.game === "hockey" ? "hockey"
     : r.game === "reversi" ? "reversi"
     : r.game === "mines" ? "mines"
+    : r.game === "battleship" ? "battleship"
+    : r.game === "yahtzee" ? "yahtzee"
+    : r.game === "match3" ? "match3"
     : "gomoku");
   game.textContent = r.game === "uno" ? "UNO"
     : r.game === "ludo" ? "飞行棋"
@@ -378,6 +387,9 @@ function roomRow(r) {
     : r.game === "hockey" ? "桌面冰球"
     : r.game === "reversi" ? "黑白棋"
     : r.game === "mines" ? "庄园排雷"
+    : r.game === "battleship" ? "海战奇谋"
+    : r.game === "yahtzee" ? "庄园十三骰"
+    : r.game === "match3" ? "秘石连消"
     : "五子棋";
 
   const main = document.createElement("div");
@@ -774,7 +786,10 @@ const MANOR_FORTUNES = [
   { seal: "妙手签", title: "反转制胜", luck: "宜：留存变色 · 忌：忘喊 UNO", text: "牌局瞬息万变，留一张万能牌掌控节奏，终盘一举清光手牌。", game: "UNO", href: "uno.html" },
   { seal: "连珠签", title: "天元活四", luck: "宜：占尽中腹 · 忌：只守不攻", text: "落子干脆利落，先占天元要津，四三杀机便在谈笑间悄然成型。", game: "五子棋", href: "multiplayer.html" },
   { seal: "逆转签", title: "四角乾坤", luck: "宜：让子夺角 · 忌：贪多露边", text: "黑白棋终盘藏奇变，前期少翻保行动力，一手落角翻盘定胜局。", game: "黑白棋", href: "reversi.html" },
-  { seal: "神算签", title: "抽丝排雷", luck: "宜：先标必雷 · 忌：心浮盲点", text: "逻辑链条清晰如镜，借一键展开行云流水，率先清空整片庄园雷区。", game: "庄园排雷", href: "mines.html" }
+  { seal: "神算签", title: "抽丝排雷", luck: "宜：先标必雷 · 忌：心浮盲点", text: "逻辑链条清晰如镜，借一键展开行云流水，率先清空整片庄园雷区。", game: "庄园排雷", href: "mines.html" },
+  { seal: "声呐签", title: "迷雾齐射", luck: "宜：奇偶搜海 · 忌：扎堆布阵", text: "海面迷雾微散，一记精准跨射锁定敌舰中枢，连发齐射直沉旗舰。", game: "海战奇谋", href: "battleship.html" },
+  { seal: "吉骰签", title: "五星连珠", luck: "宜：稳凑上区 · 忌：盲追孤顺", text: "五枚象牙骰落盘清脆，三次锁掷见好就收，上区奖励与五连星皆可期。", game: "庄园十三骰", href: "yahtzee.html" },
+  { seal: "秘晶签", title: "棱镜共鸣", luck: "宜：先消底部 · 忌：忽略封印", text: "底部一换引发四重连锁，棱镜秘石耀世清屏，石化封印反手制敌。", game: "秘石连消", href: "match3.html" }
 ];
 
 (() => {
