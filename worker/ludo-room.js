@@ -46,22 +46,7 @@ export class LudoRoom extends RoomCore {
     }
   }
 
-  // ===== 连接入口 =====
-  async fetch(request) {
-    // T5：挑战书在线通知（Worker 内部请求；只转发一条通知，不承载任何对局状态）
-    const internal = await this.handleInternalNotify(request);
-    if (internal) return internal;
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Expected websocket", { status: 426 });
-    }
-    // 身份解析、顶号、分配座位、房主兜底、过期清理都在 RoomCore.acceptConnection()
-    const ctx = await this.acceptConnection(request);
-    if (!ctx) return new Response("请先登录", { status: 401 });
-    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
-    await this.afterConnect(ctx);
-    return new Response(null, { status: 101, webSocket: ctx.client });
-  }
-
+  // ===== 连接入口（fetch 由 RoomCore 提供）=====
   async afterConnect({ server, state, player, name, roomId }) {
     try {
       server.send(JSON.stringify({
@@ -603,7 +588,7 @@ export class LudoRoom extends RoomCore {
     const participants = seats.map((n) => state.seats[String(n)].pid)
       .filter((pid) => pid && !isBotPid(pid));
     statements.push(db.prepare(
-      `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+      `INSERT OR IGNORE INTO games (game_id, room_id, game, black_user_id, white_user_id,
                           black_name, white_name, winner, reason,
                           move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
        VALUES (?, ?, 'ludo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -919,41 +904,8 @@ export class LudoRoom extends RoomCore {
     await this.broadcastState(state);
   }
 
-  getPlayerList(state) {
-    const list = [];
-    for (const n of SEATS) {
-      const s = state.seats[String(n)];
-      if (!s) continue;
-      list.push({
-        player: n, name: s.name, uid: s.uid || "", connected: s.connected,
-        faction: state.factions[String(n)] ?? 0,
-        isBot: !!s.isBot, botLevel: botLevelAt(state, n),
-        isHost: s.pid === state.hostPid, joinedAt: s.joinedAt || 0
-      });
-    }
-    const spectators = new Map();
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (!a || a.kicked || a.player !== 0) continue;
-      const key = a.pid || a.name;
-      const prev = spectators.get(key);
-      if (!prev) {
-        spectators.set(key, {
-          name: a.name, uid: a.uid || "", silent: !!a.silent,
-          isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
-        });
-      } else {
-        prev.silent = prev.silent || !!a.silent;
-      }
-    }
-    for (const info of spectators.values()) {
-      if (info.silent) continue;
-      list.push({
-        player: 0, name: info.name, uid: info.uid, connected: true,
-        isHost: info.isHost, joinedAt: info.joinedAt
-      });
-    }
-    return list;
+  seatPlayerExtra(state, n) {
+    return { faction: state.factions[String(n)] ?? 0 };
   }
 
   snapshotFor(state, seat) {

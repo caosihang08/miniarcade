@@ -443,8 +443,14 @@ export default async function run() {
   check("DO 的通知入口不写任何状态（不 setState、不 storage.put）",
     notifyBody.length > 0 && !/setState|storage\.put|storage\.delete/.test(notifyBody));
   check("四个房间的 fetch 都接了通知入口",
-    ["worker/game-room.js", "worker/go-room.js", "worker/uno-room.js", "worker/ludo-room.js"]
-      .every((f) => read(f).includes("await this.handleInternalNotify(request)")));
+    roomCore.includes("async fetch(request)")
+    && roomCore.includes("await this.handleInternalNotify(request)")
+    && ["worker/game-room.js", "worker/go-room.js", "worker/uno-room.js", "worker/ludo-room.js"]
+      .every((f) => {
+        const s = read(f);
+        return s.includes("extends RoomCore")
+          && (!/async\s+fetch\s*\(/.test(s) || s.includes("await this.handleInternalNotify(request)"));
+      }));
   check("挑战书路由挂在 worker/index.js",
     /import \{[^}]*handleChallenges[^}]*\} from "\.\/challenges\.js";/.test(read("worker/index.js"))
     && read("worker/index.js").includes("await handleChallenges(pathname, request, env)"));

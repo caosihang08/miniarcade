@@ -433,7 +433,7 @@ export default async function run() {
   const roomDbSrc = read("worker/room-db.js");
   check("服务端注册围棋 DO、路由与迁移",
     workerIndex.includes("GoRoom") && roomDbSrc.includes("GO_ROOM")
-    && workerIndex.includes('g === "go"') && wrangler.includes("GO_ROOM") && wrangler.includes('"v4"'));
+    && roomDbSrc.includes('"go"') && workerIndex.includes("VALID_GAMES") && wrangler.includes("GO_ROOM") && wrangler.includes('"v4"'));
   check("围棋内核含规则、数子与人机",
     goCore.includes("function tryPlay") && goCore.includes("function scoreState")
     && goCore.includes("function aiMove") && goCore.includes("function estimateDead")
@@ -505,7 +505,7 @@ export default async function run() {
   check("回放页支持象棋完整回放",
     read("web/replay.html").includes("chessReplay") && read("web/replay.html").includes("chess-board.js")
     && read("web/replay.js").includes("buildChessStates") && read("web/replay.js").includes("renderChess")
-    && read("web/replay.js").includes('data.game === "chess"'));
+    && read("web/replay.js").includes('gameType === "chess"'));
   check("战报栏有象棋的将军 / 将死图标与文案",
     feedSrc.includes("check:") && feedSrc.includes("mate:") && feedSrc.includes("将军") && feedSrc.includes("将死"));
   check("单机象棋页保留人机开关与三档难度，联机大厅不拼 bot 建房参数",
@@ -578,7 +578,7 @@ export default async function run() {
   check("回放页支持你画我猜回合回放（不做 AI 评价）",
     read("web/replay.html").includes("drawReplay") && read("web/replay.html").includes("draw-board.js")
     && read("web/replay.js").includes("buildDrawStates") && read("web/replay.js").includes("renderDraw")
-    && read("web/replay.js").includes('data.game === "drawguess"')
+    && read("web/replay.js").includes('gameType === "drawguess"')
     && read("web/replay.js").includes('gameType !== "drawguess"'));
   check("战报栏有你画我猜的回合 / 猜对 / 揭晓图标与文案",
     feedSrc.includes("round_start:") && feedSrc.includes("guessed:") && feedSrc.includes("round_end:")
@@ -635,7 +635,7 @@ export default async function run() {
       && guideAll.includes("tetrisLobby") && guideAll.includes("tetrisRoom"));
     check("回放页支持俄罗斯方块逐步重演（用同一个规则引擎）",
       read("web/replay.html").includes("tetrisReplay") && read("web/replay.js").includes("buildTetrisStates")
-      && read("web/replay.js").includes("renderTetris") && read("web/replay.js").includes('data.game === "tetris"')
+      && read("web/replay.js").includes("renderTetris") && read("web/replay.js").includes('gameType === "tetris"')
       && read("web/replay.js").includes('import("/tetris-core.js'));
     check("战报栏有俄罗斯方块的消行 / 垃圾 / 全消 / KO 图标与文案",
       feedSrc.includes("tetris_clear:") && feedSrc.includes("tetris_garbage:") && feedSrc.includes("tetris_pc:")
@@ -689,7 +689,7 @@ export default async function run() {
       && guideAll.includes("doudizhuLobby") && guideAll.includes("doudizhuRoom"));
     check("回放页支持斗地主逐步重演（三家手牌全部可见）",
       read("web/replay.html").includes("ddzReplay") && read("web/replay.js").includes("buildDoudizhuStates")
-      && read("web/replay.js").includes("renderDoudizhu") && read("web/replay.js").includes('data.game === "doudizhu"')
+      && read("web/replay.js").includes("renderDoudizhu") && read("web/replay.js").includes('gameType === "doudizhu"')
       && read("web/replay.js").includes('import("/doudizhu-core.js'));
     check("战报栏有斗地主的叫分 / 定地主 / 炸弹 / 王炸 / 春天 / 获胜图标与文案",
       feedSrc.includes("doudizhu_bid:") && feedSrc.includes("doudizhu_landlord:") && feedSrc.includes("doudizhu_bomb:")
@@ -744,7 +744,7 @@ export default async function run() {
       && guideAll.includes("同归于尽") && guideAll.includes("最长长度")
       && guideAll.includes("snakeLobby") && guideAll.includes("snakeRoom"));
     check("回放页只展示结算面板（不做逐帧重演）",
-      read("web/replay.html").includes("snakeReplay") && read("web/replay.js").includes('data.game === "snake"')
+      read("web/replay.html").includes("snakeReplay") && read("web/replay.js").includes('gameType === "snake"')
       && read("web/replay.js").includes("不做逐帧回放"));
     check("战报栏有贪吃蛇的金食 / 出局 / 吃鸡图标与文案",
       feedSrc.includes("snake_gold:") && feedSrc.includes("snake_dead:") && feedSrc.includes("snake_win:")

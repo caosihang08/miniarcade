@@ -1,4 +1,4 @@
-// T1 + M5 全站庄园成就系统：160 项多角度、多难度、多层次成就 + 服务端权威判定 + 查询 API。
+// T1 + M5 全站庄园成就系统：184 项多角度、多难度、多层次成就 + 服务端权威判定 + 查询 API。
 //
 // 铁律：
 //  - 成就只在服务端权威路径（对局结算 / 应援 / 每日一题 / 好友与留言）判定，前端不上报、不判定，防伪造。
@@ -130,7 +130,7 @@ function beijingHour(ts) {
   return d.getUTCHours();
 }
 
-// 结算点统一判定（覆盖全站 11 款游戏与多阶里程碑）
+// 结算点统一判定（覆盖全站 16 款游戏与多阶里程碑）
 export async function judgeSettle(env, info) {
   const db = env && env.DB;
   if (!db || !info || !Array.isArray(info.players)) return;

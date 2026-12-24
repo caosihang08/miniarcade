@@ -396,9 +396,9 @@ function renderRadar() {
     }
     return { w, tot, maxR };
   };
-  const board = countGroup(["gomoku", "go", "chess"]);
-  const party = countGroup(["uno", "doudizhu", "ludo", "drawguess", "codenames"]);
-  const arcade = countGroup(["tetris", "snake", "hockey"]);
+  const board = countGroup(["gomoku", "go", "chess", "reversi", "battleship"]);
+  const party = countGroup(["uno", "doudizhu", "ludo", "drawguess", "codenames", "yahtzee"]);
+  const arcade = countGroup(["tetris", "snake", "hockey", "mines", "match3"]);
   const totalGames = (profile.wins || 0) + (profile.losses || 0) + (profile.draws || 0);
   const winRate = totalGames > 0 ? Math.round(((profile.wins || 0) / totalGames) * 100) : 0;
   const distinct = Object.values(g).filter((st) => ((st.wins || 0) + (st.losses || 0) + (st.draws || 0)) > 0).length;
@@ -412,7 +412,7 @@ function renderRadar() {
     { label: "派对博弈", val: scoreCat(party) },
     { label: "街机反应", val: scoreCat(arcade) },
     { label: "胜率压制", val: totalGames > 0 ? Math.max(16, Math.min(100, winRate)) : 12 },
-    { label: "涉猎广度", val: Math.max(10, Math.min(100, Math.round((distinct / 11) * 100))) },
+    { label: "涉猎广度", val: Math.max(10, Math.min(100, Math.round((distinct / 16) * 100))) },
     { label: "庄园阅历", val: Math.max(10, Math.min(100, Math.round(Math.min(1, achPts / 1200) * 100))) }
   ];
 
@@ -1198,7 +1198,13 @@ function recentRow(g) {
     const tag = document.createElement("span");
     tag.className = "recent-tag";
     tag.textContent = "行动代号";
-    row.append(badge, info, tag);
+    const replayBtn = document.createElement("button");
+    replayBtn.className = "btn btn-ghost btn-small";
+    replayBtn.textContent = "结算面板";
+    replayBtn.addEventListener("click", () => {
+      location.href = "replay.html?id=" + encodeURIComponent(g.game_id);
+    });
+    row.append(badge, info, tag, replayBtn);
     return row;
   }
 

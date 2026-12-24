@@ -60,22 +60,7 @@ export class DrawRoom extends RoomCore {
     return state.eventN;
   }
 
-  // ===== 连接入口 =====
-  async fetch(request) {
-    // T5：挑战书在线通知（Worker 内部请求；只转发一条通知，不承载任何对局状态）
-    const internal = await this.handleInternalNotify(request);
-    if (internal) return internal;
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Expected websocket", { status: 426 });
-    }
-    // 身份解析、顶号、分配座位、房主兜底、过期清理都在 RoomCore.acceptConnection()
-    const ctx = await this.acceptConnection(request);
-    if (!ctx) return new Response("请先登录", { status: 401 });
-    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
-    await this.afterConnect(ctx);
-    return new Response(null, { status: 101, webSocket: ctx.client });
-  }
-
+  // ===== 连接入口（fetch 由 RoomCore 提供）=====
   // 欢迎消息：带完整快照，重连后能立刻恢复画面
   async afterConnect({ server, state, player, name }) {
     server.send(JSON.stringify({
@@ -853,7 +838,7 @@ export class DrawRoom extends RoomCore {
     }
     statements.push(
       db.prepare(
-        `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+        `INSERT OR IGNORE INTO games (game_id, room_id, game, black_user_id, white_user_id,
                             black_name, white_name, winner, reason,
                             move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
          VALUES (?, ?, 'drawguess', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -1039,44 +1024,15 @@ export class DrawRoom extends RoomCore {
     return false;   // 猜者离开：回合继续，由基类落盘并清座位
   }
 
-  // ===== 玩家列表：对局座位 + 观战者（带 UID，前端可点开主页）=====
-  getPlayerList(state) {
-    const list = [];
-    for (const num of this.seatNumbers()) {
-      const s = state.seats[String(num)];
-      if (s) {
-        list.push({
-          player: num, name: s.name, uid: s.uid || "", connected: s.connected,
-          isHost: s.pid === state.hostPid, joinedAt: s.joinedAt || 0,
-          isDrawer: num === (Number(state.drawerSeat) || 0),
-          score: Number((state.scores || {})[String(num)]) || 0
-        });
-      }
-    }
-    // 同一账号可能有新旧两条连接（顶号瞬间），按账号聚合：任一连接静默即整体隐藏
-    const spectators = new Map();
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (!a || a.player !== 0) continue;
-      const key = a.pid || a.name;
-      const prev = spectators.get(key);
-      if (!prev) {
-        spectators.set(key, {
-          name: a.name, uid: a.uid || "", silent: !!a.silent,
-          isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
-        });
-      } else {
-        prev.silent = prev.silent || !!a.silent;
-      }
-    }
-    for (const info of spectators.values()) {
-      if (info.silent) continue; // 静默行动
-      list.push({
-        player: 0, name: info.name, uid: info.uid, connected: true,
-        isHost: info.isHost, joinedAt: info.joinedAt, isDrawer: false, score: 0
-      });
-    }
-    return list;
+  seatPlayerExtra(state, num) {
+    return {
+      isDrawer: num === (Number(state.drawerSeat) || 0),
+      score: Number((state.scores || {})[String(num)]) || 0
+    };
+  }
+
+  spectatorPlayerExtra() {
+    return { isDrawer: false, score: 0 };
   }
 
   // 对局状态快照（welcome 与 state 广播共用）

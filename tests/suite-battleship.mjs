@@ -49,7 +49,7 @@ export default async function run() {
     rm.status === 200 && rm.data?.game === "battleship" && rm.data?.maxPlayers === 2, JSON.stringify(rm.data));
 
   const wsA = await connect(A.cookie, rm.data.room);
-  await waitFor(() => wsA.msgs.find((m) => m.type === "welcome"), 5000);
+  await waitFor(() => wsA.msgs.find((m) => m.type === "state" || m.type === "welcome"), 5000);
   const wsB = await connect(B2.cookie, rm.data.room);
   await waitFor(() => wsB.msgs.find((m) => m.type === "state" && (m.players || []).filter((p) => p.player > 0).length === 2), 5000);
 
@@ -64,6 +64,10 @@ export default async function run() {
   send(wsA, { type: "start" });
   const setupA = await waitFor(() => wsA.msgs.find((m) => m.type === "state" && m.phase === "setup"), 4000);
   check("房主开战后进入隐蔽布阵阶段（setup）", !!setupA);
+  // 回归：布阵阶段禁止退座/换座
+  send(wsA, { type: "stand" });
+  const errStand = await waitFor(() => wsA.msgs.find((m) => m.type === "error"), 3000);
+  check("布阵阶段禁止退座（seatLocked 保护生效）", !!errStand);
 
   // 双方布阵：固定已知无重叠阵型便于验证命中与信息隔离
   const fleet1 = [

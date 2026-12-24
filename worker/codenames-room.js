@@ -8,7 +8,7 @@ import {
 import { hostInfo } from "./room-host.js";
 import { loadGameStatsMap, loadWeeklyBotGains, upsertGameStatsStmt, upsertBotGainStmt } from "./room-settle.js";
 import { runBatch } from "./http.js";
-import { isBotPid, botLevelAt, BotScheduler, addBot, removeBot } from "./ai-bot.js";
+import { botLevelAt, BotScheduler } from "./ai-bot.js";
 import * as CN from "./codenames-rules.js";
 
 const MAX_SEATS = 12;
@@ -108,17 +108,21 @@ export class CodenamesRoom extends RoomCore {
     return state.roles[k];
   }
 
-  async fetch(request) {
-    const internal = await this.handleInternalNotify(request);
-    if (internal) return internal;
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Expected websocket", { status: 426 });
+  afterSeatChange(state, info = {}) {
+    if (info.kind === "bot" && info.player > 0) {
+      if (info.adding) this.ensureRole(state, info.player);
+      else if (state.roles) delete state.roles[String(info.player)];
     }
-    const ctx = await this.acceptConnection(request);
-    if (!ctx) return new Response("请先登录", { status: 401 });
-    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
-    await this.afterConnect(ctx);
-    return new Response(null, { status: 101, webSocket: ctx.client });
+  }
+
+  seatPlayerExtra(state, num) {
+    const role = this.ensureRole(state, num);
+    return { team: role.team, role: role.role };
+  }
+
+  async webSocketClose(ws) {
+    await super.webSocketClose(ws);
+    if (!this.ctx.getWebSockets().length) this.stopAiTimer();
   }
 
   async afterConnect({ server, state, player, name }) {
@@ -127,7 +131,7 @@ export class CodenamesRoom extends RoomCore {
     this.sendStateTo(server, state, player);
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
     this.broadcast({ type: "presence", action: "join", player, name }, server);
-    await this.broadcastState(state);
+    await this.broadcastState(state, server);
   }
 
   async webSocketMessage(ws, message) {
@@ -180,49 +184,6 @@ export class CodenamesRoom extends RoomCore {
     return !!(r && r.role === "spymaster");
   }
 
-  getPlayerList(state) {
-    const list = [];
-    for (const num of this.seatNumbers()) {
-      const s = state.seats[String(num)];
-      if (!s) continue;
-      const role = this.ensureRole(state, num);
-      list.push({
-        player: num,
-        name: s.name,
-        uid: s.uid || "",
-        connected: s.connected,
-        isBot: this.isBotSeat(state, num),
-        botLevel: botLevelAt(state, num),
-        isHost: s.pid === state.hostPid,
-        team: role.team,
-        role: role.role
-      });
-    }
-    const spectators = new Map();
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (!a || a.kicked || a.player !== 0) continue;
-      const key = a.pid || a.name;
-      if (!spectators.has(key)) {
-        spectators.set(key, {
-          player: 0, name: a.name, uid: a.uid || "", connected: true,
-          silent: !!a.silent, isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
-        });
-      } else if (a.silent) {
-        spectators.get(key).silent = true;
-      }
-    }
-    for (const sp of spectators.values()) {
-      if (!sp.silent) {
-        list.push({
-          player: 0, name: sp.name, uid: sp.uid, connected: true,
-          isHost: sp.isHost, joinedAt: sp.joinedAt
-        });
-      }
-    }
-    return list;
-  }
-
   snapshotFor(state, seat) {
     const isSpy = this.isSpymasterSeat(state, seat);
     const role = seat > 0 && state.roles ? (state.roles[String(seat)] || null) : null;
@@ -245,10 +206,11 @@ export class CodenamesRoom extends RoomCore {
     try { ws.send(JSON.stringify({ ...snap, type: "welcome", player: seat })); } catch (e) { /* 忽略 */ }
   }
 
-  async broadcastState(state) {
+  async broadcastState(state, excludeWs = null) {
     for (const ws of this.ctx.getWebSockets()) {
+      if (ws === excludeWs) continue;
       const a = ws.deserializeAttachment();
-      if (!a) continue;
+      if (!a || a.kicked) continue;
       const snap = this.snapshotFor(state, a.player || 0);
       try { ws.send(JSON.stringify(snap)); } catch (e) { /* 忽略 */ }
     }
@@ -269,28 +231,6 @@ export class CodenamesRoom extends RoomCore {
       }
     }
     state.roles[String(a.player)] = { team, role };
-    await this.setState(state);
-    await this.broadcastState(state);
-  }
-
-  async handleBot(ws, a, state, data, adding) {
-    if (a.pid !== state.hostPid) return this.err(ws, "只有房主可以增减电脑");
-    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局中不能增减电脑");
-    const seat = Number(data && data.seat);
-    if (adding) {
-      const targetSeat = (Number.isInteger(seat) && seat >= 1 && seat <= MAX_SEATS && !state.seats[String(seat)])
-        ? seat
-        : SEATS.find((n) => !state.seats[String(n)]);
-      if (!targetSeat) return this.err(ws, "房间已满员");
-      const level = (data && data.level) || "normal";
-      const res = addBot(state, targetSeat, level, MAX_SEATS);
-      if (res && res.error) return this.err(ws, res.error);
-      this.ensureRole(state, targetSeat);
-    } else {
-      if (!this.isBotSeat(state, seat)) return this.err(ws, "该座位不是电脑");
-      removeBot(state, seat);
-      delete state.roles[String(seat)];
-    }
     await this.setState(state);
     await this.broadcastState(state);
   }
@@ -435,8 +375,9 @@ export class CodenamesRoom extends RoomCore {
     state.winner = state.game.winner;
     state.reason = state.game.reason;
     await this.setState(state);
-    await this.broadcastState(state);
     await this.settleResult(state);
+    await this.destroyBotsAfterSettle(state);
+    await this.broadcastState(state);
   }
 
   async settleResult(state) {
@@ -549,6 +490,8 @@ export class CodenamesRoom extends RoomCore {
     if (state.phase !== PHASE.FINISHED) return this.err(ws, "当前对局尚未结束");
     this.stopAiTimer();
     await this.cancelTimer("ai");
+    this.reseatBotsForNewGame(state);
+    for (const n of this.seatedSeats(state)) this.ensureRole(state, n);
     state.phase = PHASE.WAITING;
     state.game = null;
     state.winner = "";

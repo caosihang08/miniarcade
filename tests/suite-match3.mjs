@@ -60,7 +60,7 @@ export default async function run() {
     rm.status === 200 && rm.data?.game === "match3" && rm.data?.maxPlayers === 4, JSON.stringify(rm.data));
 
   const wsA = await connect(A.cookie, rm.data.room);
-  await waitFor(() => wsA.msgs.find((m) => m.type === "welcome"), 5000);
+  await waitFor(() => wsA.msgs.find((m) => m.type === "state" || m.type === "welcome"), 5000);
   const wsB = await connect(B.cookie, rm.data.room);
   await waitFor(() => wsB.msgs.find((m) => m.type === "state" && (m.players || []).filter((p) => p.player > 0).length === 2), 5000);
 

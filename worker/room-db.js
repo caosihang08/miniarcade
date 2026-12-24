@@ -80,25 +80,30 @@ export async function liveRoomOf(env, userId, ttlMs = 2 * 60 * 60 * 1000, opts =
   }
 }
 
-// T5 挑战书在线通知用：按游戏找到房间对应的 Durable Object（与 index.js 的 /ws 路由同一套 11 款映射）。
-// 只用来把"对手走了一步"这条通知送到对方已经连着的房间连接上，DO 不承载任何挑战书状态。
+// 16 款游戏的 Durable Object 绑定映射（单一真源，供 /ws 路由与 T5 挑战书在线通知共用）
+const ROOM_BINDINGS = {
+  gomoku: "GAME_ROOM",
+  uno: "UNO_ROOM",
+  ludo: "LUDO_ROOM",
+  go: "GO_ROOM",
+  chess: "CHESS_ROOM",
+  drawguess: "DRAW_ROOM",
+  tetris: "TETRIS_ROOM",
+  doudizhu: "DOUDIZHU_ROOM",
+  snake: "SNAKE_ROOM",
+  codenames: "CODENAMES_ROOM",
+  hockey: "HOCKEY_ROOM",
+  reversi: "REVERSI_ROOM",
+  mines: "MINES_ROOM",
+  battleship: "BATTLESHIP_ROOM",
+  yahtzee: "YAHTZEE_ROOM",
+  match3: "MATCH3_ROOM"
+};
+
+// 按游戏找到房间对应的 Durable Object（/ws 路由与 T5 挑战书在线通知共用）
 export function roomStubFor(env, game, roomId) {
   if (!env || !roomId) return null;
-  const g = String(game || "gomoku");
-  if (g === "uno") return env.UNO_ROOM ? env.UNO_ROOM.getByName(roomId) : null;
-  if (g === "ludo") return env.LUDO_ROOM ? env.LUDO_ROOM.getByName(roomId) : null;
-  if (g === "go") return env.GO_ROOM ? env.GO_ROOM.getByName(roomId) : null;
-  if (g === "chess") return env.CHESS_ROOM ? env.CHESS_ROOM.getByName(roomId) : null;
-  if (g === "drawguess") return env.DRAW_ROOM ? env.DRAW_ROOM.getByName(roomId) : null;
-  if (g === "tetris") return env.TETRIS_ROOM ? env.TETRIS_ROOM.getByName(roomId) : null;
-  if (g === "doudizhu") return env.DOUDIZHU_ROOM ? env.DOUDIZHU_ROOM.getByName(roomId) : null;
-  if (g === "snake") return env.SNAKE_ROOM ? env.SNAKE_ROOM.getByName(roomId) : null;
-  if (g === "codenames") return env.CODENAMES_ROOM ? env.CODENAMES_ROOM.getByName(roomId) : null;
-  if (g === "hockey") return env.HOCKEY_ROOM ? env.HOCKEY_ROOM.getByName(roomId) : null;
-  if (g === "reversi") return env.REVERSI_ROOM ? env.REVERSI_ROOM.getByName(roomId) : null;
-  if (g === "mines") return env.MINES_ROOM ? env.MINES_ROOM.getByName(roomId) : null;
-  if (g === "battleship") return env.BATTLESHIP_ROOM ? env.BATTLESHIP_ROOM.getByName(roomId) : null;
-  if (g === "yahtzee") return env.YAHTZEE_ROOM ? env.YAHTZEE_ROOM.getByName(roomId) : null;
-  if (g === "match3") return env.MATCH3_ROOM ? env.MATCH3_ROOM.getByName(roomId) : null;
-  return env.GAME_ROOM ? env.GAME_ROOM.getByName(roomId) : null;
+  const binding = ROOM_BINDINGS[String(game || "gomoku")] || "GAME_ROOM";
+  const ns = env[binding];
+  return ns ? ns.getByName(roomId) : null;
 }

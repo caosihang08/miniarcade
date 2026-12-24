@@ -103,7 +103,7 @@ export default async function run() {
     rm.status === 200 && rm.data?.game === "mines" && rm.data?.maxPlayers === 8, JSON.stringify(rm.data));
 
   const wsA = await connect(A.cookie, rm.data.room);
-  await waitFor(() => wsA.msgs.find((m) => m.type === "welcome"), 5000);
+  await waitFor(() => wsA.msgs.find((m) => m.type === "state" || m.type === "welcome"), 5000);
   const wsB = await connect(B.cookie, rm.data.room);
   await waitFor(() => wsB.msgs.find((m) => m.type === "state" && (m.players || []).filter((p) => p.player > 0).length === 2), 5000);
 
@@ -144,7 +144,7 @@ export default async function run() {
   // 2 人纯真人房：甲乙开赛后乙放弃，若仅剩甲一人仍可操作；双方均放弃则立即触发结算落库
   const rm2 = await post("/api/room/new?game=mines", {}, { cookie: A.cookie });
   const ws2A = await connect(A.cookie, rm2.data.room);
-  await waitFor(() => ws2A.msgs.find((m) => m.type === "welcome"), 5000);
+  await waitFor(() => ws2A.msgs.find((m) => m.type === "state" || m.type === "welcome"), 5000);
   const ws2B = await connect(B.cookie, rm2.data.room);
   await waitFor(() => ws2B.msgs.find((m) => m.type === "state" && (m.players || []).filter((p) => p.player > 0).length === 2), 5000);
   send(ws2A, { type: "setRules", difficulty: "quick" });

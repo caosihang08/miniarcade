@@ -8,7 +8,7 @@ import {
 import { hostInfo } from "./room-host.js";
 import { loadGameStatsMap, loadWeeklyBotGains, upsertGameStatsStmt, upsertBotGainStmt } from "./room-settle.js";
 import { runBatch } from "./http.js";
-import { botLevelAt, BotScheduler, addBot, removeBot } from "./ai-bot.js";
+import { botLevelAt, BotScheduler } from "./ai-bot.js";
 import { unlockAchievements } from "./achievements.js";
 import * as B from "./battleship-rules.js";
 
@@ -64,6 +64,10 @@ export class BattleshipRoom extends RoomCore {
     }
   }
 
+  seatLocked(state) {
+    return state.phase === PHASE.SETUP || state.phase === PHASE.PLAYING;
+  }
+
   onSeatsExpired(state) {
     if (state.phase !== PHASE.SETUP && state.phase !== PHASE.PLAYING) return false;
     this.stopBotTimer();
@@ -112,21 +116,7 @@ export class BattleshipRoom extends RoomCore {
     return true;
   }
 
-  async fetch(request) {
-    const internal = await this.handleInternalNotify(request);
-    if (internal) return internal;
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Expected websocket", { status: 426 });
-    }
-    const ctx = await this.acceptConnection(request);
-    if (!ctx) return new Response("请先登录", { status: 401 });
-    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
-    await this.afterConnect(ctx);
-    return new Response(null, { status: 101, webSocket: ctx.client });
-  }
-
   async afterConnect({ server, state, player, name }) {
-    this.sendStateTo(server, state, player);
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
     this.broadcast({ type: "presence", action: "join", player, name }, server);
     await this.broadcastState(state);
@@ -197,46 +187,6 @@ export class BattleshipRoom extends RoomCore {
         await this.autoFireTimeout(state);
       }
     });
-  }
-
-  getPlayerList(state) {
-    const list = [];
-    for (const num of SEATS) {
-      const s = state.seats[String(num)];
-      if (!s) continue;
-      list.push({
-        player: num,
-        name: s.name,
-        uid: s.uid || "",
-        connected: s.connected,
-        isBot: this.isBotSeat(state, num),
-        botLevel: botLevelAt(state, num),
-        isHost: s.pid === state.hostPid
-      });
-    }
-    const spectators = new Map();
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (!a || a.kicked || a.player !== 0) continue;
-      const key = a.pid || a.name;
-      const prev = spectators.get(key);
-      if (!prev) {
-        spectators.set(key, {
-          name: a.name, uid: a.uid || "", silent: !!a.silent,
-          isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
-        });
-      } else {
-        prev.silent = prev.silent || !!a.silent;
-      }
-    }
-    for (const sp of spectators.values()) {
-      if (sp.silent) continue;
-      list.push({
-        player: 0, name: sp.name, uid: sp.uid, connected: true,
-        isHost: sp.isHost, joinedAt: sp.joinedAt
-      });
-    }
-    return list;
   }
 
   snapshotFor(state, viewerSeat) {
@@ -312,34 +262,6 @@ export class BattleshipRoom extends RoomCore {
     state.customRules = next.bonusShot !== B.DEFAULT_RULES.bonusShot;
     await this.setState(state);
     this.broadcast({ type: "rulesChanged", rules: next, customRules: state.customRules });
-    await this.broadcastState(state);
-  }
-
-  async handleBot(ws, a, state, data, adding) {
-    if (a.pid !== state.hostPid) return this.err(ws, "只有房主可以管理电脑对手");
-    if (state.phase === PHASE.SETUP || state.phase === PHASE.PLAYING) return this.err(ws, "对局进行中不能增删电脑");
-    if (adding) {
-      const reqSeat = Number(data && data.seat);
-      const targetSeat = (SEATS.includes(reqSeat) && !state.seats[String(reqSeat)])
-        ? reqSeat
-        : SEATS.find((n) => !state.seats[String(n)]);
-      if (!targetSeat) {
-        if (SEATS.includes(reqSeat) && this.isBotSeat(state, reqSeat)) {
-          removeBot(state, reqSeat);
-          addBot(state, reqSeat, (data && data.level) || "normal", MAX_PLAYERS);
-        } else {
-          return this.err(ws, "座位已满");
-        }
-      } else {
-        const res = addBot(state, targetSeat, (data && data.level) || "normal", MAX_PLAYERS);
-        if (res && res.error) return this.err(ws, res.error);
-      }
-    } else {
-      const seat = Number(data && data.seat);
-      if (!this.isBotSeat(state, seat)) return this.err(ws, "该座位不是电脑");
-      removeBot(state, seat);
-    }
-    await this.setState(state);
     await this.broadcastState(state);
   }
 

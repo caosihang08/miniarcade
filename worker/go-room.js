@@ -30,21 +30,7 @@ export class GoRoom extends RoomCore {
     return { game: "go", seats: SEATS, maxPlayers: 2, graceMs: GRACE_MS };
   }
 
-  // ===== 连接入口 =====
-  async fetch(request) {
-    // T5：挑战书在线通知（Worker 内部请求；只转发一条通知，不承载任何对局状态）
-    const internal = await this.handleInternalNotify(request);
-    if (internal) return internal;
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Expected websocket", { status: 426 });
-    }
-    const ctx = await this.acceptConnection(request);
-    if (!ctx) return new Response("请先登录", { status: 401 });
-    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
-    await this.afterConnect(ctx);
-    return new Response(null, { status: 101, webSocket: ctx.client });
-  }
-
+  // ===== 连接入口（fetch 由 RoomCore 提供）=====
   async afterConnect({ server, state, player, name, justStarted }) {
     try {
       server.send(JSON.stringify({
@@ -694,7 +680,7 @@ export class GoRoom extends RoomCore {
         .filter((pid) => pid && !isBotPid(pid));
       statements.push(
         db.prepare(
-          `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+          `INSERT OR IGNORE INTO games (game_id, room_id, game, black_user_id, white_user_id,
                               black_name, white_name, winner, reason,
                               move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
            VALUES (?, ?, 'go', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -734,44 +720,6 @@ export class GoRoom extends RoomCore {
       quickMs: state.lastStepSeat === n ? state.lastStepMs : -1,
       deficit: deficit[String(n)] || 0
     })));
-  }
-
-  // ===== 玩家列表：对局双方 + 观战者（带 UID，可点开主页）=====
-  getPlayerList(state) {
-    const list = [];
-    for (const num of [1, 2]) {
-      const s = state.seats[String(num)];
-      if (s) {
-        list.push({
-          player: num, name: s.name, uid: s.uid || "", connected: s.connected,
-          isBot: !!s.isBot, botLevel: botLevelAt(state, num),
-          isHost: s.pid === state.hostPid, joinedAt: s.joinedAt || 0
-        });
-      }
-    }
-    const spectators = new Map();
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (!a || a.player !== 0) continue;
-      const key = a.pid || a.name;
-      const prev = spectators.get(key);
-      if (!prev) {
-        spectators.set(key, {
-          name: a.name, uid: a.uid || "", silent: !!a.silent,
-          isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
-        });
-      } else {
-        prev.silent = prev.silent || !!a.silent;
-      }
-    }
-    for (const info of spectators.values()) {
-      if (info.silent) continue;
-      list.push({
-        player: 0, name: info.name, uid: info.uid, connected: true,
-        isHost: info.isHost, joinedAt: info.joinedAt
-      });
-    }
-    return list;
   }
 
   // ===== 计时：每方累计用时 + 本步开始时间 =====

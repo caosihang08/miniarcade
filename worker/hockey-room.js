@@ -8,7 +8,7 @@ import {
 import { hostInfo } from "./room-host.js";
 import { loadGameStatsMap, loadWeeklyBotGains, upsertGameStatsStmt, upsertBotGainStmt } from "./room-settle.js";
 import { runBatch } from "./http.js";
-import { isBotPid, botLevelAt, BotScheduler, addBot, removeBot } from "./ai-bot.js";
+import { isBotPid, botLevelAt, BotScheduler } from "./ai-bot.js";
 import * as H from "./hockey-rules.js";
 
 const SEATS = [1, 2];
@@ -97,24 +97,11 @@ export class HockeyRoom extends RoomCore {
     return true;
   }
 
-  async fetch(request) {
-    const internal = await this.handleInternalNotify(request);
-    if (internal) return internal;
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Expected websocket", { status: 426 });
-    }
-    const ctx = await this.acceptConnection(request);
-    if (!ctx) return new Response("请先登录", { status: 401 });
-    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
-    await this.afterConnect(ctx);
-    return new Response(null, { status: 101, webSocket: ctx.client });
-  }
-
   async afterConnect({ server, state, player, name }) {
     server.send(JSON.stringify({ ...this.snapshotFor(state, player), type: "welcome", player }));
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
     this.broadcast({ type: "presence", action: "join", player, name }, server);
-    await this.broadcastState(state);
+    await this.broadcastState(state, server);
     if (state.phase === PHASE.PLAYING) this.armFastTick(state);
   }
 
@@ -188,46 +175,6 @@ export class HockeyRoom extends RoomCore {
     }
   }
 
-  getPlayerList(state) {
-    const list = [];
-    for (const num of SEATS) {
-      const s = state.seats[String(num)];
-      if (!s) continue;
-      list.push({
-        player: num,
-        name: s.name,
-        uid: s.uid || "",
-        connected: s.connected,
-        isBot: this.isBotSeat(state, num),
-        botLevel: botLevelAt(state, num),
-        isHost: s.pid === state.hostPid
-      });
-    }
-    const spectators = new Map();
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (!a || a.kicked || a.player !== 0) continue;
-      const key = a.pid || a.name;
-      const prev = spectators.get(key);
-      if (!prev) {
-        spectators.set(key, {
-          name: a.name, uid: a.uid || "", silent: !!a.silent,
-          isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
-        });
-      } else {
-        prev.silent = prev.silent || !!a.silent;
-      }
-    }
-    for (const sp of spectators.values()) {
-      if (sp.silent) continue;
-      list.push({
-        player: 0, name: sp.name, uid: sp.uid, connected: true,
-        isHost: sp.isHost, joinedAt: sp.joinedAt
-      });
-    }
-    return list;
-  }
-
   snapshotFor(state, seat) {
     return {
       type: "state",
@@ -244,31 +191,15 @@ export class HockeyRoom extends RoomCore {
     };
   }
 
-  async broadcastState(state) {
+  async broadcastState(state, excludeWs = null) {
     const base = this.snapshotFor(state, 0);
     for (const ws of this.ctx.getWebSockets()) {
+      if (ws === excludeWs) continue;
       const a = ws.deserializeAttachment();
       if (!a) continue;
       try { ws.send(JSON.stringify({ ...base, mySeat: a.player || 0 })); } catch (e) { /* 忽略 */ }
     }
     await this.syncRoomRow(state);
-  }
-
-  async handleBot(ws, a, state, data, adding) {
-    if (a.pid !== state.hostPid) return this.err(ws, "只有房主可以增减电脑");
-    if (state.phase === PHASE.PLAYING) return this.err(ws, "对局中不能增减电脑");
-    if (adding) {
-      const targetSeat = SEATS.find((n) => !state.seats[String(n)]);
-      if (!targetSeat) return this.err(ws, "座位已满");
-      const res = addBot(state, targetSeat, (data && data.level) || "normal", MAX_PLAYERS);
-      if (res && res.error) return this.err(ws, res.error);
-    } else {
-      const seat = Number(data && data.seat);
-      if (!this.isBotSeat(state, seat)) return this.err(ws, "该座位不是电脑");
-      removeBot(state, seat);
-    }
-    await this.setState(state);
-    await this.broadcastState(state);
   }
 
   async handleStart(ws, a, state) {
@@ -339,8 +270,9 @@ export class HockeyRoom extends RoomCore {
       state.winner = state.game.winner;
       state.reason = state.game.reason;
       await this.setState(state);
-      await this.broadcastState(state);
       await this.settleResult(state);
+      await this.destroyBotsAfterSettle(state);
+      await this.broadcastState(state);
       return;
     }
 
@@ -452,6 +384,7 @@ export class HockeyRoom extends RoomCore {
     this.stopFastTick();
     await this.cancelTimer("tick");
     await this.cancelTimer("match");
+    this.reseatBotsForNewGame(state);
     state.phase = PHASE.WAITING;
     state.game = null;
     state.winner = 0;

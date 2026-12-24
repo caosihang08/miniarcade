@@ -85,7 +85,7 @@ export default async function run() {
     rm.status === 200 && rm.data?.game === "reversi" && rm.data?.maxPlayers === 2, JSON.stringify(rm.data));
 
   const wsA = await connect(A.cookie, rm.data.room);
-  await waitFor(() => wsA.msgs.find((m) => m.type === "welcome"), 5000);
+  await waitFor(() => wsA.msgs.find((m) => m.type === "state" || m.type === "welcome"), 5000);
   const wsB = await connect(B.cookie, rm.data.room);
   await waitFor(() => wsB.msgs.find((m) => m.type === "state" && (m.players || []).filter((p) => p.player > 0).length === 2), 5000);
 
@@ -130,7 +130,7 @@ export default async function run() {
   // 5) 补电脑自动应手 + 零锁 ping/pong
   const rm2 = await post("/api/room/new?game=reversi", {}, { cookie: A.cookie });
   const wsBot = await connect(A.cookie, rm2.data.room);
-  await waitFor(() => wsBot.msgs.find((m) => m.type === "welcome"), 5000);
+  await waitFor(() => wsBot.msgs.find((m) => m.type === "state" || m.type === "welcome"), 5000);
   send(wsBot, { type: "addBot", level: "hard" });
   await waitFor(() => wsBot.msgs.find((m) => m.type === "state" && (m.players || []).filter((p) => p.player > 0).length === 2), 4000);
   send(wsBot, { type: "start" });

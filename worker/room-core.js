@@ -2,7 +2,7 @@
 //
 // 为什么要抽出来：座位、房主、回收、在局标记、快捷发言这些逻辑原本在三个文件里各写了一份，
 // 历史上多次出现"改一处漏一处"（例如 alarm 忘了清过期座位、markLive 忘了过滤电脑）。
-// 这里只放**四款游戏完全一致**的部分；差异一律通过 cfg() 配置或子类钩子表达。
+// 这里只放**全部 16 个房间 DO 完全一致**的部分；差异一律通过 cfg() 配置或子类钩子表达。
 //
 // 约束：
 //  - Hibernation WebSocket 的回调（fetch / webSocketMessage / webSocketClose / webSocketError / alarm）
@@ -11,7 +11,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { markLive as markLiveDb, clearLive as clearLiveDb, syncRoomRow as syncRoomRowDb } from "./room-db.js";
 import { resolveSay, resolveCheer, cheerPromptFor, SAY_MIN_INTERVAL_MS, SAY_MAX_PER_MIN, CHEER_MIN_INTERVAL_MS, CHEER_MAX_PER_MIN } from "./chat.js";
-import { isBotPid, scheduleBotReply, addBot, removeBot, destroyBots, reseatBots } from "./ai-bot.js";
+import { isBotPid, botLevelAt, scheduleBotReply, addBot, removeBot, destroyBots, reseatBots } from "./ai-bot.js";
 import { initHost, pickEarliest, setHost, saveHost, hostInfo } from "./room-host.js";
 import { buildEventRow, writeGameEvent } from "./game-events.js";
 import { unlockAchievements, judgeSettle as judgeSettleAchievements, judgeCheer, cheerDailyAllowed } from "./achievements.js";
@@ -46,7 +46,7 @@ export class RoomCore extends DurableObject {
     };
   }
 
-  // ===== 房间级串行链：全站 9 个 DO 共用，避免 WS 消息 / 断线 / 进房 / alarm 交错覆盖状态 =====
+  // ===== 房间级串行链：全站 16 个房间 DO 共用，避免 WS 消息 / 断线 / 进房 / alarm 交错覆盖状态 =====
   // 零锁快速心跳：不进 runExclusive、不读存储，0ms 原地回复 pong 供前端测真实 RTT
   tryFastPong(ws, message) {
     if (typeof message !== "string" || !message.includes('"ping"')) return false;
@@ -735,6 +735,79 @@ export class RoomCore extends DurableObject {
     });
   }
 
+  // 统一 HTTP / WebSocket 升级入口：全部 16 个房间 DO 直接继承复用
+  async fetch(request) {
+    // T5：挑战书在线通知（Worker 内部请求；只转发一条通知，不承载任何对局状态）
+    const internal = await this.handleInternalNotify(request);
+    if (internal) return internal;
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("Expected websocket", { status: 426 });
+    }
+    const ctx = await this.acceptConnection(request);
+    if (!ctx) return new Response("请先登录", { status: 401 });
+    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
+    await this.afterConnect(ctx);
+    return new Response(null, { status: 101, webSocket: ctx.client });
+  }
+
+  // 钩子：子类可为座位/观战列表追加专属字段（如飞行棋阵营、UNO 牌数、行动代号身份、画猜得分）
+  seatPlayerExtra() { return null; }
+  spectatorPlayerExtra() { return null; }
+
+  // 统一成员与观战者列表（按账号去重、静默观战隐藏），全部 16 个房间共用
+  getPlayerList(state) {
+    const list = [];
+    for (const num of this.seatNumbers()) {
+      const s = state.seats[String(num)];
+      if (!s) continue;
+      const extra = this.seatPlayerExtra(state, num, s);
+      list.push({
+        player: num,
+        name: s.name,
+        uid: s.uid || "",
+        connected: s.connected,
+        isBot: this.isBotSeat(state, num),
+        botLevel: botLevelAt(state, num),
+        isHost: s.pid === state.hostPid,
+        joinedAt: s.joinedAt || 0,
+        ...(extra || {})
+      });
+    }
+    // 同一账号可能有新旧两条连接（顶号瞬间），按账号聚合：任一连接静默即整体隐藏
+    const spectators = new Map();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (!a || a.kicked || a.player !== 0) continue;
+      const key = a.pid || a.name;
+      const prev = spectators.get(key);
+      if (!prev) {
+        spectators.set(key, {
+          name: a.name,
+          uid: a.uid || "",
+          silent: !!a.silent,
+          isHost: a.pid === state.hostPid,
+          joinedAt: a.joinedAt || 0
+        });
+      } else {
+        prev.silent = prev.silent || !!a.silent;
+      }
+    }
+    for (const sp of spectators.values()) {
+      if (sp.silent) continue;
+      const extra = this.spectatorPlayerExtra(state, sp);
+      list.push({
+        player: 0,
+        name: sp.name,
+        uid: sp.uid,
+        connected: true,
+        isHost: sp.isHost,
+        joinedAt: sp.joinedAt,
+        ...(extra || {})
+      });
+    }
+    return list;
+  }
+
   // 钩子：连接建立后的欢迎消息与进场广播
   async afterConnect(ctx) { /* 子类覆盖 */ }
 
@@ -947,23 +1020,29 @@ export class RoomCore extends DurableObject {
     this.broadcast({ type: "system", text: `${a.name} 转入观战` });
   }
 
-  // 电脑座位：房主可给任意空位补人机，也可以在等待/终局阶段移除
+  // 电脑座位：房主可给指定或首个空位补人机，也可原地切换电脑难度或在等待/终局阶段移除
   async handleBot(ws, a, state, data, adding) {
     if (state.hostPid && a.pid !== state.hostPid) return this.err(ws, "只有房主可以安排电脑");
-    const seat = Number(data && data.seat);
+    if (this.seatLocked(state)) return this.err(ws, "对局进行中，不能增删电脑");
+    const seats = this.seatNumbers();
+    let targetSeat = Number(data && data.seat);
+    if (adding && (data == null || data.seat == null || data.seat === "")) {
+      targetSeat = seats.find((n) => !state.seats[String(n)]) || 0;
+      if (!targetSeat) return this.err(ws, "座位已满");
+    }
     const result = adding
-      ? addBot(state, seat, data && data.level, this.cfg().maxPlayers)
-      : removeBot(state, seat);
+      ? addBot(state, targetSeat, data && data.level, this.cfg().maxPlayers)
+      : removeBot(state, targetSeat);
     if (!result.ok) return this.err(ws, result.error);
 
-    this.afterSeatChange(state, { kind: "bot", player: seat });
+    this.afterSeatChange(state, { kind: "bot", player: targetSeat, adding });
     const justStarted = adding ? this.maybeStart(state) : false;
     await this.setState(state);
     if (justStarted) await this.markLive(state);
     await this.broadcastState(state);
     this.broadcast({
       type: "system",
-      text: adding ? `${result.name} 坐上了 ${seat} 号位` : `电脑离开了 ${seat} 号位`
+      text: adding ? `${result.name} 坐上了 ${targetSeat} 号位` : `电脑离开了 ${targetSeat} 号位`
     });
     if (justStarted) this.broadcast({ type: "started" });
     await this.kickBotIfTurn(state);

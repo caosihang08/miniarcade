@@ -59,22 +59,7 @@ export class UnoRoom extends RoomCore {
     if (state.hands) delete state.hands[String(seat)];
   }
 
-  // ===== 连接入口 =====
-  async fetch(request) {
-    // T5：挑战书在线通知（Worker 内部请求；只转发一条通知，不承载任何对局状态）
-    const internal = await this.handleInternalNotify(request);
-    if (internal) return internal;
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Expected websocket", { status: 426 });
-    }
-    // 身份解析、顶号、分配座位、房主兜底、过期清理都在 RoomCore.acceptConnection()
-    const ctx = await this.acceptConnection(request);
-    if (!ctx) return new Response("请先登录", { status: 401 });
-    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
-    await this.afterConnect(ctx);
-    return new Response(null, { status: 101, webSocket: ctx.client });
-  }
-
+  // ===== 连接入口（fetch 由 RoomCore 提供）=====
   async afterConnect({ server, state, player, name }) {
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
     this.broadcast({ type: "presence", action: "join", player, name }, server);
@@ -934,7 +919,7 @@ export class UnoRoom extends RoomCore {
       .filter((pid) => pid && !isBotPid(pid));
     statements.push(
       db.prepare(
-        `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+        `INSERT OR IGNORE INTO games (game_id, room_id, game, black_user_id, white_user_id,
                             black_name, white_name, winner, reason,
                             move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
          VALUES (?, ?, 'uno', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -1101,45 +1086,14 @@ export class UnoRoom extends RoomCore {
     this.broadcast({ type: "shuffled" });
   }
 
-  // 过期座位清理：由 RoomCore.expireSeats() 提供（子类通过 onSeatsExpired 决定是否作废）
+  // 过期座位清理与成员列表基础逻辑：由 RoomCore 提供
+  seatPlayerExtra(state, n) {
+    const hand = state.hands?.[String(n)];
+    return { cards: Array.isArray(hand) ? hand.length : 0 };
+  }
 
-  getPlayerList(state) {
-    const list = [];
-    for (const n of SEATS) {
-      const s = state.seats[String(n)];
-      if (!s) continue;
-      const hand = state.hands?.[String(n)];
-      list.push({
-        player: n,
-        name: s.name,
-        uid: s.uid || "",
-        connected: s.connected,
-        cards: Array.isArray(hand) ? hand.length : 0,
-        isBot: !!s.isBot, botLevel: botLevelAt(state, n),
-        isHost: s.pid === state.hostPid,
-        joinedAt: s.joinedAt || 0
-      });
-    }
-    const spectators = new Map();
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (!a || a.player !== 0) continue;
-      const key = a.pid || a.name;
-      const prev = spectators.get(key);
-      if (!prev) spectators.set(key, {
-        name: a.name, uid: a.uid || "", silent: !!a.silent,
-        isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
-      });
-      else prev.silent = prev.silent || !!a.silent;
-    }
-    for (const info of spectators.values()) {
-      if (info.silent) continue;
-      list.push({
-        player: 0, name: info.name, uid: info.uid, connected: true, cards: 0,
-        isHost: info.isHost, joinedAt: info.joinedAt
-      });
-    }
-    return list;
+  spectatorPlayerExtra() {
+    return { cards: 0 };
   }
 
   // 每个人的手牌不同：分别下发

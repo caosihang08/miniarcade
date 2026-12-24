@@ -70,6 +70,13 @@ let lbLastGame = "";
 
 const LB_HEAD = ["排名", "玩家", "积分", "胜", "负", "平", "胜率", "对局"];
 
+const GAME_LABELS = {
+  gomoku: "五子棋", uno: "UNO", ludo: "飞行棋", go: "围棋", chess: "中国象棋",
+  drawguess: "你画我猜", tetris: "俄罗斯方块", doudizhu: "斗地主", snake: "贪吃蛇",
+  codenames: "行动代号", hockey: "桌面冰球", reversi: "黑白棋", mines: "庄园排雷",
+  battleship: "海战奇谋", yahtzee: "庄园十三骰", match3: "秘石连消"
+};
+
 function lbWatchPage(game) {
   return game === "uno" ? "uno.html"
     : game === "ludo" ? "ludo.html"
@@ -307,7 +314,7 @@ if (window.MiniArcadeSettings) {
 }
 
 // ===== 公开房间列表 =====
-const PHASE_TEXT = { waiting: "等待中", playing: "对局中", finished: "已结束" };
+const PHASE_TEXT = { waiting: "等待中", setup: "布阵中", playing: "对局中", finished: "已结束" };
 
 async function loadRooms() {
   const box = document.getElementById("roomList");
@@ -359,38 +366,9 @@ function roomRow(r) {
   row.href = page + "?room=" + encodeURIComponent(r.room_id);
 
   const game = document.createElement("span");
-  game.className = "room-game " + (r.game === "uno" ? "uno"
-    : r.game === "ludo" ? "ludo"
-    : r.game === "go" ? "go"
-    : r.game === "chess" ? "chess"
-    : r.game === "drawguess" ? "draw"
-    : r.game === "tetris" ? "tetris"
-    : r.game === "doudizhu" ? "doudizhu"
-    : r.game === "snake" ? "snake"
-    : r.game === "codenames" ? "codenames"
-    : r.game === "hockey" ? "hockey"
-    : r.game === "reversi" ? "reversi"
-    : r.game === "mines" ? "mines"
-    : r.game === "battleship" ? "battleship"
-    : r.game === "yahtzee" ? "yahtzee"
-    : r.game === "match3" ? "match3"
-    : "gomoku");
-  game.textContent = r.game === "uno" ? "UNO"
-    : r.game === "ludo" ? "飞行棋"
-    : r.game === "go" ? "围棋"
-    : r.game === "chess" ? "中国象棋"
-    : r.game === "drawguess" ? "你画我猜"
-    : r.game === "tetris" ? "俄罗斯方块"
-    : r.game === "doudizhu" ? "斗地主"
-    : r.game === "snake" ? "贪吃蛇"
-    : r.game === "codenames" ? "行动代号"
-    : r.game === "hockey" ? "桌面冰球"
-    : r.game === "reversi" ? "黑白棋"
-    : r.game === "mines" ? "庄园排雷"
-    : r.game === "battleship" ? "海战奇谋"
-    : r.game === "yahtzee" ? "庄园十三骰"
-    : r.game === "match3" ? "秘石连消"
-    : "五子棋";
+  const gCls = r.game === "drawguess" ? "draw" : (GAME_LABELS[r.game] ? r.game : "gomoku");
+  game.className = "room-game " + gCls;
+  game.textContent = GAME_LABELS[r.game] || "五子棋";
 
   const main = document.createElement("div");
   main.className = "room-main";
@@ -734,7 +712,8 @@ function showInviteToast(inv) {
   }
   bar.textContent = "";
   const txt = document.createElement("span");
-  txt.textContent = `好友 ${inv.fromName} 邀请你加入 ${inv.roomId} 房`;
+  const gTitle = GAME_LABELS[inv.game] || "联机游戏";
+  txt.textContent = `好友 ${inv.fromName} 邀请你加入【${gTitle}】${inv.roomId} 房`;
   const join = document.createElement("a");
   join.className = "btn btn-small";
   join.href = lbWatchPage(inv.game) + "?room=" + encodeURIComponent(inv.roomId);

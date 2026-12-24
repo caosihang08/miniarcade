@@ -35,18 +35,18 @@ import { handleFriends, pruneExpiredInvites } from "./friends.js";
 import { getCurrentUser, ensureGuestColumn, pruneExpiredGuests, cleanExpiredSessions, clientIp, isRateLimited, bumpRate } from "./auth.js";
 import { withSecurityHeaders, checkPostOrigin, readJsonLimited } from "./security.js";
 import { json, parseJsonArray, runBatch } from "./http.js";
-import { roomStubFor } from "./room-db.js";
+import { roomStubFor, ALL_GAMES } from "./room-db.js";
 import { judgeSocialAchievements } from "./achievements.js";
 
 // 必须导出 Durable Object 类，Wrangler 才能找到它
 export { GameRoom, UnoRoom, LudoRoom, GoRoom, ChessRoom, DrawRoom, TetrisRoom, DoudizhuRoom, SnakeRoom, Matchmaker, CodenamesRoom, HockeyRoom, ReversiRoom, MinesRoom, BattleshipRoom, YahtzeeRoom, Match3Room };
 
-// 游戏名归一化：只允许这几种，避免把任意字符串写进 D1 或当成 DO 名称
+const VALID_GAMES = new Set(ALL_GAMES);
+
+// 游戏名归一化：复用 room-db.js 单一真源 ALL_GAMES，避免新增游戏时多处漂移
 function normalizeGame(param) {
   const g = String(param || "").toLowerCase();
-  return g === "uno" || g === "ludo" || g === "go" || g === "chess" || g === "drawguess"
-    || g === "tetris" || g === "doudizhu" || g === "snake" || g === "codenames" || g === "hockey"
-    || g === "reversi" || g === "mines" || g === "battleship" || g === "yahtzee" || g === "match3" ? g : "gomoku";
+  return VALID_GAMES.has(g) ? g : "gomoku";
 }
 
 // 北京时间（UTC+8）当日零点毫秒时间戳

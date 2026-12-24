@@ -19,7 +19,7 @@
   let diceEls = [];
   let lastDiceStr = "";
 
-  const coreReady = import("/yahtzee-core.js?v=20261224b").then((m) => { core = m; return m; });
+  const coreReady = import("/yahtzee-core.js?v=20261224c").then((m) => { core = m; return m; });
 
   // 标准 3×3 骰面点数布局
   const PIP_MAP = {

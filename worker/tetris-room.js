@@ -77,20 +77,7 @@ export class TetrisRoom extends RoomCore {
     return state.perf[k];
   }
 
-  // ===== 连接入口 =====
-  async fetch(request) {
-    const internal = await this.handleInternalNotify(request);
-    if (internal) return internal;
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Expected websocket", { status: 426 });
-    }
-    const ctx = await this.acceptConnection(request);
-    if (!ctx) return new Response("请先登录", { status: 401 });
-    if (ctx.dissolved) return new Response("房间已解散", { status: 409 });
-    await this.afterConnect(ctx);
-    return new Response(null, { status: 101, webSocket: ctx.client });
-  }
-
+  // ===== 连接入口（fetch 与 getPlayerList 由 RoomCore 提供）=====
   async afterConnect({ server, state, player, name }) {
     // 重连：先把休眠期间的时间补算掉，再发快照（任务书 5.2 第 3 点）
     if (state.phase === PHASE.PLAYING) {
@@ -108,44 +95,6 @@ export class TetrisRoom extends RoomCore {
     this.broadcast({ type: "system", text: `${name} ${player === 0 ? "进入观战" : "加入了房间"}` }, server);
     this.broadcast({ type: "presence", action: "join", player, name }, server);
     await this.broadcastState(state);
-  }
-
-  // ===== 玩家列表：对局双方 + 观战者（带 UID，前端可点开主页）=====
-  getPlayerList(state) {
-    const list = [];
-    for (const num of this.seatNumbers()) {
-      const s = state.seats[String(num)];
-      if (!s) continue;
-      list.push({
-        player: num, name: s.name, uid: s.uid || "", connected: s.connected,
-        isBot: this.isBotSeat(state, num), botLevel: botLevelAt(state, num),
-        isHost: s.pid === state.hostPid, joinedAt: s.joinedAt || 0
-      });
-    }
-    // 同一账号可能有新旧两条连接（顶号瞬间），按账号聚合：任一连接静默即整体隐藏
-    const spectators = new Map();
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment();
-      if (!a || a.player !== 0) continue;
-      const key = a.pid || a.name;
-      const prev = spectators.get(key);
-      if (!prev) {
-        spectators.set(key, {
-          name: a.name, uid: a.uid || "", silent: !!a.silent,
-          isHost: a.pid === state.hostPid, joinedAt: a.joinedAt || 0
-        });
-      } else {
-        prev.silent = prev.silent || !!a.silent;
-      }
-    }
-    for (const info of spectators.values()) {
-      if (info.silent) continue;   // 静默行动
-      list.push({
-        player: 0, name: info.name, uid: info.uid, connected: true,
-        isHost: info.isHost, joinedAt: info.joinedAt
-      });
-    }
-    return list;
   }
 
   // ===== 消息入口（走串行链）=====
@@ -1016,7 +965,7 @@ export class TetrisRoom extends RoomCore {
         const s2 = seatOf(2);
         statements.push(
           db.prepare(
-            `INSERT INTO games (game_id, room_id, game, black_user_id, white_user_id,
+            `INSERT OR IGNORE INTO games (game_id, room_id, game, black_user_id, white_user_id,
                                 black_name, white_name, winner, reason,
                                 move_count, duration_ms, moves, players_json, score_json, replay_json, played_at)
              VALUES (?, ?, 'tetris', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`

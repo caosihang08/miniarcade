@@ -22,7 +22,7 @@
   let dragStart = null;
   let bannerTimer = 0;
 
-  const coreReady = import("/match3-core.js?v=20261224b").then((m) => { core = m; return m; });
+  const coreReady = import("/match3-core.js?v=20261224c").then((m) => { core = m; return m; });
 
   // 六种高对比度几何秘石符印（色彩 + 形状双编码，色弱友好，无 emoji 杂音）
   const GEM_GLYPH = ["", "◆", "▼", "⬡", "▲", "✦", "☾"];

@@ -116,7 +116,7 @@ export default async function run() {
     check("E：回合回放按笔画事件流重演，且明确标注「回合回放」、不做 AI 评价",
       replayHtml.includes("drawReplay") && replayHtml.includes("回合回放")
       && replayJs.includes("buildDrawStates") && replayJs.includes("renderDraw")
-      && replayJs.includes('data.game === "drawguess"')
+      && replayJs.includes('gameType === "drawguess"')
       && replayJs.includes('gameType !== "drawguess"'));
   }
 
