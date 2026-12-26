@@ -29,7 +29,7 @@
   let targetCells = [];
   let ownCells = [];
 
-  const coreReady = import("/battleship-core.js?v=20261224c").then((m) => { core = m; return m; });
+  const coreReady = import("/battleship-core.js?v=20261226a").then((m) => { core = m; return m; });
 
   function notice(text, isErr) {
     const n = el("notice");

@@ -515,7 +515,7 @@
   window.__pageReady = "mines";
   ensureLogin().then(async (ok) => {
     if (!ok) return;
-    try { window.__mnRules = await import("/mines-core.js?v=20261224c"); } catch (e) { /* 降级 */ }
+    try { window.__mnRules = await import("/mines-core.js?v=20261226a"); } catch (e) { /* 降级 */ }
     if (/^\d{6}$/.test(roomId)) connectRoom();
     else if (window.MiniArcadeGuide) MiniArcadeGuide.maybeTour("minesLobby", { delay: 700 });
   });

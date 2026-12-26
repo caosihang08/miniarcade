@@ -50,7 +50,10 @@ const MiniArcadePoster = (() => {
   }
 
   function encodeQrMatrix(text) {
-    const bytes = new TextEncoder().encode(String(text || "https://miniarcade.3352271303.workers.dev"));
+    const fallback = (typeof location !== "undefined" && location.origin && location.origin !== "null")
+      ? location.origin
+      : "MiniArcade";
+    const bytes = new TextEncoder().encode(String(text || fallback));
     const ver = bytes.length <= 32 ? 2 : bytes.length <= 53 ? 3 : bytes.length <= 78 ? 4 : 5;
     const spec = QR_SPEC[ver];
     const trimmed = bytes.slice(0, spec.dataCw - 2);

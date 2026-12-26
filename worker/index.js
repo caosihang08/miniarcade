@@ -32,8 +32,8 @@ import { pruneBotDailyGain } from "./rating.js";
 import { handleTelemetry, prunePerfMetrics } from "./telemetry.js";
 import { handleDaily } from "./daily.js";
 import { handleFriends, pruneExpiredInvites } from "./friends.js";
-import { getCurrentUser, ensureGuestColumn, pruneExpiredGuests, cleanExpiredSessions, clientIp, isRateLimited, bumpRate } from "./auth.js";
-import { withSecurityHeaders, checkPostOrigin, readJsonLimited } from "./security.js";
+import { getCurrentUser, ensureGuestColumn, pruneExpiredGuests, cleanExpiredSessions, clientIp, isRateLimited, bumpRate, checkEdgeRateLimit } from "./auth.js";
+import { withSecurityHeaders, checkPostOrigin, checkWsOrigin, readJsonLimited } from "./security.js";
 import { json, parseJsonArray, runBatch } from "./http.js";
 import { roomStubFor, ALL_GAMES } from "./room-db.js";
 import { judgeSocialAchievements } from "./achievements.js";
@@ -61,6 +61,26 @@ const MAX_USER_ACTIVE_ROOMS = 20;
 const ROOM_CREATE_MAX_PER_HR = 60;
 const ROOM_CHECK_MAX_PER_HR = 180;
 const HOUR_MS = 60 * 60 * 1000;
+
+// 统一建房配额校验（边缘突发限流 + 小时级 IP 限流 + 单账号活跃房上限），供 /api/room/new 与 /api/match/fallback 共用
+async function checkRoomCreateQuota(request, env, userId) {
+  const ip = clientIp(request);
+  if (ip && !(await checkEdgeRateLimit(env && env.RL_WRITE, `room:${ip}`))) {
+    return json({ error: "建房过于频繁，请稍后再试" }, 429, { "Retry-After": "60" });
+  }
+  if (ip) {
+    const blocked = await isRateLimited(env, `rnew:${ip}`, ROOM_CREATE_MAX_PER_HR, HOUR_MS);
+    if (blocked) return json({ error: "建房过于频繁，请稍后再试" }, 429, { "Retry-After": "60" });
+    await bumpRate(env, `rnew:${ip}`, HOUR_MS);
+  }
+  const activeHosted = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM rooms WHERE host_user_id = ? AND updated_at > ?"
+  ).bind(userId, Date.now() - 3 * HOUR_MS).first();
+  if ((Number(activeHosted?.n) || 0) >= MAX_USER_ACTIVE_ROOMS) {
+    return json({ error: "你创建的活跃房间过多，请先关闭旧房间" }, 429);
+  }
+  return null;
+}
 
 // 你画我猜词库（worker/draw-words.js）只被服务端 bundle import，绝不能被下载：
 // 拿到全部词条等于猜词作弊。它已经不在静态资源目录 web/ 里，这里是纵深防御——
@@ -236,6 +256,10 @@ async function handleRequest(request, env, ctx) {
     }
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
+    const matchIp = clientIp(request);
+    if (matchIp && !(await checkEdgeRateLimit(env && env.RL_WRITE, `match:${matchIp}`))) {
+      return json({ error: "匹配请求过于频繁，请稍后再试" }, 429, { "Retry-After": "60" });
+    }
     let body = {};
     try {
       const parsed = await readJsonLimited(request);
@@ -309,6 +333,8 @@ async function handleRequest(request, env, ctx) {
     }
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
+    const quotaErr = await checkRoomCreateQuota(request, env, user.userId);
+    if (quotaErr) return quotaErr;
     let body = {};
     try {
       const parsed = await readJsonLimited(request);
@@ -334,20 +360,9 @@ async function handleRequest(request, env, ctx) {
     }
     const host = await getCurrentUser(request, env);
     if (!host) return json({ error: "请先登录" }, 401);
-    const now = Date.now();
     // 限流 + 单账号活跃房上限，防止恶意刷房挤占公开列表（孤儿房间清理交由 cron 定期执行）
-    const ip = clientIp(request);
-    if (ip) {
-      const blocked = await isRateLimited(env, `rnew:${ip}`, ROOM_CREATE_MAX_PER_HR, HOUR_MS);
-      if (blocked) return json({ error: "建房过于频繁，请稍后再试" }, 429);
-      await bumpRate(env, `rnew:${ip}`, HOUR_MS);
-    }
-    const activeHosted = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM rooms WHERE host_user_id = ? AND updated_at > ?"
-    ).bind(host.userId, now - 3 * HOUR_MS).first();
-    if ((Number(activeHosted?.n) || 0) >= MAX_USER_ACTIVE_ROOMS) {
-      return json({ error: "你创建的活跃房间过多，请先关闭旧房间" }, 429);
-    }
+    const quotaErr = await checkRoomCreateQuota(request, env, host.userId);
+    if (quotaErr) return quotaErr;
     const game = normalizeGame(url.searchParams.get("game"));
     // private=1 表示私密房间：不在首页列表出现，只能凭房间号或邀请链接进入
     const isPublic = url.searchParams.get("private") === "1" ? 0 : 1;
@@ -382,9 +397,12 @@ async function handleRequest(request, env, ctx) {
     const user = await getCurrentUser(request, env);
     if (!user) return json({ error: "请先登录" }, 401);
     const ip = clientIp(request);
+    if (ip && !(await checkEdgeRateLimit(env && env.RL_WRITE, `rchk:${ip}`))) {
+      return json({ error: "查询过于频繁，请稍后再试" }, 429, { "Retry-After": "60" });
+    }
     if (ip) {
       const blocked = await isRateLimited(env, `rchk:${ip}`, ROOM_CHECK_MAX_PER_HR, HOUR_MS);
-      if (blocked) return json({ error: "查询过于频繁，请稍后再试" }, 429);
+      if (blocked) return json({ error: "查询过于频繁，请稍后再试" }, 429, { "Retry-After": "60" });
       await bumpRate(env, `rchk:${ip}`, HOUR_MS);
     }
     const roomId = url.searchParams.get("room") || "";
@@ -516,15 +534,8 @@ async function handleRequest(request, env, ctx) {
     if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
       return new Response("需要 WebSocket 升级请求", { status: 426, headers: { Upgrade: "websocket" } });
     }
-    const origin = request.headers.get("Origin");
-    if (origin) {
-      try {
-        if (new URL(origin).origin !== url.origin) {
-          return new Response("请求来源不被允许", { status: 403 });
-        }
-      } catch (e) {
-        return new Response("请求来源不被允许", { status: 403 });
-      }
+    if (!checkWsOrigin(request)) {
+      return new Response("请求来源不被允许", { status: 403 });
     }
     const roomId = (url.searchParams.get("room") || "").trim();
     if (!/^\d{6}$/.test(roomId)) {

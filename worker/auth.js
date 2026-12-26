@@ -176,6 +176,18 @@ const recordRegister = (env, ip) => bumpRate(env, ip ? `reg:${ip}` : "", REGISTE
 const isGuestBlocked = (env, ip) => isRateLimited(env, ip ? `guest:${ip}` : "", GUEST_MAX, GUEST_WINDOW_MS);
 const recordGuest = (env, ip) => bumpRate(env, ip ? `guest:${ip}` : "", GUEST_WINDOW_MS);
 
+// 原生边缘速率限制（Cloudflare Workers ratelimits 绑定，零 D1 读写消耗）
+// 未配置绑定（如纯单测 stub）或瞬时异常时平滑放行并交由 D1 限流兜底，不误伤正常用户
+async function checkEdgeRateLimit(binding, key) {
+  if (!binding || typeof binding.limit !== "function" || !key) return true;
+  try {
+    const res = await binding.limit({ key: String(key) });
+    return !res || res.success !== false;
+  } catch (e) {
+    return true;
+  }
+}
+
 function clientIp(request) {
   return request.headers.get("CF-Connecting-IP") || "";
 }
@@ -334,7 +346,7 @@ export {
   getSessionToken, sessionCookie, clearCookie,
   getCurrentUser, createSession, cleanExpiredSessions,
   allocateUid, canChangeName, NAME_COOLDOWN_MS,
-  isRateLimited, bumpRate, clearRate,
+  isRateLimited, bumpRate, clearRate, checkEdgeRateLimit,
   isLoginBlocked, recordLoginFail, clearLoginFails,
   isRegisterBlocked, recordRegister, clientIp, passwordIssue,
   ensureGuestColumn, isGuestBlocked, recordGuest, pruneExpiredGuests,

@@ -1170,7 +1170,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.ops || !replay.bags) { showError("这局没有可回放的操作流"); return; }
     try {
-      tetrisRules = await import("/tetris-core.js?v=20261224c");
+      tetrisRules = await import("/tetris-core.js?v=20261226a");
     } catch (e) {
       showError("规则引擎加载失败，无法回放俄罗斯方块");
       return;
@@ -1209,7 +1209,7 @@ async function boot() {
       : (Array.isArray(data.moves) ? data.moves : []);
     if (!moves.length) { showError("这局没有可回放的黑白棋棋谱"); return; }
     try {
-      reversiRules = await import("/reversi-core.js?v=20261224c");
+      reversiRules = await import("/reversi-core.js?v=20261226a");
     } catch (e) {
       showError("黑白棋规则引擎加载失败，无法回放");
       return;
@@ -1221,7 +1221,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.fleets || !Array.isArray(replay.history)) { showError("这局没有可回放的海战记录"); return; }
     try {
-      battleshipRules = await import("/battleship-core.js?v=20261224c");
+      battleshipRules = await import("/battleship-core.js?v=20261226a");
     } catch (e) {
       showError("海战规则引擎加载失败，无法回放");
       return;
@@ -1279,7 +1279,7 @@ async function boot() {
     const replay = data.replay || {};
     if (!replay.hands || !Array.isArray(replay.plays)) { showError("这局没有可回放的发牌与出牌记录"); return; }
     try {
-      window.__ddzRules = await import("/doudizhu-core.js?v=20261224c");
+      window.__ddzRules = await import("/doudizhu-core.js?v=20261226a");
     } catch (e) {
       showError("规则引擎加载失败，无法回放斗地主");
       return;

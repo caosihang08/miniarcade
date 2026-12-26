@@ -10,7 +10,7 @@ const CSP = [
   "img-src 'self' data:",
   "media-src 'self' data:",
   "font-src 'self'",
-  "connect-src 'self' ws: wss:",
+  "connect-src 'self'",
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -55,22 +55,42 @@ function withSecurityHeaders(response, request) {
   });
 }
 
-// CSRF 纵深防御：状态变更请求校验 Origin 与 Sec-Fetch-Site
+// 校验请求是否来自跨站浏览器上下文（Origin → Sec-Fetch-Site → Referer 三层纵深校验）
+// 兼容不带浏览器来源头的非浏览器客户端；浏览器跨站请求与 Origin: null 一律拦截
+function isAllowedBrowserOrigin(request) {
+  const url = new URL(request.url);
+  const origin = request.headers.get("Origin");
+  if (origin) {
+    try {
+      return new URL(origin).origin === url.origin;
+    } catch (e) {
+      return false;
+    }
+  }
+  const sfs = (request.headers.get("Sec-Fetch-Site") || "").toLowerCase();
+  if (sfs === "cross-site") return false;
+  const referer = request.headers.get("Referer");
+  if (referer) {
+    try {
+      return new URL(referer).origin === url.origin;
+    } catch (e) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// CSRF 纵深防御：状态变更请求校验 Origin / Sec-Fetch-Site / Referer
 // SameSite=Lax 已挡掉大部分跨站 POST，这里再挡一层（也覆盖部分老浏览器）
 function checkPostOrigin(request) {
   const method = request.method.toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
+  return isAllowedBrowserOrigin(request);
+}
 
-  const origin = request.headers.get("Origin");
-  if (!origin) {
-    // 浏览器跨站请求即便省略 Origin 也会带 Sec-Fetch-Site: cross-site，顺手拦截
-    const sfs = (request.headers.get("Sec-Fetch-Site") || "").toLowerCase();
-    if (sfs === "cross-site") return false;
-    return true; // 非浏览器客户端不带 Origin
-  }
-
-  const url = new URL(request.url);
-  return origin === url.origin;
+// WebSocket 握手来源校验：防止跨站 WebSocket 劫持（CSWSH）
+function checkWsOrigin(request) {
+  return isAllowedBrowserOrigin(request);
 }
 
 // 安全流式读取 JSON：按真实 UTF-8 字节数在流读取阶段即时截断，防止分块超大 payload 拖垮 Worker 内存
@@ -122,4 +142,4 @@ async function readJsonLimited(request, maxBytes = MAX_JSON_BYTES) {
   }
 }
 
-export { withSecurityHeaders, checkPostOrigin, readJsonLimited, MAX_JSON_BYTES };
+export { withSecurityHeaders, checkPostOrigin, checkWsOrigin, readJsonLimited, MAX_JSON_BYTES };

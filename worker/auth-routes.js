@@ -6,7 +6,7 @@ import {
   getCurrentUser, createSession, cleanExpiredSessions,
   allocateUid, canChangeName, NAME_COOLDOWN_MS,
   isLoginBlocked, recordLoginFail, clearLoginFails,
-  isRegisterBlocked, recordRegister, clientIp, passwordIssue,
+  isRegisterBlocked, recordRegister, clientIp, passwordIssue, checkEdgeRateLimit,
   ensureGuestColumn, isGuestBlocked, recordGuest, GUEST_SESSION_SECONDS
 } from "./auth.js";
 import { randomInt } from "./rng.js";
@@ -209,6 +209,15 @@ export async function handleAuth(pathname, request, env) {
 
   // 注册
   if (pathname === "/api/register" && request.method === "POST") {
+    // 边缘速率限制优先于 JSON 解析、D1 查询与 PBKDF2，零 D1/CPU 消耗挡住刷注册脚本
+    const regIp = clientIp(request);
+    if (regIp && !(await checkEdgeRateLimit(env && env.RL_AUTH, `reg:${regIp}`))) {
+      return json({ error: "当前网络注册过于频繁，请稍后再试" }, 429, { "Retry-After": "60" });
+    }
+    if (!(await checkEdgeRateLimit(env && env.RL_GLOBAL_SIGNUP, "global:register"))) {
+      return json({ error: "当前注册通道繁忙，请稍后再试" }, 429, { "Retry-After": "60" });
+    }
+
     const parsed = await readJsonLimited(request);
     if (parsed.error) return json({ error: parsed.error }, 400);
     const body = parsed.data;
@@ -227,8 +236,7 @@ export async function handleAuth(pathname, request, env) {
     const pwIssue = passwordIssue(password);
     if (pwIssue) return json({ error: pwIssue }, 400);
 
-    // 注册频率限制：同一 IP 每小时最多 30 个账号（够十来人聚会，同时挡批量注册）
-    const regIp = clientIp(request);
+    // 注册频率限制（小时级持久桶）：同一 IP 每小时最多 30 个账号（够十来人聚会，同时挡批量注册）
     const regBlocked = await isRegisterBlocked(env, regIp);
     if (regBlocked) {
       const remainMin = Math.ceil((regBlocked.until - Date.now()) / 60000);
@@ -274,6 +282,10 @@ export async function handleAuth(pathname, request, env) {
 
   // 登录
   if (pathname === "/api/login" && request.method === "POST") {
+    const ip = clientIp(request);
+    if (ip && !(await checkEdgeRateLimit(env && env.RL_AUTH, `login:${ip}`))) {
+      return json({ error: "当前网络登录尝试过多，请稍后再试" }, 429, { "Retry-After": "60" });
+    }
     const parsed = await readJsonLimited(request);
     if (parsed.error) return json({ error: parsed.error }, 400);
     const body = parsed.data;
@@ -284,8 +296,7 @@ export async function handleAuth(pathname, request, env) {
     // 上限 64 位：防止构造超长密码拖垮 100k 次 PBKDF2 CPU 预算
     if (password.length > 64) return json({ error: "账号或密码错误" }, 401);
 
-    // 限流：同一账号在同一网络下失败过多只锁该账号；跨 IP 单账号与 IP 整体另有兜底上限
-    const ip = clientIp(request);
+    // 限流（小时级持久桶）：同一账号在同一网络下失败过多只锁该账号；跨 IP 单账号与 IP 整体另有兜底上限
     const blocked = await isLoginBlocked(env, ip, username);
     if (blocked) {
       const remainMin = Math.ceil((blocked.until - Date.now()) / 60000);
@@ -325,8 +336,14 @@ export async function handleAuth(pathname, request, env) {
 
   // 游客免注册快速试玩：显式 POST 创建 24h 临时会话（不破坏匿名 401 边界）
   if (pathname === "/api/auth/guest" && request.method === "POST") {
-    await ensureGuestColumn(env);
     const ip = clientIp(request);
+    if (ip && !(await checkEdgeRateLimit(env && env.RL_AUTH, `guest:${ip}`))) {
+      return json({ error: "当前网络试玩创建过于频繁，请稍后再试" }, 429, { "Retry-After": "60" });
+    }
+    if (!(await checkEdgeRateLimit(env && env.RL_GLOBAL_SIGNUP, "global:guest"))) {
+      return json({ error: "当前试玩通道繁忙，请稍后再试" }, 429, { "Retry-After": "60" });
+    }
+    await ensureGuestColumn(env);
     const blocked = await isGuestBlocked(env, ip);
     if (blocked) {
       const remainMin = Math.ceil((blocked.until - Date.now()) / 60000);
@@ -379,6 +396,9 @@ export async function handleAuth(pathname, request, env) {
     if (pwIssue) return json({ error: pwIssue }, 400);
 
     const regIp = clientIp(request);
+    if (regIp && !(await checkEdgeRateLimit(env && env.RL_AUTH, `reg:${regIp}`))) {
+      return json({ error: "当前网络注册过于频繁，请稍后再试" }, 429, { "Retry-After": "60" });
+    }
     const regBlocked = await isRegisterBlocked(env, regIp);
     if (regBlocked) {
       const remainMin = Math.ceil((regBlocked.until - Date.now()) / 60000);
@@ -437,6 +457,10 @@ export async function handleAuth(pathname, request, env) {
 
   // 凭恢复码重置密码（同时作废旧恢复码，发放新的）
   if (pathname === "/api/recover" && request.method === "POST") {
+    const ip = clientIp(request);
+    if (ip && !(await checkEdgeRateLimit(env && env.RL_AUTH, `rec:${ip}`))) {
+      return json({ error: "尝试过于频繁，请稍后再试" }, 429, { "Retry-After": "60" });
+    }
     const parsed = await readJsonLimited(request);
     if (parsed.error) return json({ error: parsed.error }, 400);
     const body = parsed.data;
@@ -449,7 +473,6 @@ export async function handleAuth(pathname, request, env) {
     if (pwIssue) return json({ error: pwIssue }, 400);
     if (!username || !code) return json({ error: "请填写账号和恢复码" }, 400);
 
-    const ip = clientIp(request);
     const blocked = await isLoginBlocked(env, ip, username);
     if (blocked) {
       const remainMin = Math.ceil((blocked.until - Date.now()) / 60000);
